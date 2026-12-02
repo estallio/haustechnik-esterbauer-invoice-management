@@ -25,6 +25,8 @@ const envSchema = z.object({
     .pipe(z.array(z.url()).min(1)),
   /** Apply SQL migrations on startup. */
   RUN_MIGRATIONS: boolish.default(true),
+  /** Base URL of the PDF render service (apps/pdf). */
+  PDF_SERVICE_URL: z.url().default('http://localhost:3001'),
   /** Allow public e-mail/password sign-up. Set to false once the first admin exists. */
   AUTH_SIGN_UP_ENABLED: boolish.default(true),
 })

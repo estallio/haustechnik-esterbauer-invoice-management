@@ -72,6 +72,8 @@ export const TypstDocumentDataSchema = z.object({
     /** UID des Empfängers – vom Template derzeit noch nicht angezeigt. */
     uid: z.string().optional(),
   }),
+  /** Betreff; fehlt, wenn leer. */
+  subject: z.string().optional(),
   headline: z.string(),
   headerText: z.string(),
   /** USt.-Satz in Prozent */
@@ -115,7 +117,7 @@ function toTypstLine(line: Alternative): TypstAlternative {
 }
 
 /**
- * Baut die Eingaben für das Typst-Template. Optionale Felder (Gültig bis, Kundennummer, Leistungszeitraum,
+ * Baut die Eingaben für das Typst-Template. Optionale Felder (Gültig bis, Kundennummer, Leistungszeitraum, Betreff,
  * Rabatte = 0) werden weggelassen, wie in den Beispieldaten. Die UID des Empfängers wird als
  * `customer.uid` mitgegeben, falls vorhanden (vom Template derzeit noch nicht angezeigt).
  */
@@ -134,6 +136,7 @@ export function toTypstData(document: Document, company: Company): TypstInput {
       address: customer.address,
       ...(customer.uid ? { uid: customer.uid } : {}),
     },
+    ...(document.subject.trim() !== '' ? { subject: document.subject } : {}),
     headline: document.headline,
     headerText: document.headerText,
     tax: document.vatRate,

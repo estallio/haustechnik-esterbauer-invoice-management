@@ -14,7 +14,7 @@ if (env.RUN_MIGRATIONS) {
 
 const { db, close } = createDb(env.DATABASE_URL)
 const auth = createAuth(db, env)
-const app = createApp({ db, auth, webOrigins: env.WEB_ORIGIN })
+const app = createApp({ db, auth, webOrigins: env.WEB_ORIGIN, pdf: { url: env.PDF_SERVICE_URL } })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`API listening on http://localhost:${info.port}`)

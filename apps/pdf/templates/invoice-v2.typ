@@ -5,7 +5,8 @@
 //     invoice-v2.typ ../out/rechnung-v2.pdf
 //
 // Data: same shape as sample.json. Optional extensions (all may be missing):
-//   document: discount (percent, default 0), validUntil, customerId, servicePeriod
+//   document: discount (percent, default 0), validUntil, customerId, servicePeriod, subject (optional)
+//   customer: uid (optional, nur Unternehmen)
 //   position / alternative: discount (percent, default 0)
 // Amounts are rounded to the cent per position; the document discount is
 // applied to the sum of all (already discounted) positions, before VAT.
@@ -158,6 +159,9 @@
     set text(size: 10.5pt)
     set par(leading: 0.1em)
     [#doc.customer.name \ #doc.customer.at("address", default: "")]
+    // UID des Empfängers (nur Unternehmen; Pflicht bei Rechnungen über 10.000 € brutto)
+    let customer-uid = doc.customer.at("uid", default: "")
+    if customer-uid != "" { linebreak(); text(fill: grey)[UID: ] + customer-uid }
   },
   {
     let rows = ((number-label, strong(doc.documentId)), ("Datum", doc.date))
@@ -175,6 +179,12 @@
 #if headline != "" and headline != type-label {
   v(3pt)
   exo(weight: 400, size: 12.75pt, fill: accent-dark, headline)
+}
+// optionaler Betreff
+#let subject = doc.at("subject", default: "")
+#if subject != "" {
+  v(9pt)
+  text(weight: 600)[Betreff: #subject]
 }
 #if doc.at("headerText", default: "") != "" {
   v(12pt)

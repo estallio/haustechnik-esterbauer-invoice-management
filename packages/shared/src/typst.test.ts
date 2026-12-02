@@ -39,7 +39,7 @@ describe('toTypstData', () => {
   it('gibt die UID des Empfängers mit und formatiert den Leistungszeitraum', () => {
     const doc = {
       ...createEmptyDocument('INVOICE', { id: 'd', now: '2027-03-12T08:00:00.000Z' }),
-      customer: { name: 'Firma', address: 'Weg 1', uid: 'ATU12345678', customerId: null },
+      customer: { name: 'Firma', address: 'Weg 1', uid: 'ATU12345678', customerId: null, isBusiness: true },
       servicePeriod: { kind: 'RANGE' as const, from: '2027-03-01', to: '2027-03-15' },
     }
     const { data } = toTypstData(doc, company)
@@ -48,6 +48,14 @@ describe('toTypstData', () => {
     expect(formatServicePeriod({ kind: 'DATE', date: '2027-03-12' })).toBe('12.03.2027')
     expect(formatServicePeriod({ kind: 'RANGE', from: '2027-03-12', to: '2027-03-12' })).toBe('12.03.2027')
     expect(formatServicePeriod({ kind: 'TEXT', text: 'KW 16–18/2027' })).toBe('KW 16–18/2027')
+  })
+
+  it('gibt den Betreff mit, wenn gesetzt, aber nie die Projektbezeichnung', () => {
+    const base = createEmptyDocument('OFFER', { id: 'd', now: '2027-03-12T08:00:00.000Z' })
+    const withSubject = toTypstData({ ...base, subject: 'Badsanierung', projectName: 'Berger Leonding Bad' }, company).data
+    expect(withSubject.subject).toBe('Badsanierung')
+    expect(JSON.stringify(withSubject)).not.toContain('Berger Leonding Bad')
+    expect(toTypstData({ ...base, subject: '  ' }, company).data).not.toHaveProperty('subject')
   })
 
   it('lehnt unvollständige Firmendaten ab', () => {

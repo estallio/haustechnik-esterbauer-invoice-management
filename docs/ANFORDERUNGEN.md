@@ -19,7 +19,11 @@ Design-Entwürfe (privat, claude.ai):
 - **Rabatte**: auf den ganzen Beleg (vor USt.) und individuell je Position; alle Summen berücksichtigen beide.
 - Variabler USt.-Satz (Standard 20 %).
 - Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
-  **Leistungsdatum/-zeitraum** (neues Feld), UID des Absenders, UID des Empfängers ab 10.000 € brutto.
+  **Leistungsdatum/-zeitraum**, UID des Absenders. **UID des Empfängers** nur bei Unternehmen (Kunde als Unternehmen
+  markiert), Pflicht ab 10.000 € brutto – die App warnt, wenn sie fehlt. Kundennummer ist keine Pflichtangabe
+  (wird nur gedruckt, wenn vorhanden).
+- **Betreff** optional, wird im PDF als „Betreff: …“ gedruckt, wenn gesetzt.
+- **Projektbezeichnung** optional, nur intern für den Installateur (Suche/Liste), nicht im PDF.
 - Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
   in der App oder aus der Buchhaltung.
 - **Nummern** werden automatisch je Belegart aus einem Nummernkreis vergeben (z. B. `2027-018`). Sie können
@@ -76,4 +80,4 @@ Design-Entwürfe (privat, claude.ai):
 - Login mit **Better Auth** (Passkey, 2FA), Benutzerverwaltung, API-Schlüssel für MCP.
 - Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Worker, Backup.
 - Daten zentral am Server; Synchronisation zwischen Browser und Desktop-App über die API; optional Offline-Cache.
-- Regelmäßige Backups; Import des alten JSON-Exports (Electron-App v1.x) inkl. Probelauf.
+- Regelmäßige Backups. Import des alten JSON-Exports (Electron-App v1.x) ist vorbereitet, aber vorerst zurückgestellt.

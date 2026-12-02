@@ -116,6 +116,8 @@ export const CustomerSnapshotSchema = z.object({
   uid: z.string().min(1).nullable().default(null),
   /** Kundennummer, wird im Belegkopf als „Kundennummer“ angezeigt (z. B. `K-0412`). */
   customerId: z.string().min(1).nullable().default(null),
+  /** Unternehmen (hat ggf. eine UID); Privatkunden haben keine UID. */
+  isBusiness: z.boolean().default(false),
 })
 export type CustomerSnapshot = z.infer<typeof CustomerSnapshotSchema>
 
@@ -140,8 +142,10 @@ const DocumentBaseSchema = z.object({
   date: IsoDateSchema,
   servicePeriod: ServicePeriodSchema.nullable().default(null),
   customer: CustomerSnapshotSchema,
-  /** Betreff, für Suche/Listen (nicht im PDF). */
+  /** Betreff; für Suche/Listen, im PDF gedruckt, wenn gesetzt. */
   subject: z.string().default(''),
+  /** Interne Projektbezeichnung (z. B. „Berger Leonding Bad“); nur für Suche/Listen, nicht im PDF. */
+  projectName: z.string().default(''),
   /** Überschrift unter „Angebot“/„Rechnung“ im PDF. */
   headline: z.string().default(''),
   headerText: z.string().default(''),

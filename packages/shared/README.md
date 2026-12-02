@@ -13,7 +13,8 @@ pnpm --filter @hte/shared typecheck
 
 - **Beleg** (`DocumentSchema`): diskriminierte Union aus `OfferSchema` (`type: 'OFFER'`) und `InvoiceSchema`
   (`type: 'INVOICE'`). Felder: `id`, `number` (`null` bei Entwürfen), `date`, `servicePeriod`, `validUntil` (nur
-  Angebote), `customer`, `subject` (für Suche/Listen, nicht im PDF), `headline`, `headerText`, `footerText`,
+  Angebote), `customer`, `subject` (Betreff; im PDF, wenn gesetzt), `projectName` (interne Projektbezeichnung, nur
+  Suche/Listen, nicht im PDF), `headline`, `headerText`, `footerText`,
   `vatRate` (Standard 20), `discountPercent` (Belegrabatt, Standard 0), `items`, `status`, `sourceDocumentId`
   (z. B. Angebot einer Rechnung), `createdAt`, `updatedAt`, `deletedAt` (Soft-Delete wie in der alten App).
 - **Status**: Angebot `DRAFT | SENT | ACCEPTED | REJECTED | INVOICED`, Rechnung `DRAFT | SENT | PAID | CANCELLED`.
@@ -24,7 +25,7 @@ pnpm --filter @hte/shared typecheck
 - **Position**: `title`, `text` (Zusatztext, mehrzeilig), `quantity`, `unit`, `unitPriceCents`,
   `discountPercent`, `alternatives`. **Alternativen** haben dieselben Felder (ohne `type`/`alternatives`),
   werden angezeigt, zählen aber nicht zur Summe.
-- **Kunde** (`customer`): Momentaufnahme `{ name, address, uid, customerId }` – kein Verweis auf einen Kundenstamm.
+- **Kunde** (`customer`): Momentaufnahme `{ name, address, uid, customerId, isBusiness }` – kein Verweis auf einen Kundenstamm.
   `customerId` ist die im Belegkopf angezeigte Kundennummer (z. B. `K-0412`).
 - **Leistungszeitraum** (`servicePeriod`): `{ kind: 'DATE', date }`, `{ kind: 'RANGE', from, to }` oder
   `{ kind: 'TEXT', text }` (z. B. „KW 16–18/2027“), oder `null`. Strukturiert, damit Rechnungen ein prüfbares
@@ -89,6 +90,11 @@ Den Angebotsstatus auf `INVOICED` zu setzen ist Sache des Aufrufers (API).
   Nachkommastellen, doppelte IDs, Positionen vor der ersten Gruppe (→ neue Gruppe „Allgemein“), geänderte
   Positionsnummern, Abweichung der neu berechneten Nettosumme vom gespeicherten `amount`.
 - Ergebnis: `{ format, documents: [{ legacyId, document, warnings }], skipped: [{ index, legacyId, number, reason }] }`.
+
+## Prüfungen (`checks.ts`)
+
+`checkDocument({ type, customer, grossCents })` liefert nicht blockierende Hinweise, derzeit
+`RECIPIENT_UID_MISSING`: Rechnung über 10.000 € brutto an ein Unternehmen (`customer.isBusiness`) ohne UID.
 
 ## PDF (`typst.ts`)
 

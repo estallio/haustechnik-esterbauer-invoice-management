@@ -78,6 +78,7 @@ export function convertOfferToInvoice(
     servicePeriod: offer.servicePeriod,
     customer: { ...offer.customer },
     subject: offer.subject,
+    projectName: offer.projectName,
     headline,
     headerText: offer.headerText,
     footerText: options.footerText ?? DEFAULT_INVOICE_FOOTER_TEXT,

@@ -29,6 +29,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      pdf:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -38,6 +40,7 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
       AUTH_SIGN_UP_ENABLED: ${AUTH_SIGN_UP_ENABLED:-true}
       RUN_MIGRATIONS: 'true'
+      PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://pdf:3001}
     ports:
       - '${API_PORT:-3000}:3000'
     healthcheck:

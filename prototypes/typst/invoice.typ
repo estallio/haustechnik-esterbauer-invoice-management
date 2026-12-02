@@ -1,7 +1,9 @@
 // Prototype: invoice/offer layout in Typst.
 // Data comes from a JSON file in the same shape as the app's documents.
-//   typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
-//     --input data=sample.json invoice.typ out.pdf
+//   typst compile --root ../.. --ignore-system-fonts --font-path ../../apps/pdf/templates/fonts \
+//     --input data=sample.json --input company=../../apps/pdf/templates/company.example.json \
+//     invoice.typ out/rechnung-typst.pdf
+// (logo/background come from apps/pdf/templates/assets, hence --root)
 // Page breaks, repeating table headers and "keep group header with first
 // position" are handled by Typst itself – no manual height measuring.
 //
@@ -73,8 +75,8 @@
   paper: "a4",
   margin: (left: 57pt, top: 110pt, right: 38pt, bottom: 100pt),
   background: {
-    place(top + left, dy: 454pt, image("assets/background.png", width: 400pt))
-    place(top + left, dx: 315.28pt, dy: 25pt, image("assets/logo.png", width: 240pt))
+    place(top + left, dy: 454pt, image("/apps/pdf/templates/assets/background.png", width: 400pt))
+    place(top + left, dx: 315.28pt, dy: 25pt, image("/apps/pdf/templates/assets/logo.png", width: 240pt))
     footer-column(57pt, 113pt, (company.name, company.address, company.place))
     footer-column(194pt, 171.28pt, (company.tel, company.email, company.website))
     footer-column(392.28pt, 165pt, ("IBAN: " + company.iban, "BIC: " + company.bic, "UID: " + company.uid))

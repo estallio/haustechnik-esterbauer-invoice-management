@@ -1,0 +1,110 @@
+# Self-hosted stack. Copy .env.example to .env and fill in the secrets first.
+name: haustechnik
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-invoice}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-invoice}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Bound to localhost only, for local development (pnpm dev:api) and psql.
+    ports:
+      - '127.0.0.1:${DB_PORT:-5432}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-invoice}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-invoice}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+      AUTH_SIGN_UP_ENABLED: ${AUTH_SIGN_UP_ENABLED:-true}
+      RUN_MIGRATIONS: 'true'
+    ports:
+      - '${API_PORT:-3000}:3000'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Typst renderer. Internal only (no host port): api and worker call http://pdf:3001/render.
+  # To try it from the host, temporarily add `ports: ['127.0.0.1:3101:3001']`.
+  pdf:
+    build:
+      context: .
+      dockerfile: apps/pdf/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+    expose:
+      - '3001'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ---- Planned services (see docs/MODERNISIERUNG.md, section 5) ----
+
+  # worker:   # background jobs: Datanorm import, embeddings
+  #   build:
+  #     context: .
+  #     dockerfile: apps/worker/Dockerfile
+  #   depends_on:
+  #     db: { condition: service_healthy }
+
+  # web:      # static SPA (React/Vite build) served by nginx or caddy
+  #   build:
+  #     context: .
+  #     dockerfile: apps/web/Dockerfile
+
+  # caddy:    # reverse proxy + automatic HTTPS: / -> web, /api -> api
+  #   image: caddy:2
+  #   ports: ['80:80', '443:443']
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+
+  # backup:   # scheduled pg_dump to external storage
+  #   image: postgres:17
+  #   # entrypoint: cron + pg_dump script, uploads to S3/SFTP
+
+volumes:
+  db-data:
+  # caddy-data:
+  # caddy-config:

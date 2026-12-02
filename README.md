@@ -48,6 +48,7 @@ Der Import erkennt das alte RxDB-Exportformat und das neue Format.
 apps/web/          Web-App (React 19, Vite) – aktueller Stand, wird auf das neue UI umgebaut
 apps/api/          REST-API + MCP-Server (Hono, Better Auth, PostgreSQL/Drizzle) – im Aufbau
 packages/shared/   Domänenmodell, Berechnungen, Nummernlogik (TypeScript, zod) – im Aufbau
-prototypes/typst/  Typst-Rechnungsvorlagen (invoice-v2.typ = neues Layout)
+apps/pdf/          PDF-Dienst (Typst): templates/invoice-v2.typ = neues Rechnungslayout, render.sh
+prototypes/typst/  Typst-Referenz des alten pdfmake-Layouts
 docs/              Plan, Entscheidungen, Anforderungen
 ```

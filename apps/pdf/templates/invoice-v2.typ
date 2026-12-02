@@ -1,7 +1,8 @@
 // Invoice/offer layout v2 ("Variante I" from the design canvas).
-//   typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
+// Single source of truth for the invoice/offer layout (used by apps/pdf and ./render.sh):
+//   typst compile --ignore-system-fonts --font-path fonts \
 //     --input data=sample-v2.json --input company=company.example.json \
-//     invoice-v2.typ out/rechnung-v2.pdf
+//     invoice-v2.typ ../out/rechnung-v2.pdf
 //
 // Data: same shape as sample.json. Optional extensions (all may be missing):
 //   document: discount (percent, default 0), validUntil, customerId, servicePeriod
@@ -89,7 +90,7 @@
 // ---------- text defaults ----------
 // CSS line-height 1.35: a line box of 1.35em with the baseline where browsers put it
 #set text(font: "Open Sans", size: 9.75pt, lang: "de", fill: ink, top-edge: 1.06em, bottom-edge: -0.29em)
-// only Open Sans Semibold (600) and Exo Medium (500) are available in src/pdf/fonts
+// only Open Sans Semibold (600) and Exo Medium (500) are available in templates/fonts
 #show strong: set text(weight: 600)
 #set par(leading: 0pt, spacing: 0pt)
 #set block(spacing: 0pt)

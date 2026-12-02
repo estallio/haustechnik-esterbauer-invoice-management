@@ -1,0 +1,92 @@
+// Angebot → Rechnung.
+import { isoDateInTimeZone } from './dates.ts'
+import { DEFAULT_INVOICE_FOOTER_TEXT, randomId } from './defaults.ts'
+import { DOCUMENT_TYPE_LABELS, InvoiceSchema } from './schemas.ts'
+import type { DocumentItem, Invoice, Offer } from './schemas.ts'
+
+/**
+ * Auswahl des Kunden je Position mit Alternativen: Positions-ID → ID der gewählten Alternative.
+ * `null` oder fehlender Eintrag = ursprüngliche Position behalten.
+ */
+export type AlternativeSelection = Readonly<Record<string, string | null | undefined>>
+
+export interface ConvertOfferOptions {
+  /** ID-Erzeuger für den neuen Beleg und alle Elemente (Standard: UUID). */
+  newId?: () => string
+  /** Zeitstempel für createdAt/updatedAt (ISO). Standard: jetzt. */
+  now?: string
+  /** Rechnungsdatum. Standard: Datum von `now` in Wien. */
+  date?: string
+  /** Fußtext der Rechnung. Standard: Rechnungs-Fußtext der alten App. */
+  footerText?: string
+}
+
+/**
+ * Erzeugt eine Rechnung (Entwurf, ohne Nummer) aus einem Angebot.
+ * - Gewählte Alternativen ersetzen ihre Position (Titel, Text, Menge, Einheit, Preis, Rabatt der Alternative).
+ * - Die Rechnung enthält keine Alternativen.
+ * - Überschrift „Angebot“ wird zu „Rechnung“, wenn sie unverändert war; Fußtext = Rechnungs-Standardtext.
+ * - Alle Elemente bekommen neue IDs; `sourceDocumentId` verweist auf das Angebot.
+ * Wirft einen Fehler, wenn die Auswahl auf unbekannte Positionen oder Alternativen verweist.
+ */
+export function convertOfferToInvoice(
+  offer: Offer,
+  selection: AlternativeSelection = {},
+  options: ConvertOfferOptions = {},
+): Invoice {
+  const newId = options.newId ?? randomId
+  const now = options.now ?? new Date().toISOString()
+
+  const positionsById = new Map(
+    offer.items.filter((item) => item.type === 'POSITION').map((position) => [position.id, position]),
+  )
+  for (const [positionId, alternativeId] of Object.entries(selection)) {
+    if (alternativeId === null || alternativeId === undefined) continue
+    const position = positionsById.get(positionId)
+    if (!position) throw new Error(`Auswahl: Position ${positionId} gibt es im Angebot nicht.`)
+    if (!position.alternatives.some((alternative) => alternative.id === alternativeId)) {
+      throw new Error(`Auswahl: Position ${positionId} hat keine Alternative ${alternativeId}.`)
+    }
+  }
+
+  const items: DocumentItem[] = offer.items.map((item) => {
+    if (item.type === 'GROUP') return { ...item, id: newId() }
+    const chosenId = selection[item.id]
+    const chosen = chosenId ? item.alternatives.find((alternative) => alternative.id === chosenId) : undefined
+    const source = chosen ?? item
+    return {
+      id: newId(),
+      type: 'POSITION',
+      title: source.title,
+      text: source.text,
+      quantity: source.quantity,
+      unit: source.unit,
+      unitPriceCents: source.unitPriceCents,
+      discountPercent: source.discountPercent,
+      alternatives: [],
+    }
+  })
+
+  const headline = offer.headline === DOCUMENT_TYPE_LABELS.OFFER ? DOCUMENT_TYPE_LABELS.INVOICE : offer.headline
+
+  return InvoiceSchema.parse({
+    id: newId(),
+    type: 'INVOICE',
+    status: 'DRAFT',
+    number: null,
+    date: options.date ?? isoDateInTimeZone(now),
+    servicePeriod: offer.servicePeriod,
+    customer: { ...offer.customer },
+    subject: offer.subject,
+    headline,
+    headerText: offer.headerText,
+    footerText: options.footerText ?? DEFAULT_INVOICE_FOOTER_TEXT,
+    vatRate: offer.vatRate,
+    discountPercent: offer.discountPercent,
+    items,
+    sourceDocumentId: offer.id,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+  })
+}

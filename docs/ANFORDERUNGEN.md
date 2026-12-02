@@ -5,7 +5,7 @@ Gesammelte Anforderungen (Stand 02.12.2026). Technische Entscheidungen und Roadm
 Design-Entwürfe (privat, claude.ai):
 
 - Rechnungslayout: <https://claude.ai/artifact/BycK5XcE5Rwwn3JVDJCEAL> – gewählt: **Variante I**, umgesetzt in
-  [`prototypes/typst/invoice-v2.typ`](../prototypes/typst/invoice-v2.typ)
+  [`apps/pdf/templates/invoice-v2.typ`](../apps/pdf/templates/invoice-v2.typ)
 - App-UI: <https://claude.ai/artifact/TMELn1myXpbsMJT1fCRxkF> – gewählt: **Variante 4 · Übersichtlich**
 
 ## 1. Belege (Angebote & Rechnungen)
@@ -14,14 +14,19 @@ Design-Entwürfe (privat, claude.ai):
 - Positionen mit Menge, Einheit, Einzelpreis, Gesamt; **Zusatztext** (mehrzeilig) je Position.
 - **Gruppen optional**: Belege mit Gruppen (Gruppensummen, Zusammenfassung) oder als einfache Liste ohne Gruppen.
 - **Alternativpositionen** je Position: werden angezeigt, zählen nicht zur Summe, mit Mehr-/Minderpreis.
-  Beim Umwandeln Angebot → Rechnung muss eine vom Kunden gewählte Alternative übernommen werden können (offen: wie).
+  Beim Umwandeln Angebot → Rechnung wird je Position angegeben, welche Alternative der Kunde gewählt hat (oder die
+  ursprüngliche Position); die gewählte Alternative ersetzt die Position, die Rechnung enthält keine Alternativen.
 - **Rabatte**: auf den ganzen Beleg (vor USt.) und individuell je Position; alle Summen berücksichtigen beide.
 - Variabler USt.-Satz (Standard 20 %).
 - Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
   **Leistungsdatum/-zeitraum** (neues Feld), UID des Absenders, UID des Empfängers ab 10.000 € brutto.
 - Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
   in der App oder aus der Buchhaltung.
-- Offen: Nummernvergabe erst beim Abschließen (lückenlos) und PDF danach fixieren; Autosave mit Versionen.
+- **Nummern** werden automatisch je Belegart aus einem Nummernkreis vergeben (z. B. `2027-018`). Sie können
+  nachträglich bearbeitet werden, mit Warnhinweisen (Lücke, Reihenfolge, Jahr, Format); die geänderte Nummer ist dann
+  für diesen Beleg reserviert und für andere gesperrt.
+- Rabatte vorerst nur in Prozent (je Position/Alternative und auf den ganzen Beleg).
+- Offen: PDF nach dem Versenden fixieren; Autosave mit Versionen; Zahlungserfassung.
 
 ## 2. PDF / Rechnungslayout
 

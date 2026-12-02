@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+
+import company from '../../../apps/pdf/templates/company.example.json' with { type: 'json' }
+import sampleNoGroups from '../../../apps/pdf/templates/sample-v2-ohne-gruppen.json' with { type: 'json' }
+import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: 'json' }
+import { documentFromSample } from './__fixtures__/sample.ts'
+import { createEmptyDocument } from './defaults.ts'
+import { TypstInputSchema, formatServicePeriod, toTypstData } from './typst.ts'
+
+describe('toTypstData', () => {
+  it('reproduziert sample-v2.json (Angebot mit Gruppen, Alternativen, Rabatten)', () => {
+    const result = toTypstData(documentFromSample(sampleV2), company)
+    expect(result.data).toEqual(sampleV2)
+    expect(JSON.parse(JSON.stringify(result.data))).toEqual(sampleV2)
+    expect(result.company).toEqual(company)
+    expect(TypstInputSchema.safeParse(result).success).toBe(true)
+  })
+
+  it('reproduziert sample-v2-ohne-gruppen.json (Rechnung ohne Gruppen)', () => {
+    expect(toTypstData(documentFromSample(sampleNoGroups), company).data).toEqual(sampleNoGroups)
+  })
+
+  it('lässt leere optionale Felder weg und liefert leere Nummer für Entwürfe', () => {
+    const draft = createEmptyDocument('INVOICE', { id: 'd', now: '2027-03-12T08:00:00.000Z' })
+    const { data } = toTypstData(draft, company)
+    expect(data).toEqual({
+      type: 'INVOICE',
+      documentId: '',
+      date: '12.03.2027',
+      customer: { name: '', address: '' },
+      headline: 'Rechnung',
+      headerText: '',
+      tax: 20,
+      positions: [],
+      footerText: draft.footerText,
+    })
+  })
+
+  it('gibt die UID des Empfängers mit und formatiert den Leistungszeitraum', () => {
+    const doc = {
+      ...createEmptyDocument('INVOICE', { id: 'd', now: '2027-03-12T08:00:00.000Z' }),
+      customer: { name: 'Firma', address: 'Weg 1', uid: 'ATU12345678', customerId: null },
+      servicePeriod: { kind: 'RANGE' as const, from: '2027-03-01', to: '2027-03-15' },
+    }
+    const { data } = toTypstData(doc, company)
+    expect(data.customer).toEqual({ name: 'Firma', address: 'Weg 1', uid: 'ATU12345678' })
+    expect(data.servicePeriod).toBe('01.03.2027 – 15.03.2027')
+    expect(formatServicePeriod({ kind: 'DATE', date: '2027-03-12' })).toBe('12.03.2027')
+    expect(formatServicePeriod({ kind: 'RANGE', from: '2027-03-12', to: '2027-03-12' })).toBe('12.03.2027')
+    expect(formatServicePeriod({ kind: 'TEXT', text: 'KW 16–18/2027' })).toBe('KW 16–18/2027')
+  })
+
+  it('lehnt unvollständige Firmendaten ab', () => {
+    const { uid: _uid, ...incomplete } = company
+    expect(() => toTypstData(documentFromSample(sampleV2), incomplete as typeof company)).toThrow()
+  })
+})

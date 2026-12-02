@@ -104,8 +104,8 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
  │  pdf, worker, backup                                        └───┬──────────┬─────┘ │
  └─────────────────────────────────────────────────────────────────┼──────────┼───────┘
                                                                    ▼          ▼
-                                              Claude (Anthropic API     Speech-to-Text
-                                              oder Bedrock EU)          (Voxtral / OpenAI)
+                                              Mistral La Plateforme     Speech-to-Text
+                                              (DeepSeek V4.1 Flash)     (Mistral Voxtral)
 ```
 
 ### Komponenten
@@ -113,7 +113,7 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
 | Komponente | Inhalt |
 |---|---|
 | **Panel** (`apps/web/src/assistant/`) | Eigene shadcn-Komponenten auf `useChat` (`@ai-sdk/react`, `DefaultChatTransport` → `/agent/chat`). Thread, Composer (Port aus s4e), Tool-Karten (Ergebnis-Tabellen, Freigaben, Vorschläge), Vorschlags-Chips je Ansicht. Panel öffnen mit Strg+J, Push-to-Talk mit gehaltenem Strg+M. Hinweis „KI-Assistent“ (AI Act Art. 50). |
-| **Transkription** | `useTranscription` → `POST /agent/transcribe` → STT-Adapter (Voxtral Standard, `gpt-transcribe` als Alternative) → `{ text }`. Audio nur im Speicher, max. 2 min / 25 MB, kein Logging des Inhalts. Fachvokabular als Prompt/Keywords, soweit der Anbieter das kann (Pressfitting, Vorlauf, Geberit, Viega …). |
+| **Transkription** | `useTranscription` → `POST /agent/transcribe` → STT-Adapter (Mistral Voxtral) → `{ text }`. Audio nur im Speicher, max. 2 min / 25 MB, kein Logging des Inhalts. Fachvokabular als Prompt/Keywords, soweit der Anbieter das kann (Pressfitting, Vorlauf, Geberit, Viega …). |
 | **Agent-Server** (`apps/agent`, neuer Container) | Hono + `@mastra/core` 1.86 + `@mastra/ai-sdk` (`handleChatStream`, AI SDK v7) + `@mastra/memory`/`@mastra/pg`. Prüft die Session per `GET /api/me`, setzt `RequestContext` (Benutzer, Rolle, `activeView`). |
 | **Server-Tools = MCP** | `MCPClient` (`@mastra/mcp`) auf `http://api:3000/mcp`. Eigenes `fetch` leitet das Session-Token des Benutzers weiter. Pro Request `listToolsets()`, weil `/mcp` jede Anfrage authentifiziert. Tool-Allowlist im Agent: kein `issue_document` (solange `agentsMayIssue` aus ist), kein `get_issued_pdf`/`preview_document_pdf` als Base64 in den Kontext (sprengt ihn) – PDFs nur als Link/Datei-ID. |
 | **UI-Tools = Client-Tools** | Im Agent nur als Schema ohne `execute` definiert. Der Lauf endet mit `input-available`, der Browser führt sie in `onToolCall` aus, gibt das Ergebnis mit `addToolOutput` zurück, `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` setzt fort. |
@@ -190,7 +190,7 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
 - Vor `resumeStream` prüfen, ob der offene Lauf zu Thread und Benutzer gehört.
 - Die API prüft ohnehin jede Änderung.
 - Geld rechnet nie das Modell: Summen kommen aus `calculate_totals`, Preise aus `suggest_sales_price` (deterministisch,
-  mit Begründung „EK 10,00 € + 50 % Aufschlag Warengruppe X, Kunde A ohne Rabatt“).
+  mit Begründung „EK 10,00 € + 50 % Aufschlag“, nur für diese Position).
 
 ## 6. Sprache
 
@@ -220,12 +220,11 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
   | Anbieter | Preis | Bemerkung |
   |---|---|---|
   | Mistral Voxtral Mini Transcribe | ≈ 0,003 $ | EU-Anbieter, offene Gewichte, in s4e erprobt ([Mistral](https://mistral.ai/news/voxtral-transcribe-2)) |
-  | OpenAI `gpt-transcribe` | 0,0045 $ | `prompt` + `keywords`, EU-Residency nur nach Freigabe und mit Aufschlag ([Preise](https://developers.openai.com/api/docs/pricing), [Residency](https://developers.openai.com/api/docs/guides/data-residency.md)) |
   | Deepgram Nova-3 | ≈ 0,0043 $ | hat `de-AT`, EU-Endpunkt ([Deepgram](https://developers.deepgram.com/docs/models-languages-overview)) |
   | Speechmatics | 0,24 $/h | EU-Verarbeitung wählbar ([Speechmatics](https://www.speechmatics.com/pricing.md)) |
 
-  - **Achtung:** `whisper-1`, `gpt-4o-transcribe` und `gpt-4o-mini-transcribe` werden am **26.02.2027 abgeschaltet**
-    ([OpenAI Deprecations](https://developers.openai.com/api/docs/deprecations)). Nicht neu darauf bauen.
+  - **Entscheidung (02.12.2026): keine OpenAI- oder Anthropic-Modelle.** Voxtral ist gesetzt; Deepgram/Speechmatics nur
+    als Ausweichoption, falls der Dialekt-Test mit Voxtral schlecht ausfällt.
   - Lokales whisper.cpp / faster-whisper (large-v3-turbo) wäre maximal privat, auf Server-CPU aber spürbar langsamer
     (Messwerte fehlen).
   - Dialekt: Whisper-Modelle verwechseln süddeutsche/österreichische Dialektwörter
@@ -269,30 +268,25 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
   - Service `agent` im `docker-compose.yml`: Node ≥ 22, `init: true`, nur intern erreichbar, Healthcheck.
   - Caddy: `/agent/*` → `agent:4000` mit gleicher Origin (Cookie). Streams nicht puffern (Caddy flusht SSE; sonst
     `flush_interval -1`).
-  - Env: `ANTHROPIC_API_KEY` bzw. Bedrock-Credentials, `STT_PROVIDER`, `MISTRAL_API_KEY`, `API_INTERNAL_URL`.
+  - Env: `MISTRAL_API_KEY` (LLM und STT), `AGENT_MODEL`, `AGENT_REASONING_EFFORT`, `API_INTERNAL_URL`.
 
 ## 8. LLM, Datenschutz, Sicherheit
 
-- **Modell**
-  - Standard **Claude Sonnet 5.5** (`claude-sonnet-5-5`, 2 $/10 $ pro Mio. Tokens): schnell genug für Sprache/UI,
-    gut bei Tool-Nutzung.
-  - Für aufwendige Aufgaben (Angebot zusammenstellen, Gruppieren) wahlweise **Claude Opus 5.5**
-    (`claude-opus-5-5`, 4 $/20 $).
-  - Anbindung über den AI-SDK-Provider (`@ai-sdk/anthropic` bzw. `@ai-sdk/amazon-bedrock`). Effort niedrig/mittel für
-    Chat.
-  - System-Prompt und Tool-Definitionen stabil halten, damit **Prompt-Caching** greift.
+- **Modell (Entscheidung 02.12.2026)**
+  - Standard: **DeepSeek V4.1 Flash, gehostet von Mistral** auf La Plateforme (`deepseek-v4-flash-1017`), mit
+    **niedrigem Reasoning-Aufwand** („Low“). Keine OpenAI- und keine Anthropic-Modelle.
+  - Laut Mistral-Doku ein offen lizenziertes Drittmodell, unverändert gehostet, Text- und Bildeingabe, für Agenten und
+    lange Kontexte gedacht; Status derzeit **Public Preview** (seit 28.10.2026)
+    ([Mistral-Doku](https://docs.mistral.ai/models/deepseek-v4-flash-1017.md)).
+  - Anbindung in Mastra über den AI-SDK-Provider `@ai-sdk/mistral`. Modell-ID und Reasoning-Parameter beim Bau
+    gegen die aktuelle Mistral-Doku prüfen; Tool-Calling mit dem 25-Sätze-Testset verifizieren.
+  - Ausweichmodell bei Problemen (Preview, Tool-Calling): ein Mistral-eigenes Modell (z. B. Mistral Medium) – gleicher
+    Anbieter, nur Konfiguration.
 - **Datenschutz**
   - Kundendaten (Namen, Adressen, Preise) sind personenbezogen.
-  - Anthropic trainiert nicht mit API-Daten. Es gibt einen DPA (Anthropic als Auftragsverarbeiter)
-    ([Commercial Terms](https://www.anthropic.com/legal/commercial-terms),
-    [DPA](https://www.anthropic.com/legal/data-processing-addendum)).
-  - Aufbewahrung: laut Doku standardmäßig keine bzw. Löschung binnen 30 Tagen, ZDR auf Anfrage
-    ([Retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)).
-  - Die Anthropic-API bietet **keine EU-Verarbeitung**: `inference_geo` kennt nur `global`/`us`
-    ([Data Residency](https://platform.claude.com/docs/en/manage-claude/data-residency)).
-  - EU-only geht über **AWS Bedrock** (eu-central-1, Geo-Profil;
-    [AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.md)) oder Vertex AI EU
-    (Preview).
+  - Mistral ist ein EU-Anbieter (Frankreich); AV-Vertrag (DPA) mit Mistral abschließen, Bedingungen zu Training und
+    Aufbewahrung für La Plateforme vor dem Livebetrieb prüfen.
+  - Ein Anbieter für LLM und Spracherkennung → nur ein AV-Vertrag.
 - **Datensparsamkeit**
   - Tools liefern nur benötigte Felder, keine PDFs.
   - Audio wird nicht gespeichert.
@@ -312,9 +306,8 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
 
   | Posten | pro Monat |
   |---|---|
-  | Claude Sonnet 5.5 | ≈ 30 $ (Spanne 20–50 $) |
-  | Claude Opus 5.5 durchgehend | ≈ 60 $ |
-  | STT (≈ 165 min, Voxtral bzw. `gpt-transcribe`) | < 1 $ |
+  | DeepSeek V4.1 Flash bei Mistral (≈ 0,30 $ / 1,20 $ pro Mio. Tokens laut Sekundärquelle, zu bestätigen; ohne Cache gerechnet) | ≈ 5–10 $ |
+  | STT (≈ 165 min, Voxtral) | < 1 $ |
   | Server | 0 € (läuft im bestehenden Compose) |
 
   - Ein Kostenlimit pro Tag im Agent-Server (Token-Zähler, Warnung) verhindert Ausreißer.
@@ -357,10 +350,10 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
 | Frage | Empfehlung |
 |---|---|
 | Agent im API-Prozess oder eigener Container? | **Eigener Container `agent`**, Zugriff über `/mcp`. Agent-Regeln gelten automatisch, Schlüssel getrennt. |
-| LLM-Anbieter / Region | Start mit **Anthropic-API** + DPA. Soll alles in der EU bleiben → **Bedrock eu-central-1** (nur Konfiguration). |
-| Modell | **Sonnet 5.5** als Standard, Opus 5.5 testweise für Gruppieren/Angebote. Nach Eval-Ergebnis entscheiden. |
+| LLM-Anbieter / Region | **Entschieden:** Mistral La Plateforme (EU), keine OpenAI/Anthropic-Modelle. |
+| Modell | **Entschieden:** DeepSeek V4.1 Flash (bei Mistral), Reasoning „Low“. Mit Testset prüfen; Fallback Mistral-eigenes Modell. |
 | Chat-UI | **Eigene shadcn-Komponenten + `useChat`**, Composer-Teile aus s4e portieren. assistant-ui nur bei Bedarf. |
-| STT-Anbieter | **Voxtral** (EU, günstig, erprobt) als Start. Endgültig nach dem Aufnahmetest. Lokales Whisper nur bei harter Vorgabe. |
+| STT-Anbieter | **Voxtral** (Mistral). Dialekt-Aufnahmetest vor dem Livebetrieb. |
 | Push-to-Talk vs. Echtzeit | **Push-to-Talk**. Transkript vor dem Senden sichtbar, Auto-Senden optional. |
 | Sprachausgabe | **Nein** im MVP. |
 | Änderungen: Vorschlag oder direkt per MCP? | **Vorschlag im Editor** für offene Belege, Freigabekarte für neue Entwürfe. |

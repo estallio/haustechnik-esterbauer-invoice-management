@@ -61,11 +61,16 @@ Design-Entwürfe (privat, claude.ai):
 
 - Kataloge typischer österreichischer/deutscher Großhändler und Hersteller: **Datanorm**-Import, Lieferanten-APIs,
   Webshops – Planung in eigener Session.
-- Artikelsuche mit Artikelnummer, Lieferant und **Einkaufspreis**; **kundenspezifische Verkaufspreise/Aufschläge**
-  (z. B. EK 10 €, Kunde A 15 €, Kunde B 12 €); Übernahme in den Beleg.
+- Artikelsuche mit Artikelnummer, Lieferant und **Einkaufspreis**; Übernahme in den Beleg.
+- **Preis je Position, nicht je Kunde:** An der Position, die gerade bearbeitet wird, stehen optional Einkaufspreis
+  (EK), Lieferant/Artikelnummer und Aufschlag; daraus wird der Verkaufspreis vorgeschlagen und bleibt frei änderbar
+  (z. B. EK 10 € → in dieser Rechnung 15 €, in einer anderen 12 €). Keine Preislisten oder Konditionen pro Kunde
+  verwalten. EK und Aufschlag sind intern und werden nicht gedruckt.
 
 ## 5. Assistent / Agent
 
+- Modell: **DeepSeek V4.1 Flash, gehostet von Mistral** (Reasoning „Low“), Spracherkennung Mistral Voxtral – **keine
+  OpenAI- oder Anthropic-Modelle**.
 - **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
   Aufnahme-Animation) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
   zum Vergleich), passt die Ansicht an und führt Aktionen aus – Änderungen erst nach Bestätigung.
@@ -75,7 +80,7 @@ Design-Entwürfe (privat, claude.ai):
   - neues Angebot für einen Kunden aus Vorlagen/früheren Angeboten
   - Belege ohne Gruppen in Gruppen umwandeln
   - Positionen, Alternativen und Texte aus anderen Belegen suchen, vorschlagen und übernehmen
-  - Produkte in Katalogen suchen, Einkaufspreis beim Anbieter nennen, Verkaufspreise je Kunde vorschlagen
+  - Produkte in Katalogen suchen, Einkaufspreis beim Anbieter nennen, Verkaufspreis für die aktuelle Position vorschlagen
   - Rabatt auf den ganzen Beleg setzen
   - Entwürfe löschen
 - **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln

@@ -1,0 +1,21 @@
+{
+  "name": "@hte/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Domänenmodell (zod-Schemas), Berechnungen und Nummernlogik – gemeinsam für API, MCP, PDF und Web",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,6 +1,6 @@
 // Prototype: invoice/offer layout in Typst.
 // Data comes from a JSON file in the same shape as the app's documents.
-//   typst compile --ignore-system-fonts --font-path ../../src/pdf/fonts \
+//   typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
 //     --input data=sample.json invoice.typ out.pdf
 // Page breaks, repeating table headers and "keep group header with first
 // position" are handled by Typst itself – no manual height measuring.

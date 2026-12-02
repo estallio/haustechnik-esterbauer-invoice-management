@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Build-Skripte nur für explizit erlaubte Pakete
+allowBuilds:
+  esbuild: true
+  '@parcel/watcher': false

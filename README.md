@@ -17,7 +17,7 @@ siehe [docs/MODERNISIERUNG.md](docs/MODERNISIERUNG.md) und [docs/ANFORDERUNGEN.m
 
 ```bash
 pnpm install
-cp .env.example .env.local   # Firmendaten für den PDF-Fuß eintragen
+cp apps/web/.env.example apps/web/.env.local   # Firmendaten für den PDF-Fuß
 pnpm dev                     # http://localhost:5173
 ```
 
@@ -42,14 +42,12 @@ visuellen Kontrolle.
 Der Import erkennt das alte RxDB-Exportformat und das neue Format.
 **Achtung:** Der Import ersetzt alle lokal vorhandenen Dokumente.
 
-## Struktur
+## Struktur (pnpm-Monorepo)
 
 ```
-src/
-  database/     Dexie-DB, Dokument-Repository, Export/Import (+ Migration)
-  features/     UI (Dokumentliste, Dokument-Editor)
-  sagas/        Abläufe (laden, speichern, duplizieren, PDF, …)
-  pdf/          PDF-Layout (pdfmake) inkl. Schriften und Bilder
-  dev/          Testdaten-Generator (nur Dev)
-prototypes/typst/  Typst-Prototyp für das PDF-Layout
+apps/web/          Web-App (React 19, Vite) – aktueller Stand, wird auf das neue UI umgebaut
+apps/api/          REST-API + MCP-Server (Hono, Better Auth, PostgreSQL/Drizzle) – im Aufbau
+packages/shared/   Domänenmodell, Berechnungen, Nummernlogik (TypeScript, zod) – im Aufbau
+prototypes/typst/  Typst-Rechnungsvorlagen (invoice-v2.typ = neues Layout)
+docs/              Plan, Entscheidungen, Anforderungen
 ```

@@ -1,5 +1,5 @@
 // Invoice/offer layout v2 ("Variante I" from the design canvas).
-//   typst compile --ignore-system-fonts --font-path ../../src/pdf/fonts \
+//   typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
 //     --input data=sample-v2.json --input company=company.example.json \
 //     invoice-v2.typ out/rechnung-v2.pdf
 //
@@ -189,8 +189,8 @@
 #let table-head = block(width: 100%, fill: accent, radius: radius, {
   set text(fill: white)
   row(
-    num(exo[Pos.]), exo[Bezeichnung], grid.cell(colspan: 2, align(center, exo[Menge])),
-    num(exo[Einzelpreis]), num(exo[Gesamt]),
+    num(exo([Pos.], fill: white)), exo([Bezeichnung], fill: white), grid.cell(colspan: 2, align(center, exo([Menge], fill: white))),
+    num(exo([Einzelpreis], fill: white)), num(exo([Gesamt], fill: white)),
   )
 })
 
@@ -198,7 +198,7 @@
   [], grid.cell(colspan: 4, num(text(fill: grey, label))),
   num(if plain { strong(money(amount)) } else {
     block(width: 100%, inset: (top: 0pt), {
-      place(top + left, dx: -inset-x, dy: -3pt, line(length: 100% + inset-x - radius + inset-x, stroke: 0.4pt + ink))
+      place(top + left, dx: -inset-x, dy: -3pt, line(length: 100% + inset-x - radius + inset-x, stroke: 0.75pt + rule))
       strong(money(amount))
     })
   }),
@@ -332,7 +332,7 @@
 #let discounted = positions.filter(p => pct(p) != 0).map(p => pos-label(p.pos))
 #let with-alts = positions.filter(p => p.at("alternatives", default: ()).len() > 0).map(p => pos-label(p.pos))
 
-#block(breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
+#block(width: 100%, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
   if real-groups.len() > 0 {
     v(24pt)
     block(width: 100%, stroke: (bottom: 0.75pt + accent), inset: (x: inset-x, bottom: 3pt),

@@ -3,7 +3,7 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default [
-  { ignores: ['dist', 'coverage', 'src/pdf/images'] },
+  { ignores: ['**/dist', '**/coverage', 'apps/web/src/pdf/images'] },
   js.configs.recommended,
   {
     files: ['**/*.{js,jsx}'],

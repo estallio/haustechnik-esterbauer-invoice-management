@@ -6,55 +6,24 @@
   "license": "MIT",
   "author": "Leonhard Esterbauer",
   "description": "Angebots- und Rechnungsverwaltung für Haustechnik Esterbauer",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "lint": "eslint .",
-    "format": "prettier --write ."
-  },
+  "packageManager": "pnpm@11.20.0",
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
-    "@fluentui/react": "^8.125.11",
-    "@fortawesome/fontawesome-svg-core": "^7.3.1",
-    "@fortawesome/free-solid-svg-icons": "^7.3.1",
-    "@fortawesome/react-fontawesome": "^3.5.0",
-    "@hello-pangea/dnd": "^18.0.1",
-    "@reduxjs/toolkit": "^2.16.0",
-    "classnames": "^2.5.1",
-    "dayjs": "^1.11.23",
-    "dexie": "^4.4.7",
-    "lodash-es": "^4.18.1",
-    "nanoid": "^6.0.2",
-    "normalize.css": "^8.0.1",
-    "pdfkit": "^0.21.0",
-    "pdfmake": "^0.3.15",
-    "prop-types": "^15.8.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-redux": "^9.3.1",
-    "react-router": "^8.5.3",
-    "redux-saga": "^1.6.0"
+  "scripts": {
+    "dev": "pnpm --filter @hte/web dev",
+    "dev:api": "pnpm --filter @hte/api dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write ."
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@faker-js/faker": "^10.6.0",
-    "@testing-library/jest-dom": "^8.0.0",
-    "@testing-library/react": "^16.3.3",
-    "@vitejs/plugin-react": "^6.3.0",
     "eslint": "^10.16.0",
+    "@eslint/js": "^10.0.1",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "fake-indexeddb": "^6.2.8",
     "globals": "^17.14.0",
-    "jsdom": "^31.0.1",
-    "prettier": "^3.10.1",
-    "sass-embedded": "^1.108.2",
-    "vite": "^8.4.0",
-    "vitest": "^5.1.2"
-  },
-  "packageManager": "pnpm@11.20.0"
+    "prettier": "^3.10.1"
+  }
 }

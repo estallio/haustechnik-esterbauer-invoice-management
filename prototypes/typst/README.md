@@ -7,7 +7,7 @@ Position“ übernimmt Typst, ohne manuelles Höhenmessen wie im pdfmake-Code.
 
 ```bash
 cd prototypes/typst
-typst compile --ignore-system-fonts --font-path ../../src/pdf/fonts \
+typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
   --input data=sample.json --input company=company.example.json \
   invoice.typ invoice.pdf
 ```
@@ -29,7 +29,7 @@ Zusammenfassung über die volle Breite und Summenblock.
 
 ```bash
 cd prototypes/typst
-typst compile --ignore-system-fonts --font-path ../../src/pdf/fonts \
+typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
   --input data=sample-v2.json --input company=company.example.json \
   invoice-v2.typ out/rechnung-v2.pdf
 ```
@@ -50,7 +50,13 @@ mit `context`), funktioniert also mit Typsts automatischem Umbruch.
 Rechnung **ohne Gruppen** (normale Tabelle, Übertrag und Tabellenkopf wie gewohnt, keine Gruppensummen/Zusammenfassung):
 
 ```bash
-typst compile --ignore-system-fonts --font-path ../../src/pdf/fonts \
+typst compile --ignore-system-fonts --font-path ../../apps/web/src/pdf/fonts \
   --input data=sample-v2-ohne-gruppen.json --input company=company.example.json \
   invoice-v2.typ out/rechnung-v2-ohne-gruppen.pdf
+```
+
+## Beide Beispiel-PDFs erzeugen
+
+```bash
+./render.sh   # out/rechnung-v2.pdf (mit Gruppen) und out/rechnung-v2-ohne-gruppen.pdf
 ```

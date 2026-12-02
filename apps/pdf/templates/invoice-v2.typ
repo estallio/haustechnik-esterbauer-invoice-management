@@ -343,7 +343,8 @@
 #let reverse-charge = doc.at("reverseCharge", default: false)
 #let with-alts = positions.filter(p => p.at("alternatives", default: ()).len() > 0).map(p => pos-label(p.pos))
 
-#block(width: 100%, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
+// weiß hinterlegt (wie die Tabelle), damit die Hintergrundgrafik Summen und Schlusstext nicht stört
+#block(width: 100%, fill: white, above: 0pt, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
   if real-groups.len() > 0 {
     v(24pt)
     block(width: 100%, stroke: (bottom: 0.75pt + accent), inset: (x: inset-x, bottom: 3pt),
@@ -390,9 +391,8 @@
 })
 
 #if doc.at("footerText", default: "") != "" {
-  v(16.5pt)
-  block(width: 420pt, {
+  block(width: 100%, fill: white, above: 0pt, breakable: false, inset: (top: 16.5pt, bottom: 6pt), block(width: 420pt, {
     set par(leading: 0.15em, spacing: 7.5pt)
     doc.footerText
-  })
+  }))
 }

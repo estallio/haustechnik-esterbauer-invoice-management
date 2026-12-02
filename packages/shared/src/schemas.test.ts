@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
 import { formatDate, isoDateInTimeZone, parseDate } from './dates.ts'
-import { DEFAULT_INVOICE_FOOTER_TEXT, DEFAULT_OFFER_FOOTER_TEXT, createEmptyDocument } from './defaults.ts'
+import { DEFAULT_INVOICE_FOOTER_TEXT, DEFAULT_OFFER_FOOTER_TEXT, DEFAULT_OFFER_HEADER_TEXT, createEmptyDocument } from './defaults.ts'
 import { alternativeLetter, derivePositionNumbers, positionLabel } from './positionNumbers.ts'
-import { DocumentItemsSchema, DocumentSchema, PercentSchema, QuantitySchema, ServicePeriodSchema, statusLabel } from './schemas.ts'
+import { DiscountPercentSchema, DocumentItemsSchema, DocumentSchema, PercentSchema, QuantitySchema, ServicePeriodSchema, statusLabel } from './schemas.ts'
 import { unitText } from './units.ts'
 
 const position = (id: string) => ({ id, type: 'POSITION' as const, title: id, quantity: 1, unit: 'PIECES' as const, unitPriceCents: 100 })
@@ -29,12 +29,10 @@ describe('Positionsnummern', () => {
 })
 
 describe('Schemas', () => {
-  it('verlangt eine Gruppe am Anfang, wenn es Gruppen gibt', () => {
+  it('lässt Positionen vor der ersten Gruppe zu (Gruppenregel ist eine Prüfung, kein Schemafehler)', () => {
     expect(DocumentItemsSchema.safeParse([position('a'), position('b')]).success).toBe(true)
     expect(DocumentItemsSchema.safeParse([group('g'), position('a')]).success).toBe(true)
-    const result = DocumentItemsSchema.safeParse([position('a'), group('g'), position('b')])
-    expect(result.success).toBe(false)
-    expect(result.error?.issues[0]?.message).toBe('Erste Position muss eine Gruppe sein.')
+    expect(DocumentItemsSchema.safeParse([position('a'), group('g'), position('b')]).success).toBe(true)
   })
 
   it('verbietet doppelte IDs (auch bei Alternativen)', () => {
@@ -50,6 +48,10 @@ describe('Schemas', () => {
     expect(PercentSchema.safeParse(33.333).success).toBe(false)
     expect(PercentSchema.safeParse(101).success).toBe(false)
     expect(PercentSchema.safeParse(-1).success).toBe(false)
+    // Rabatte: ohne Bereichsgrenze (Prüfung DISCOUNT_OUT_OF_RANGE), aber max. 2 Nachkommastellen
+    expect(DiscountPercentSchema.safeParse(120).success).toBe(true)
+    expect(DiscountPercentSchema.safeParse(-5).success).toBe(true)
+    expect(DiscountPercentSchema.safeParse(2.555).success).toBe(false)
   })
 
   it('setzt Standardwerte und unterscheidet Angebot/Rechnung', () => {
@@ -95,9 +97,11 @@ describe('Schemas', () => {
 
   it('erzeugt leere Belege wie die alte App', () => {
     const invoice = createEmptyDocument('INVOICE', { id: 'i1', now: '2027-12-31T23:30:00.000Z' })
-    expect(invoice).toMatchObject({ id: 'i1', type: 'INVOICE', headline: 'Rechnung', footerText: DEFAULT_INVOICE_FOOTER_TEXT })
+    expect(invoice).toMatchObject({ id: 'i1', type: 'INVOICE', headline: 'Rechnung', headerText: '', footerText: DEFAULT_INVOICE_FOOTER_TEXT })
     expect(invoice.date).toBe('2028-01-01') // Wien, UTC+1
-    expect(createEmptyDocument('OFFER', { now: '2027-03-12T08:00:00.000Z' }).footerText).toBe(DEFAULT_OFFER_FOOTER_TEXT)
+    expect(invoice).toMatchObject({ number: null, exportedAt: null })
+    const offer = createEmptyDocument('OFFER', { now: '2027-03-12T08:00:00.000Z' })
+    expect(offer).toMatchObject({ headerText: DEFAULT_OFFER_HEADER_TEXT, footerText: DEFAULT_OFFER_FOOTER_TEXT })
   })
 })
 

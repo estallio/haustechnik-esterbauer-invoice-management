@@ -2,7 +2,7 @@ import { toTypstData } from '@hte/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { legacyDexieExport, legacyRxdbDump } from '../../../packages/shared/src/__fixtures__/legacyDocuments.ts'
-import { createDocument, getDocument, listDocuments, toDomainDocument } from '../src/services/index.ts'
+import { createCustomer, createDocument, deleteCustomer, getDocument, listDocuments, toDomainDocument, updateCustomer, updateNumberRanges } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
 import { api, createTestApp, signIn } from './helpers.ts'
 
@@ -39,6 +39,8 @@ describe('auth required', () => {
         '/api/documents/{id}',
         '/api/documents/{id}/duplicate',
         '/api/documents/{id}/convert',
+        '/api/documents/{id}/export',
+        '/api/documents/{id}/checks',
         '/api/documents/{id}/pdf',
         '/api/customers',
         '/api/customers/{id}',
@@ -49,7 +51,9 @@ describe('auth required', () => {
     )
     expect(doc.paths['/api/documents']?.post?.security).toEqual([{ cookieAuth: [] }])
     expect(doc.components.securitySchemes.cookieAuth).toBeDefined()
-    expect(Object.keys(doc.components.schemas)).toEqual(expect.arrayContaining(['Document', 'DocumentCreateInput', 'Customer', 'Error']))
+    expect(Object.keys(doc.components.schemas)).toEqual(
+      expect.arrayContaining(['Document', 'DocumentCreateInput', 'DocumentResult', 'Check', 'ExportResult', 'OfferInvoicing', 'Customer', 'Error']),
+    )
   })
 })
 
@@ -67,7 +71,9 @@ describe('customers and settings (REST)', () => {
     expect(res.status).toBe(201)
     const customer = (await res.json()) as { id: string; isBusiness: boolean; uid: string | null }
     expect(customer).toMatchObject({ isBusiness: false, uid: null })
-    await call('POST', '/api/customers', { name: 'Bau GmbH', isBusiness: true, uid: 'ATU12345678' })
+    expect(customer).not.toHaveProperty('deletedAt')
+    const auto = await call('POST', '/api/customers', { name: 'Bau GmbH', isBusiness: true, uid: 'ATU12345678' })
+    expect(await auto.json()).toMatchObject({ customerNumber: 'K-0413' }) // continues after the manual number
 
     const dup = await call('POST', '/api/customers', { customerNumber: 'K-0412', name: 'Andere' })
     expect(dup.status).toBe(409)
@@ -82,7 +88,10 @@ describe('customers and settings (REST)', () => {
     expect(await patched.json()).toMatchObject({ email: 'berger@example.at', name: 'Familie Berger' })
     expect((await call('DELETE', `/api/customers/${customer.id}`)).status).toBe(200)
     expect((await call('GET', `/api/customers/${customer.id}`)).status).toBe(404)
+    expect((await call('DELETE', `/api/customers/${customer.id}`)).status).toBe(404)
     expect(((await (await call('GET', '/api/customers')).json()) as { total: number }).total).toBe(1)
+    // Deleted permanently: the number is free again.
+    expect((await call('POST', '/api/customers', { customerNumber: 'K-0412', name: 'Neu' })).status).toBe(201)
   })
 
   it('stores company settings', async () => {
@@ -97,33 +106,93 @@ describe('customers and settings (REST)', () => {
 
   it('reads and validates number ranges; new pattern is used for new numbers', async () => {
     expect(await (await call('GET', '/api/settings/number-ranges')).json()).toEqual({
-      OFFER: { pattern: '{YYYY}-{SEQ:3}' },
-      INVOICE: { pattern: '{YYYY}-{SEQ:3}' },
+      OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
+      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'export' },
+      CUSTOMER: { pattern: 'K-{SEQ:4}' },
     })
     const bad = await call('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{YYYY}' } })
     expect(bad.status).toBe(422)
     expect(((await bad.json()) as { message: string }).message).toContain('genau einen Platzhalter {SEQ}')
-    const ok = await call('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{YY}/{SEQ:4}' } })
-    expect(await ok.json()).toEqual({ OFFER: { pattern: '{YYYY}-{SEQ:3}' }, INVOICE: { pattern: 'R-{YY}/{SEQ:4}' } })
-    const created = await call('POST', '/api/documents', { type: 'INVOICE', date: '2027-03-01' })
+    expect((await call('PUT', '/api/settings/number-ranges', { INVOICE: { assignOn: 'later' } })).status).toBe(422)
+    const ok = await call('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{YY}/{SEQ:4}' }, CUSTOMER: { pattern: 'KD{SEQ:3}' } })
+    expect(await ok.json()).toEqual({
+      OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
+      INVOICE: { pattern: 'R-{YY}/{SEQ:4}', assignOn: 'export' },
+      CUSTOMER: { pattern: 'KD{SEQ:3}' },
+    })
+    const created = await call('POST', '/api/documents', {
+      type: 'INVOICE',
+      date: '2027-03-01',
+      customer: { name: 'Max', address: 'Linz' },
+      servicePeriod: { kind: 'DATE', date: '2027-03-01' },
+      items: [{ type: 'POSITION', title: 'Montage', quantity: 1, unit: 'HOURS', unitPriceCents: 6500 }],
+    })
     expect(created.status).toBe(201)
-    expect(((await created.json()) as { document: { number: string } }).document.number).toBe('R-27/0001')
+    const draft = (await created.json()) as { document: { id: string; number: string | null } }
+    expect(draft.document.number).toBeNull()
+    const exported = await call('POST', `/api/documents/${draft.document.id}/export`)
+    expect(exported.status).toBe(200)
+    expect(((await exported.json()) as { document: { number: string } }).document.number).toBe('R-27/0001')
+    expect(await (await call('POST', '/api/customers', { name: 'Neuer Kunde' })).json()).toMatchObject({ customerNumber: 'KD001' })
+    // Changing only the assignment time keeps the pattern.
+    const assign = await call('PUT', '/api/settings/number-ranges', { INVOICE: { assignOn: 'create' } })
+    expect(((await assign.json()) as { INVOICE: unknown }).INVOICE).toEqual({ pattern: 'R-{YY}/{SEQ:4}', assignOn: 'create' })
   })
 
-  it('updates documents via REST with warnings and optimistic locking', async () => {
+  it('updates documents via REST with checks and optimistic locking', async () => {
     const created = (await (await call('POST', '/api/documents', { type: 'OFFER', date: '2027-03-01' })).json()) as {
       document: { id: string; number: string }
     }
     expect(created.document.number).toBe('2027-001')
     const res = await call('PATCH', `/api/documents/${created.document.id}`, { version: 1, number: '2026-005' })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { warnings: { code: string }[] }
-    expect(body.warnings.map((w) => w.code)).toEqual(['DIFFERENT_YEAR', 'GAP'])
+    const body = (await res.json()) as { checks: { code: string; severity: string }[] }
+    expect(body.checks.filter((c) => c.code !== 'NO_POSITIONS' && c.code !== 'CUSTOMER_NAME_MISSING' && c.code !== 'CUSTOMER_ADDRESS_MISSING')).toEqual([
+      expect.objectContaining({ code: 'DIFFERENT_YEAR', severity: 'info' }),
+      expect.objectContaining({ code: 'GAP', severity: 'info' }),
+    ])
+    const got = (await (await call('GET', `/api/documents/${created.document.id}`)).json()) as { document: { number: string }; checks: { code: string }[] }
+    expect(got.document.number).toBe('2026-005')
+    expect(got.checks.map((c) => c.code)).toEqual(['CUSTOMER_NAME_MISSING', 'CUSTOMER_ADDRESS_MISSING', 'NO_POSITIONS', 'DIFFERENT_YEAR', 'GAP'])
     const stale = await call('PATCH', `/api/documents/${created.document.id}`, { version: 1, subject: 'x' })
     expect(stale.status).toBe(409)
     expect(await stale.json()).toMatchObject({ error: 'version_conflict', details: { currentVersion: 2 } })
     expect((await call('GET', '/api/documents/unknown')).status).toBe(404)
     expect((await call('DELETE', `/api/documents/${created.document.id}?version=2`)).status).toBe(200)
+  })
+})
+
+describe('customer numbers', () => {
+  let t: T
+  beforeAll(async () => {
+    t = await createTestApp()
+  })
+  afterAll(() => t.close())
+
+  it('assigns K-0001, K-0002, … (also concurrently), keeps them editable and unique', async () => {
+    const created = await Promise.all(Array.from({ length: 5 }, (_, i) => createCustomer(t.ctx, { name: `Kunde ${i}` })))
+    expect(created.map((c) => c.customerNumber).sort()).toEqual(['K-0001', 'K-0002', 'K-0003', 'K-0004', 'K-0005'])
+    const none = await createCustomer(t.ctx, { name: 'Ohne Nummer', customerNumber: null })
+    expect(none.customerNumber).toBeNull()
+    const edited = await updateCustomer(t.ctx, created[0]!.id, { customerNumber: 'K-0100' })
+    expect(edited.customerNumber).toBe('K-0100')
+    await expect(updateCustomer(t.ctx, created[1]!.id, { customerNumber: 'K-0100' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(createCustomer(t.ctx, { name: 'X', customerNumber: 'K-0002' })).rejects.toMatchObject({
+      code: 'conflict',
+      message: 'Die Kundennummer K-0002 ist bereits vergeben.',
+    })
+    expect((await createCustomer(t.ctx, { name: 'Weiter' })).customerNumber).toBe('K-0101')
+    await updateNumberRanges(t.ctx, { CUSTOMER: { pattern: '{YYYY}/K{SEQ:2}' } })
+    expect((await createCustomer(t.ctx, { name: 'Jahr' })).customerNumber).toMatch(/^\d{4}\/K01$/)
+  })
+
+  it('deletes customers permanently; documents keep their snapshot', async () => {
+    const customer = await createCustomer(t.ctx, { name: 'Bau GmbH', address: 'Linz', isBusiness: true })
+    const { document } = await createDocument(t.ctx, { type: 'OFFER', customerId: customer.id })
+    expect(document.customer).toMatchObject({ name: 'Bau GmbH', customerNumber: customer.customerNumber })
+    await deleteCustomer(t.ctx, customer.id)
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ customerId: null, customer: { name: 'Bau GmbH' } })
+    await expect(deleteCustomer(t.ctx, customer.id)).rejects.toMatchObject({ code: 'not_found' })
   })
 })
 
@@ -146,7 +215,7 @@ describe('legacy import', () => {
     ])
     expect(report.imported[0]?.warnings.length).toBeGreaterThan(0)
     expect(report.skipped).toHaveLength(1) // deleted document
-    expect((await listDocuments(t.ctx, { includeDeleted: true })).total).toBe(0)
+    expect((await listDocuments(t.ctx)).total).toBe(0)
   })
 
   it('imports with old numbers, reports number conflicts and skips re-imports', async () => {

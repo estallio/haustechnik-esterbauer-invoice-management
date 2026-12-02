@@ -36,7 +36,7 @@ const getRangesRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Nummernkreise je Belegart',
+  summary: 'Nummernkreise (Angebote, Rechnungen, Kunden) mit Zeitpunkt der Vergabe',
   responses: { 200: jsonContent(NumberRangesOutSchema, 'Nummernkreise') },
 })
 
@@ -46,7 +46,7 @@ const putRangesRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Nummernkreise ändern (Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n})',
+  summary: 'Nummernkreise ändern (Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; `assignOn`: create | export)',
   request: { body: jsonBody(NumberRangesUpdateSchema) },
   responses: { 200: jsonContent(NumberRangesOutSchema, 'Gespeichert'), ...errorResponses(422) },
 })

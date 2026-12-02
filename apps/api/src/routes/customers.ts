@@ -4,7 +4,7 @@ import { requireSession } from '../middleware/require-session.ts'
 import { createCustomer, deleteCustomer, getCustomer, listCustomers, updateCustomer } from '../services/customers.ts'
 import { CustomerInputSchema, CustomerListResultSchema, CustomerSchema, CustomerUpdateInputSchema } from '../services/schemas.ts'
 import type { AppEnv } from '../types.ts'
-import { BooleanQuery, IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
+import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
 const tags = ['customers']
 const middleware = [requireSession]
@@ -19,7 +19,6 @@ const listRoute = createRoute({
   request: {
     query: z.object({
       q: z.string().optional(),
-      includeDeleted: BooleanQuery,
       limit: z.coerce.number().int().min(1).max(200).optional(),
       offset: z.coerce.number().int().min(0).optional(),
     }),
@@ -33,7 +32,7 @@ const createCustomerRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Kunde anlegen',
+  summary: 'Kunde anlegen (Kundennummer aus dem Nummernkreis, falls `customerNumber` fehlt)',
   request: { body: jsonBody(CustomerInputSchema) },
   responses: { 201: jsonContent(CustomerSchema, 'Angelegt'), ...errorResponses(409, 422) },
 })
@@ -66,15 +65,14 @@ const deleteRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Kunde löschen (Soft-Delete)',
+  summary: 'Kunde endgültig löschen (Belege behalten ihre Kundendaten)',
   request: { params: IdParamSchema },
   responses: { 200: jsonContent(CustomerSchema, 'Gelöscht'), ...errorResponses(404) },
 })
 
 export function registerCustomers(app: OpenAPIHono<AppEnv>) {
   app.openapi(listRoute, async (c) => {
-    const { includeDeleted, ...query } = c.req.valid('query')
-    return c.json(await listCustomers(serviceContext(c), { ...query, includeDeleted: includeDeleted === 'true' }), 200)
+    return c.json(await listCustomers(serviceContext(c), c.req.valid('query')), 200)
   })
   app.openapi(createCustomerRoute, async (c) => c.json(await createCustomer(serviceContext(c), c.req.valid('json')), 201))
   app.openapi(getRoute, async (c) => c.json(await getCustomer(serviceContext(c), c.req.valid('param').id), 200))

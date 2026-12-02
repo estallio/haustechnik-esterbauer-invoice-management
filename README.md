@@ -28,7 +28,7 @@ Testdaten im Dev-Modus: in der Browser-Konsole `seedTestData(30)` aufrufen.
 | `pnpm dev`    | Dev-Server mit HMR                      |
 | `pnpm build`  | Produktions-Build nach `dist/`          |
 | `pnpm test`   | Unit-Tests (DB, Alt-Import, PDF-Render) |
-| `pnpm lint`   | ESLint                                  |
+| `pnpm lint`   | ESLint (JS/JSX und TypeScript)          |
 | `pnpm format` | Prettier                                |
 
 `SAMPLE_PDF_DIR=/pfad pnpm test` schreibt zusätzlich ein Beispiel-PDF zur

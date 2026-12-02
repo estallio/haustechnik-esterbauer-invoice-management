@@ -5,6 +5,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import type { ServiceContext } from '../services/context.ts'
 import { ServiceError } from '../services/errors.ts'
+import { checksText } from './tools/format.ts'
 
 /** Registers a group of tools on a per-request MCP server. See `tools/index.ts` for the list of modules. */
 export type ToolModule = (server: McpServer, ctx: ServiceContext) => void
@@ -30,14 +31,14 @@ export interface ToolConfig<I extends z.ZodObject, O extends z.ZodObject> {
   readOnly?: boolean
 }
 
-/** German text of an error, incl. the machine-readable code and useful details (e.g. current version). */
+/** German text of an error, incl. the machine-readable code, useful details (e.g. current version) and checks. */
 export function errorText(error: ServiceError): string {
   const parts = [`Fehler (${error.code}): ${error.message}`]
   if (error.issues?.length) {
     parts.push(...error.issues.map((issue) => `- ${issue.path.join('.') || '(Beleg)'}: ${issue.message}`))
   }
   if (error.details && Object.keys(error.details).length > 0) parts.push(`Details: ${JSON.stringify(error.details)}`)
-  return parts.join('\n')
+  return parts.join('\n') + (error.checks ? checksText(error.checks) : '')
 }
 
 export function toolError(error: unknown): CallToolResult {

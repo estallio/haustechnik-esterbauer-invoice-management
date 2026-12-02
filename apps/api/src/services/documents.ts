@@ -1,20 +1,25 @@
-// Documents (offers and invoices): list, get, create, update, soft delete, duplicate, convert offer → invoice.
-// Domain rules (validation, totals, numbers, conversion) come from @hte/shared; this module handles
-// persistence, number reservation and optimistic locking.
+// Documents (offers and invoices): list, get, create, update, delete (permanently), duplicate, convert offer →
+// invoice, checks. Domain rules (validation, totals, numbers, conversion, checks) come from @hte/shared; this module
+// handles persistence, number reservation and optimistic locking. Export (number + PDF): see `export.ts`.
+//
+// Principle „frei bearbeitbar + Prüfungen“: saving only fails for structurally invalid input, a number taken by
+// another document (409) or a stale version (409). Everything else is reported as checks in the result.
 import {
   DOCUMENT_TYPE_LABELS,
   DocumentItemsSchema,
   DocumentSchema,
   calculateDocumentTotals,
-  checkDocument,
+  checkDocumentDeletion,
   convertOfferToInvoice,
   createEmptyDocument,
+  hasErrors,
   isoDateInTimeZone,
   randomId,
+  runChecks,
   statusLabel,
 } from '@hte/shared'
-import type { CustomerSnapshot, Document, DocumentItem, Offer } from '@hte/shared'
-import { and, count, desc, eq, gte, ilike, isNull, lte, or, sql } from 'drizzle-orm'
+import type { Check, CustomerSnapshot, Document, DocumentItem, DocumentType, Invoice, Offer } from '@hte/shared'
+import { and, asc, count, desc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { documents } from '../db/schema/index.ts'
@@ -22,7 +27,7 @@ import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { assertCustomerExists, customerSnapshot } from './customers.ts'
 import { ServiceError, notFound, parseOrThrow } from './errors.ts'
-import { releaseReservation, reserveManualNumber, reserveNextNumber } from './numbers.ts'
+import { releaseReservation, reserveManualNumber, reserveNextNumber, usedNumbers } from './numbers.ts'
 import {
   ConvertInputSchema,
   DocumentCreateInputSchema,
@@ -31,29 +36,27 @@ import {
   DuplicateInputSchema,
   TotalsPreviewInputSchema,
 } from './schemas.ts'
+import { getCompanySettings, getNumberRange } from './settings.ts'
 import type {
   ConvertInput,
+  DocumentChecksResult,
   DocumentCreateInput,
+  DocumentDeleteResult,
   DocumentListFilter,
   DocumentListResult,
+  DocumentResult,
   DocumentSummary,
   DocumentUpdateInput,
   DuplicateInput,
   ItemsInput,
+  OfferInvoicing,
   StoredDocument,
   TotalsPreview,
   TotalsPreviewInput,
-  Warning,
 } from './schemas.ts'
 import { containsPattern, nonEmpty, searchWords } from './search.ts'
 
 type DocumentRow = typeof documents.$inferSelect
-
-export interface DocumentWriteResult {
-  document: StoredDocument
-  /** Hints (manually set number, missing recipient UID); never blocking. */
-  warnings: Warning[]
-}
 
 // ---------- Mapping ----------
 
@@ -69,7 +72,7 @@ function totalsOf(row: DocumentRow) {
   }
 }
 
-function toStored(row: DocumentRow): StoredDocument {
+export function toStored(row: DocumentRow): StoredDocument {
   const base = {
     id: row.id,
     number: row.number,
@@ -87,7 +90,7 @@ function toStored(row: DocumentRow): StoredDocument {
     sourceDocumentId: row.sourceDocumentId,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
-    deletedAt: row.deletedAt ? iso(row.deletedAt) : null,
+    exportedAt: row.exportedAt ? iso(row.exportedAt) : null,
     customerId: row.customerId,
     version: row.version,
     createdBy: row.createdBy,
@@ -120,7 +123,7 @@ function toSummary(row: DocumentRow): DocumentSummary {
     version: stored.version,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
-    deletedAt: stored.deletedAt,
+    exportedAt: stored.exportedAt,
   }
 }
 
@@ -157,7 +160,7 @@ export function documentRowValues(document: Document) {
     sourceDocumentId: document.sourceDocumentId,
     createdAt: new Date(document.createdAt),
     updatedAt: new Date(document.updatedAt),
-    deletedAt: document.deletedAt ? new Date(document.deletedAt) : null,
+    exportedAt: document.exportedAt ? new Date(document.exportedAt) : null,
   }
 }
 
@@ -192,34 +195,95 @@ function defined<T extends object>(value: T): Partial<T> {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
 }
 
-/** Document checks of @hte/shared (e.g. missing recipient UID) for a stored document. */
-function documentWarnings(stored: StoredDocument): Warning[] {
-  return checkDocument({ type: stored.type, customer: stored.customer, grossCents: stored.totals.grossCents })
+// ---------- Checks and offer invoicing ----------
+
+/** The number of this document was just set/changed/removed: previous number (for the change hints). */
+export interface NumberChange {
+  previousNumber: string | null
+}
+
+/**
+ * Checks of @hte/shared for a stored document, with company settings and the number range of its type.
+ * Without `numberChange` the stored number is checked; with it, the hints of a number change apply.
+ */
+export async function documentChecks(db: Db, stored: StoredDocument, options: { numberChange?: NumberChange } = {}): Promise<Check[]> {
+  const company = await getCompanySettings({ db })
+  const { pattern } = await getNumberRange(db, stored.type)
+  const used = await usedNumbers(db, stored.type, stored.id)
+  return runChecks(toDomainDocument(stored), {
+    company,
+    numbers: { pattern, usedNumbers: used, ...(options.numberChange ? { change: options.numberChange } : {}) },
+  })
+}
+
+/** Invoices created from an offer and the amount invoiced (cancelled invoices don't count). */
+export async function offerInvoicing(db: Db, offer: StoredDocument): Promise<OfferInvoicing> {
+  const rows = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.sourceDocumentId, offer.id), eq(documents.type, 'INVOICE')))
+    .orderBy(asc(documents.date), asc(documents.createdAt))
+  const invoices = rows.map((row) => {
+    const status = row.status as Invoice['status']
+    return {
+      id: row.id,
+      number: row.number,
+      status,
+      statusLabel: statusLabel({ type: 'INVOICE', status }),
+      date: row.date,
+      netCents: row.netCents,
+      grossCents: row.grossCents,
+      exportedAt: row.exportedAt ? iso(row.exportedAt) : null,
+    }
+  })
+  const counted = invoices.filter((invoice) => invoice.status !== 'CANCELLED')
+  const invoicedGrossCents = counted.reduce((sum, invoice) => sum + invoice.grossCents, 0)
+  return {
+    invoices,
+    invoicedNetCents: counted.reduce((sum, invoice) => sum + invoice.netCents, 0),
+    invoicedGrossCents,
+    offerNetCents: offer.totals.netCents,
+    offerGrossCents: offer.totals.grossCents,
+    remainingGrossCents: offer.totals.grossCents - invoicedGrossCents,
+  }
+}
+
+/** Document + checks + (for offers) invoicing information. */
+export async function documentResult(db: Db, stored: StoredDocument, options: { numberChange?: NumberChange } = {}): Promise<DocumentResult> {
+  const checks = await documentChecks(db, stored, options)
+  const invoicing = stored.type === 'OFFER' ? await offerInvoicing(db, stored) : null
+  return { document: stored, checks, invoicing }
 }
 
 // ---------- Reading ----------
 
-async function findRow(db: Db, id: string, options: { forUpdate?: boolean; includeDeleted?: boolean } = {}): Promise<DocumentRow> {
-  const where = options.includeDeleted ? eq(documents.id, id) : and(eq(documents.id, id), isNull(documents.deletedAt))
-  const query = db.select().from(documents).where(where)
+export async function findRow(db: Db, id: string, options: { forUpdate?: boolean } = {}): Promise<DocumentRow> {
+  const query = db.select().from(documents).where(eq(documents.id, id))
   const [row] = options.forUpdate ? await query.for('update') : await query
   if (!row) throw notFound(`Beleg ${id} nicht gefunden.`)
   return row
 }
 
-export async function getDocument(
-  ctx: Pick<ServiceContext, 'db'>,
-  id: string,
-  options: { includeDeleted?: boolean } = {},
-): Promise<StoredDocument> {
-  return toStored(await findRow(ctx.db, id, options))
+/** The stored document only (without checks). */
+export async function getDocument(ctx: Pick<ServiceContext, 'db'>, id: string): Promise<StoredDocument> {
+  return toStored(await findRow(ctx.db, id))
+}
+
+/** Document with checks and (offers) the invoices created from it. */
+export async function getDocumentResult(ctx: Pick<ServiceContext, 'db'>, id: string): Promise<DocumentResult> {
+  return documentResult(ctx.db, toStored(await findRow(ctx.db, id)))
+}
+
+/** Checks of a document; `exportable` is false if a check with severity `error` blocks the export. */
+export async function getDocumentChecks(ctx: Pick<ServiceContext, 'db'>, id: string): Promise<DocumentChecksResult> {
+  const checks = await documentChecks(ctx.db, toStored(await findRow(ctx.db, id)))
+  return { checks, exportable: !hasErrors(checks) }
 }
 
 /** Lists documents (newest first) with the filters of the old app plus free text and paging. */
 export async function listDocuments(ctx: Pick<ServiceContext, 'db'>, filter: DocumentListFilter = {}): Promise<DocumentListResult> {
   const f = parseOrThrow(DocumentListFilterSchema, filter, 'Suche')
   const conditions: SQL[] = []
-  if (!f.includeDeleted) conditions.push(isNull(documents.deletedAt))
   if (f.type) conditions.push(eq(documents.type, f.type))
   if (f.status) conditions.push(eq(documents.status, f.status))
   if (f.customerId) conditions.push(eq(documents.customerId, f.customerId))
@@ -267,8 +331,13 @@ export async function listDocuments(ctx: Pick<ServiceContext, 'db'>, filter: Doc
 
 type NumberMode = { kind: 'auto' } | { kind: 'none' } | { kind: 'manual'; number: string }
 
-const numberModeOf = (number: string | null | undefined): NumberMode =>
-  number === undefined ? { kind: 'auto' } : number === null ? { kind: 'none' } : { kind: 'manual', number }
+/** Number of a new document: manual/none as given; omitted → automatic only if the range assigns on `create`. */
+async function numberModeOf(db: Db, type: DocumentType, number: string | null | undefined): Promise<NumberMode> {
+  if (number === null) return { kind: 'none' }
+  if (number !== undefined) return { kind: 'manual', number }
+  const { assignOn } = await getNumberRange(db, type)
+  return assignOn === 'create' ? { kind: 'auto' } : { kind: 'none' }
+}
 
 /** Inserts a validated document and reserves its number in the same transaction. */
 async function insertDocument(
@@ -276,7 +345,7 @@ async function insertDocument(
   ctx: ServiceContext,
   document: Document,
   options: { customerId: string | null; numberMode: NumberMode },
-): Promise<DocumentWriteResult> {
+): Promise<{ stored: StoredDocument; numberChange?: NumberChange }> {
   await tx.insert(documents).values({
     id: document.id,
     ...documentRowValues({ ...document, number: null }),
@@ -285,25 +354,17 @@ async function insertDocument(
     version: 1,
   })
   let number: string | null = null
-  let warnings: Warning[] = []
   const mode = options.numberMode
   if (mode.kind === 'auto') {
     number = await reserveNextNumber(tx, document.type, document.id, document.date)
   } else if (mode.kind === 'manual') {
-    warnings = await reserveManualNumber(tx, {
-      type: document.type,
-      documentId: document.id,
-      number: mode.number,
-      previousNumber: null,
-      date: document.date,
-    })
+    await reserveManualNumber(tx, { type: document.type, documentId: document.id, number: mode.number })
     number = mode.number
   }
   const [row] = number
     ? await tx.update(documents).set({ number }).where(eq(documents.id, document.id)).returning()
     : await tx.select().from(documents).where(eq(documents.id, document.id))
-  const stored = toStored(row!)
-  return { document: stored, warnings: [...warnings, ...documentWarnings(stored)] }
+  return { stored: toStored(row!), ...(number ? { numberChange: { previousNumber: null } } : {}) }
 }
 
 async function resolveCustomer(
@@ -327,11 +388,12 @@ async function resolveCustomer(
 }
 
 /**
- * Creates an offer or invoice. Without `number` the next number of the number range is assigned and
- * reserved; a manual `number` is checked (hints in `warnings`, already taken → `number_conflict`);
- * `number: null` creates a document without number. Missing fields get the defaults of the old app.
+ * Creates an offer or invoice. Without `number` the number is assigned according to the number range
+ * (`assignOn: 'create'` → now, default for offers; `'export'` → at export, default for invoices). A manual
+ * `number` is reserved (taken by another document → `number_conflict`); `number: null` creates a document
+ * without number. Missing fields get the defaults of the old app. The result contains the checks.
  */
-export async function createDocument(ctx: ServiceContext, input: DocumentCreateInput): Promise<DocumentWriteResult> {
+export async function createDocument(ctx: ServiceContext, input: DocumentCreateInput): Promise<DocumentResult> {
   const data = parseOrThrow(DocumentCreateInputSchema, input, 'Beleg')
   return ctx.db.transaction(async (tx) => {
     const now = iso(nowOf(ctx))
@@ -346,8 +408,11 @@ export async function createDocument(ctx: ServiceContext, input: DocumentCreateI
       id: randomId(),
       number: null,
       sourceDocumentId: null,
+      exportedAt: null,
     })
-    return insertDocument(tx, ctx, document, { customerId: customerId ?? null, numberMode: numberModeOf(number) })
+    const numberMode = await numberModeOf(tx, document.type, number)
+    const { stored, numberChange } = await insertDocument(tx, ctx, document, { customerId: customerId ?? null, numberMode })
+    return documentResult(tx, stored, numberChange ? { numberChange } : {})
   })
 }
 
@@ -359,15 +424,21 @@ function versionConflict(row: DocumentRow, expected: number): ServiceError {
   )
 }
 
+/** Throws `version_conflict` if `expected` is given and doesn't match. */
+export function assertVersion(row: DocumentRow, expected: number | undefined): void {
+  if (expected !== undefined && row.version !== expected) throw versionConflict(row, expected)
+}
+
 /**
  * Changes a document (only the provided fields; `items` replaces all items). Requires the current
- * `version`. A changed number is checked and its reservation moved atomically.
+ * `version`. A changed number is reserved (moving the reservation atomically; taken → `number_conflict`),
+ * `number: null` frees it. Hints about the change are part of the checks.
  */
-export async function updateDocument(ctx: ServiceContext, id: string, input: DocumentUpdateInput): Promise<DocumentWriteResult> {
+export async function updateDocument(ctx: ServiceContext, id: string, input: DocumentUpdateInput): Promise<DocumentResult> {
   const data = parseOrThrow(DocumentUpdateInputSchema, input, 'Änderung')
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id, { forUpdate: true })
-    if (row.version !== data.version) throw versionConflict(row, data.version)
+    assertVersion(row, data.version)
     const current = toDomainDocument(toStored(row))
     if (current.type === 'INVOICE' && data.validUntil) {
       throw new ServiceError('validation_error', '„Gültig bis“ gibt es nur bei Angeboten.')
@@ -390,20 +461,12 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
       updatedAt: now,
     })
 
-    let warnings: Warning[] = []
+    let numberChange: NumberChange | undefined
     let nextNumber = row.number
     if (number !== undefined && number !== row.number) {
-      if (number === null) {
-        await releaseReservation(tx, id)
-      } else {
-        warnings = await reserveManualNumber(tx, {
-          type: document.type,
-          documentId: id,
-          number,
-          previousNumber: row.number,
-          date: document.date,
-        })
-      }
+      if (number === null) await releaseReservation(tx, id)
+      else await reserveManualNumber(tx, { type: document.type, documentId: id, number })
+      numberChange = { previousNumber: row.number }
       nextNumber = number
     }
 
@@ -417,31 +480,30 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
       .where(and(eq(documents.id, id), eq(documents.version, row.version)))
       .returning()
     if (!updated) throw versionConflict(row, data.version)
-    const stored = toStored(updated)
-    return { document: stored, warnings: [...warnings, ...documentWarnings(stored)] }
+    return documentResult(tx, toStored(updated), numberChange ? { numberChange } : {})
   })
 }
 
 /**
- * Soft delete. The number stays reserved (it is never reused). `version` is optional; if given, it must
- * match.
+ * Deletes a document permanently (no trash, no restore). Its number reservation goes with it. Deleting a
+ * numbered (e.g. exported) invoice is allowed; the result reports the freed number (`NUMBER_FREED`, e.g.
+ * „Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“). Invoices created from a deleted offer keep
+ * existing (their `sourceDocumentId` becomes `null`). `version` is optional; if given, it must match.
  */
-export async function deleteDocument(ctx: ServiceContext, id: string, options: { version?: number } = {}): Promise<StoredDocument> {
+export async function deleteDocument(ctx: ServiceContext, id: string, options: { version?: number } = {}): Promise<DocumentDeleteResult> {
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id, { forUpdate: true })
-    if (options.version !== undefined && row.version !== options.version) throw versionConflict(row, options.version)
-    const now = nowOf(ctx)
-    const [updated] = await tx
-      .update(documents)
-      .set({ deletedAt: now, updatedAt: now, version: row.version + 1 })
-      .where(eq(documents.id, id))
-      .returning()
-    return toStored(updated!)
+    assertVersion(row, options.version)
+    const stored = toStored(row)
+    const { pattern } = await getNumberRange(tx, stored.type)
+    const checks = checkDocumentDeletion(stored, { pattern, usedNumbers: await usedNumbers(tx, stored.type, id) })
+    await tx.delete(documents).where(eq(documents.id, id))
+    return { document: stored, checks }
   })
 }
 
-/** Copy of a document as new draft with the next number (date: today unless given). */
-export async function duplicateDocument(ctx: ServiceContext, id: string, input: DuplicateInput = {}): Promise<DocumentWriteResult> {
+/** Copy of a document as new draft (date: today unless given); number according to the number range. */
+export async function duplicateDocument(ctx: ServiceContext, id: string, input: DuplicateInput = {}): Promise<DocumentResult> {
   const data = parseOrThrow(DuplicateInputSchema, input, 'Duplizieren')
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id)
@@ -457,34 +519,32 @@ export async function duplicateDocument(ctx: ServiceContext, id: string, input: 
       sourceDocumentId: null,
       createdAt: now,
       updatedAt: now,
-      deletedAt: null,
+      exportedAt: null,
     })
-    return insertDocument(tx, ctx, document, { customerId: row.customerId, numberMode: { kind: 'auto' } })
+    const numberMode = await numberModeOf(tx, document.type, undefined)
+    const { stored, numberChange } = await insertDocument(tx, ctx, document, { customerId: row.customerId, numberMode })
+    return documentResult(tx, stored, numberChange ? { numberChange } : {})
   })
 }
 
 /**
- * Creates an invoice from an offer: for each position with alternatives, `selection` names the chosen
- * alternative (or `null` for the original position). The invoice gets the next invoice number, the offer
- * is marked `INVOICED`.
+ * Creates an invoice draft from an offer: for each position with alternatives, `selection` names the chosen
+ * alternative (or `null` for the original position). An offer can be converted several times (partial
+ * invoices); the offer is marked `INVOICED` after the first conversion, `invoicing` lists all its invoices and
+ * the amount invoiced. The invoice gets its number according to the number range (default: at export).
  */
 export async function convertOffer(
   ctx: ServiceContext,
   offerId: string,
   input: ConvertInput = {},
-): Promise<{ invoice: StoredDocument; offer: StoredDocument; warnings: Warning[] }> {
+): Promise<{ invoice: StoredDocument; offer: StoredDocument; checks: Check[]; invoicing: OfferInvoicing }> {
   const data = parseOrThrow(ConvertInputSchema, input, 'Umwandlung')
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, offerId, { forUpdate: true })
-    if (data.version !== undefined && row.version !== data.version) throw versionConflict(row, data.version)
+    assertVersion(row, data.version)
     const offer = toDomainDocument(toStored(row))
     if (offer.type !== 'OFFER') {
       throw new ServiceError('validation_error', `Beleg ${offerId} ist kein Angebot – nur Angebote können verrechnet werden.`)
-    }
-    if (offer.status === 'INVOICED') {
-      throw new ServiceError('conflict', `Das Angebot ${offer.number ?? offerId} wurde bereits verrechnet.`, {
-        details: { offerId },
-      })
     }
     const now = iso(nowOf(ctx))
     let invoice: Document
@@ -493,13 +553,24 @@ export async function convertOffer(
     } catch (error) {
       throw new ServiceError('validation_error', (error as Error).message, { cause: error })
     }
-    const result = await insertDocument(tx, ctx, invoice, { customerId: row.customerId, numberMode: { kind: 'auto' } })
-    const [updatedOffer] = await tx
-      .update(documents)
-      .set({ status: 'INVOICED', updatedAt: new Date(now), version: row.version + 1 })
-      .where(eq(documents.id, offerId))
-      .returning()
-    return { invoice: result.document, offer: toStored(updatedOffer!), warnings: result.warnings }
+    const numberMode = await numberModeOf(tx, 'INVOICE', undefined)
+    const { stored, numberChange } = await insertDocument(tx, ctx, invoice, { customerId: row.customerId, numberMode })
+    let offerRow = row
+    if (row.status !== 'INVOICED') {
+      const [updatedOffer] = await tx
+        .update(documents)
+        .set({ status: 'INVOICED', updatedAt: new Date(now), version: row.version + 1 })
+        .where(eq(documents.id, offerId))
+        .returning()
+      offerRow = updatedOffer!
+    }
+    const storedOffer = toStored(offerRow)
+    return {
+      invoice: stored,
+      offer: storedOffer,
+      checks: await documentChecks(tx, stored, numberChange ? { numberChange } : {}),
+      invoicing: await offerInvoicing(tx, storedOffer),
+    }
   })
 }
 
@@ -507,7 +578,6 @@ export async function convertOffer(
 export function documentTitle(document: Pick<Document, 'type' | 'number'>): string {
   return `${DOCUMENT_TYPE_LABELS[document.type]} ${document.number ?? 'Entwurf'}`
 }
-
 
 /** Pure preview of the totals for items (no database, nothing is stored). Same calculation as for stored documents. */
 export function calculateTotalsPreview(input: TotalsPreviewInput): TotalsPreview {

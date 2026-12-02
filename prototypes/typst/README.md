@@ -51,5 +51,5 @@ Beträge werden je Position auf den Cent gerundet. Der Übertrag wird aus den
 tatsächlichen Seitenumbrüchen berechnet (wiederholter Tabellenkopf und -fuß
 mit `context`), funktioniert also mit Typsts automatischem Umbruch.
 
-Rechnung **ohne Gruppen** (`sample-v2-ohne-gruppen.json`): normale Tabelle, Übertrag und Tabellenkopf wie gewohnt,
+Rechnung **ohne Gruppen** (`apps/pdf/templates/sample-v2-firmenkunde.json`): normale Tabelle, Übertrag und Tabellenkopf wie gewohnt,
 keine Gruppensummen/Zusammenfassung.

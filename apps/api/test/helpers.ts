@@ -6,9 +6,13 @@ import { createAuth } from '../src/auth.ts'
 import type { Db } from '../src/db/client.ts'
 import { migrationsFolder } from '../src/db/migrate.ts'
 import { schema } from '../src/db/client.ts'
-import type { ServiceContext } from '../src/services/context.ts'
+import type { PdfServiceConfig, ServiceContext } from '../src/services/context.ts'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
+
+/** Fake PDF service: answers every render request with a tiny PDF. */
+export const fakePdfFetch = (async () =>
+  new Response(new TextEncoder().encode('%PDF-1.7\n%fake\n'), { headers: { 'content-type': 'application/pdf' } })) as unknown as typeof fetch
 
 export async function createTestApp(overrides: { signUpEnabled?: boolean; pdfFetch?: typeof fetch } = {}) {
   const client = new PGlite()
@@ -22,14 +26,10 @@ export async function createTestApp(overrides: { signUpEnabled?: boolean; pdfFet
     WEB_ORIGIN: [TEST_ORIGIN],
     AUTH_SIGN_UP_ENABLED: overrides.signUpEnabled ?? true,
   })
-  const app = createApp({
-    db,
-    auth,
-    webOrigins: [TEST_ORIGIN],
-    pdf: { url: 'http://pdf.test', ...(overrides.pdfFetch ? { fetch: overrides.pdfFetch } : {}) },
-  })
-  /** Service context without user (services can be called directly in tests). */
-  const ctx: ServiceContext = { db, userId: null }
+  const pdf: PdfServiceConfig = { url: 'http://pdf.test', fetch: overrides.pdfFetch ?? fakePdfFetch }
+  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf })
+  /** Service context without user (services can be called directly in tests), with the (fake) PDF service. */
+  const ctx: ServiceContext = { db, userId: null, pdf }
   return { app, db, auth, ctx, close: () => client.close() }
 }
 

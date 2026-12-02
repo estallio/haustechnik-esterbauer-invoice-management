@@ -4,8 +4,10 @@ import { z } from 'zod';
 import type { Env } from './env.ts';
 import { RenderFailure, TemplateError, renderPdf } from './render.ts';
 
-// TODO: replace with the shared schemas from `@hte/shared` (typst.ts: the document and company shapes) once the
-// package is ready. Until then the body is only checked loosely; the Typst template reports missing fields itself.
+// TODO: validate with `TypstInputSchema` from `@hte/shared` (typst.ts) – the API already sends exactly that shape
+// (`toTypstData`). Needs `@hte/shared` as dependency of apps/pdf (package.json, Dockerfile: copy packages/shared);
+// invalid bodies then answer 400 instead of the Typst 422 (adjust the "template fails" tests). Until then the body
+// is only checked loosely; the Typst template reports missing fields itself.
 export const RenderBodySchema = z.object({
   data: z.looseObject({ positions: z.array(z.looseObject({})) }),
   company: z.looseObject({}),

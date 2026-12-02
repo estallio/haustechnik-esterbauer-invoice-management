@@ -41,7 +41,10 @@ export interface CreateDocumentOptions {
   date?: string
 }
 
-/** Leerer Beleg wie in der alten App: Überschrift = Belegart, Standard-Fußtext, 20 % USt. */
+/**
+ * Leerer Beleg wie in der alten App: Überschrift = Belegart, Standard-Fußtext, 20 % USt.; Angebote bekommen die
+ * Standard-Einleitung (`DEFAULT_OFFER_HEADER_TEXT`, frei änderbar).
+ */
 export function createEmptyDocument(type: DocumentType, options: CreateDocumentOptions = {}): Document {
   const now = options.now ?? new Date().toISOString()
   return DocumentSchema.parse({
@@ -50,6 +53,7 @@ export function createEmptyDocument(type: DocumentType, options: CreateDocumentO
     date: options.date ?? isoDateInTimeZone(now),
     customer: { name: '', address: '' },
     headline: DOCUMENT_TYPE_LABELS[type],
+    headerText: type === 'OFFER' ? DEFAULT_OFFER_HEADER_TEXT : '',
     footerText: defaultFooterText(type),
     vatRate: DEFAULT_VAT_RATE,
     createdAt: now,

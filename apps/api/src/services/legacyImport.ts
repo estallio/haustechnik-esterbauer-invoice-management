@@ -1,6 +1,7 @@
 // Import of the old app's export (Electron RxDB dump / Dexie export) via `importLegacyDump` of @hte/shared.
 // Documents keep their IDs and numbers; a number that is already taken is reported and the document is
-// imported without number. Documents whose ID already exists are skipped (re-import is idempotent).
+// imported without number. Documents whose ID already exists are skipped (re-import is idempotent); documents
+// deleted in the old app are always skipped (deleting is permanent).
 // `dryRun` runs the same import in a transaction that is rolled back.
 import { calculateDocumentTotals, importLegacyDump } from '@hte/shared'
 import { eq } from 'drizzle-orm'
@@ -22,7 +23,7 @@ export async function importLegacyDocuments(ctx: ServiceContext, input: LegacyIm
   const data = parseOrThrow(LegacyImportInputSchema, input, 'Import')
   let parsed: ReturnType<typeof importLegacyDump>
   try {
-    parsed = importLegacyDump(data.dump, { includeDeleted: data.includeDeleted, now: nowIso(ctx) })
+    parsed = importLegacyDump(data.dump, { now: nowIso(ctx) })
   } catch (error) {
     throw new ServiceError('validation_error', `Import nicht möglich: ${(error as Error).message}`, { cause: error })
   }

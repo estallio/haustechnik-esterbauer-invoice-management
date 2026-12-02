@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import { CheckSchema } from '@hte/shared'
 import type { Context } from 'hono'
 import type { ServiceContext } from '../services/context.ts'
 import type { AppEnv } from '../types.ts'
@@ -12,14 +13,16 @@ export const ErrorSchema = z
     message: z.string(),
     issues: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() })).optional(),
     details: z.record(z.string(), z.unknown()).optional(),
+    /** Document checks, e.g. the errors that block an export (`export_blocked`). */
+    checks: z.array(CheckSchema).optional(),
   })
   .meta({ id: 'Error' })
 
 const errorDescriptions = {
   401: 'Nicht angemeldet',
   404: 'Nicht gefunden',
-  409: 'Konflikt (Nummer vergeben, Version veraltet, bereits verrechnet)',
-  422: 'Ungültige Eingabe',
+  409: 'Konflikt (Nummer vergeben, Version veraltet)',
+  422: 'Ungültige Eingabe bzw. Export durch Prüfungen blockiert (`export_blocked` mit `checks`)',
   502: 'PDF-Dienst fehlgeschlagen',
 } as const
 

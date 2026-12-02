@@ -34,6 +34,15 @@ export const PercentSchema = z
   .refine((value) => hasMaxDecimals(value, 2), { message: 'Prozent: höchstens 2 Nachkommastellen' })
   .overwrite((value) => roundTo(value, 2))
 
+/**
+ * Rabatt in Prozent mit höchstens 2 Nachkommastellen. Bewusst ohne Bereichsgrenze (Grundsatz „frei bearbeitbar“):
+ * Werte unter 0 oder über 100 meldet die Prüfung `DISCOUNT_OUT_OF_RANGE` (siehe `checks.ts`).
+ */
+export const DiscountPercentSchema = z
+  .number()
+  .refine((value) => hasMaxDecimals(value, 2), { message: 'Rabatt: höchstens 2 Nachkommastellen' })
+  .overwrite((value) => roundTo(value, 2))
+
 export const UnitSchema = z.enum(UNITS)
 
 export const DOCUMENT_TYPES = ['OFFER', 'INVOICE'] as const
@@ -60,7 +69,7 @@ export const AlternativeSchema = z.object({
   unit: UnitSchema,
   unitPriceCents: CentsSchema,
   /** Rabatt in Prozent auf diese Zeile. */
-  discountPercent: PercentSchema.default(0),
+  discountPercent: DiscountPercentSchema.default(0),
 })
 export type Alternative = z.infer<typeof AlternativeSchema>
 
@@ -82,13 +91,10 @@ export type DocumentItem = z.infer<typeof DocumentItemSchema>
 
 /**
  * Flache Liste aus Gruppen und Positionen (wie in der alten App): Eine Gruppe gilt bis zur nächsten.
- * Regel: Gibt es Gruppen, muss das erste Element eine Gruppe sein. IDs (inkl. Alternativen) sind eindeutig.
+ * IDs (inkl. Alternativen) sind eindeutig. Die Gruppenregel (gibt es Gruppen, soll das erste Element eine Gruppe
+ * sein) blockiert nicht, sondern ist eine Prüfung (`GROUP_NOT_FIRST` in `checks.ts`).
  */
 export const DocumentItemsSchema = z.array(DocumentItemSchema).superRefine((items, ctx) => {
-  const hasGroup = items.some((item) => item.type === 'GROUP')
-  if (hasGroup && items[0]?.type !== 'GROUP') {
-    ctx.addIssue({ code: 'custom', message: 'Erste Position muss eine Gruppe sein.', path: [0] })
-  }
   const seen = new Set<string>()
   const check = (id: string, path: (string | number)[]) => {
     if (seen.has(id)) ctx.addIssue({ code: 'custom', message: `Doppelte ID: ${id}`, path })
@@ -153,14 +159,17 @@ const DocumentBaseSchema = z.object({
   /** USt.-Satz in Prozent. */
   vatRate: PercentSchema.default(20),
   /** Rabatt auf die Summe der Positionen (vor USt.) in Prozent. */
-  discountPercent: PercentSchema.default(0),
+  discountPercent: DiscountPercentSchema.default(0),
   items: DocumentItemsSchema.default([]),
   /** Herkunft, z. B. das Angebot, aus dem eine Rechnung erzeugt wurde. */
   sourceDocumentId: IdSchema.nullable().default(null),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
-  /** Soft-Delete (wie in der alten App). */
-  deletedAt: IsoDateTimeSchema.nullable().default(null),
+  /**
+   * Zeitpunkt des ersten Exports (Abschließen/PDF erzeugen); `null` = noch nicht exportiert. Wird vom System
+   * gesetzt. Löschen ist endgültig – es gibt kein `deletedAt`.
+   */
+  exportedAt: IsoDateTimeSchema.nullable().default(null),
 })
 
 export const OfferSchema = DocumentBaseSchema.extend({

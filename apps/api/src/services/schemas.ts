@@ -2,8 +2,10 @@
 // (validation), the REST routes (OpenAPI) and later the MCP tools (tool input schemas).
 import {
   AlternativeSchema,
+  CheckSchema,
   CompanySchema,
   CustomerSnapshotSchema,
+  DiscountPercentSchema,
   DocumentTypeSchema,
   GroupSchema,
   IdSchema,
@@ -11,6 +13,7 @@ import {
   InvoiceStatusSchema,
   IsoDateSchema,
   IsoDateTimeSchema,
+  NumberAssignmentSchema,
   NumberPatternSchema,
   NumberRangesSchema,
   OfferSchema,
@@ -38,7 +41,10 @@ export type ItemsInput = z.input<typeof ItemsInputSchema>
 
 export const AnyStatusSchema = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'INVOICED', 'PAID', 'CANCELLED'])
 
-/** Optional number: omitted = next number from the number range, `null` = no number, string = manual number. */
+/**
+ * Optional number: omitted = automatic (on create only if the number range assigns on `create`, otherwise at
+ * export), `null` = no number, string = manual number (reserved; taken by another document → 409).
+ */
 const NumberInputSchema = z.string().trim().min(1, 'Die Nummer ist leer.').nullable().optional()
 
 const documentInputFields = {
@@ -57,7 +63,8 @@ const documentInputFields = {
   headerText: z.string().optional(),
   footerText: z.string().optional(),
   vatRate: PercentSchema.optional(),
-  discountPercent: PercentSchema.optional(),
+  /** Document discount in percent (out of 0–100 is saved, but reported by the checks). */
+  discountPercent: DiscountPercentSchema.optional(),
   servicePeriod: ServicePeriodSchema.nullable().optional(),
   items: ItemsInputSchema.optional(),
 }
@@ -89,7 +96,7 @@ export type DocumentUpdateInput = z.input<typeof DocumentUpdateInputSchema>
 export const TotalsPreviewInputSchema = z.object({
   items: ItemsInputSchema,
   vatRate: PercentSchema.default(20),
-  discountPercent: PercentSchema.default(0),
+  discountPercent: DiscountPercentSchema.default(0),
 }).meta({ id: 'TotalsPreviewInput' })
 export type TotalsPreviewInput = z.input<typeof TotalsPreviewInputSchema>
 
@@ -155,32 +162,84 @@ export const DocumentSummarySchema = z.object({
   version: z.int(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
-  deletedAt: IsoDateTimeSchema.nullable(),
+  exportedAt: IsoDateTimeSchema.nullable(),
 }).meta({ id: 'DocumentSummary' })
 export type DocumentSummary = z.infer<typeof DocumentSummarySchema>
 
-/** Non-blocking hint: number checks (`checkNumberChange`) and document checks (`checkDocument`). */
-export const WarningSchema = z.object({
-  code: z.enum([
-    'EMPTY',
-    'DUPLICATE',
-    'PATTERN_MISMATCH',
-    'DIFFERENT_YEAR',
-    'GAP',
-    'OUT_OF_SEQUENCE',
-    'DATE_ORDER',
-    'PREVIOUS_NUMBER_FREED',
-    'RECIPIENT_UID_MISSING',
-  ]),
-  message: z.string(),
-}).meta({ id: 'Warning' })
-export type Warning = z.infer<typeof WarningSchema>
+/** Result of a document check (`runChecks` of @hte/shared): info / warning / error. Only errors block the export. */
+export const DocumentCheckSchema = CheckSchema.meta({ id: 'Check' })
 
-export const DocumentWriteResultSchema = z.object({
+/** Invoice created from an offer (partial invoices: an offer can be invoiced several times). */
+export const DerivedInvoiceSchema = z.object({
+  id: IdSchema,
+  number: z.string().nullable(),
+  status: InvoiceStatusSchema,
+  statusLabel: z.string(),
+  date: IsoDateSchema,
+  netCents: z.int(),
+  grossCents: z.int(),
+  exportedAt: IsoDateTimeSchema.nullable(),
+})
+export type DerivedInvoice = z.infer<typeof DerivedInvoiceSchema>
+
+/** Information on an offer: invoices created from it and the amount already invoiced (cancelled invoices excluded). */
+export const OfferInvoicingSchema = z.object({
+  invoices: z.array(DerivedInvoiceSchema),
+  /** Sum of the non-cancelled invoices. */
+  invoicedNetCents: z.int(),
+  invoicedGrossCents: z.int(),
+  offerNetCents: z.int(),
+  offerGrossCents: z.int(),
+  /** Offer gross − invoiced gross (negative = more invoiced than offered, e.g. chosen alternatives). */
+  remainingGrossCents: z.int(),
+}).meta({ id: 'OfferInvoicing' })
+export type OfferInvoicing = z.infer<typeof OfferInvoicingSchema>
+
+const documentResultFields = {
   document: StoredDocumentSchema,
-  /** Hints (manually set number: gap, order, year, pattern; missing recipient UID). Never blocking. */
-  warnings: z.array(WarningSchema),
-}).meta({ id: 'DocumentWriteResult' })
+  /** Checks of the document (never blocking when saving; errors block the export). */
+  checks: z.array(DocumentCheckSchema),
+  /** Offers: invoices created from it and amount invoiced; `null` for invoices. */
+  invoicing: OfferInvoicingSchema.nullable(),
+}
+/** Document with its checks (get, create, update, duplicate). */
+export const DocumentResultSchema = z.object(documentResultFields).meta({ id: 'DocumentResult' })
+export type DocumentResult = z.infer<typeof DocumentResultSchema>
+
+export const DocumentChecksResultSchema = z.object({
+  checks: z.array(DocumentCheckSchema),
+  /** `false` if a check with severity `error` blocks the export. */
+  exportable: z.boolean(),
+}).meta({ id: 'DocumentChecks' })
+export type DocumentChecksResult = z.infer<typeof DocumentChecksResultSchema>
+
+export const DocumentDeleteResultSchema = z.object({
+  /** The document as it was before it was deleted (permanently). */
+  document: StoredDocumentSchema,
+  /** E.g. `NUMBER_FREED`: „Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“. */
+  checks: z.array(DocumentCheckSchema),
+}).meta({ id: 'DocumentDeleteResult' })
+export type DocumentDeleteResult = z.infer<typeof DocumentDeleteResultSchema>
+
+export const ExportInputSchema = z.object({
+  /** Expected version (optional optimistic check). */
+  version: z.int().positive().optional(),
+}).meta({ id: 'ExportInput' })
+export type ExportInput = z.input<typeof ExportInputSchema>
+
+export const PdfInfoSchema = z.object({
+  filename: z.string(),
+  mimeType: z.literal('application/pdf'),
+  sizeBytes: z.int(),
+  /** REST path to render the PDF again (same sign-in). */
+  downloadPath: z.string(),
+})
+export type PdfInfo = z.infer<typeof PdfInfoSchema>
+
+export const ExportResultSchema = z.object({
+  ...documentResultFields,
+  pdf: PdfInfoSchema.extend({ base64: z.string().describe('The exported PDF, Base64-encoded') }),
+}).meta({ id: 'ExportResult' })
 
 export const DocumentListFilterSchema = z.object({
   type: DocumentTypeSchema.optional(),
@@ -201,7 +260,6 @@ export const DocumentListFilterSchema = z.object({
   /** Net amount range in cents (inclusive). */
   netMinCents: z.coerce.number().int().optional(),
   netMaxCents: z.coerce.number().int().optional(),
-  includeDeleted: z.boolean().default(false),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 })
@@ -233,8 +291,12 @@ export type ConvertInput = z.input<typeof ConvertInputSchema>
 
 export const ConvertResultSchema = z.object({
   invoice: StoredDocumentSchema,
+  /** The offer (status `INVOICED` after the first conversion). */
   offer: StoredDocumentSchema,
-  warnings: z.array(WarningSchema),
+  /** Checks of the new invoice. */
+  checks: z.array(DocumentCheckSchema),
+  /** All invoices of the offer incl. the new one, amount invoiced vs. offer total. */
+  invoicing: OfferInvoicingSchema,
 }).meta({ id: 'ConvertResult' })
 
 // ---------- Customers ----------
@@ -242,6 +304,7 @@ export const ConvertResultSchema = z.object({
 const optionalText = z.string().trim().nullable().optional()
 
 export const CustomerInputSchema = z.object({
+  /** Omitted = next number of the `CUSTOMER` number range; `null` = none; string = manual (unique). */
   customerNumber: z.string().trim().min(1).nullable().optional(),
   name: z.string().trim().min(1, 'Der Name fehlt.'),
   address: z.string().optional(),
@@ -268,14 +331,12 @@ export const CustomerSchema = z.object({
   notes: z.string(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
-  deletedAt: IsoDateTimeSchema.nullable(),
 }).meta({ id: 'Customer' })
 export type Customer = z.infer<typeof CustomerSchema>
 
 export const CustomerListFilterSchema = z.object({
   /** Search in name, customer number, address, e-mail (every word must match). */
   q: z.string().optional(),
-  includeDeleted: z.boolean().default(false),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 })
@@ -292,9 +353,15 @@ export const CustomerListResultSchema = z.object({
 
 export const CompanySettingsSchema = CompanySchema.meta({ id: 'Company' })
 export const NumberRangesOutSchema = NumberRangesSchema.meta({ id: 'NumberRanges' })
+const DocumentRangeUpdateSchema = z.object({
+  pattern: NumberPatternSchema.optional(),
+  /** `create` = number on create, `export` = number at export (drafts without number). */
+  assignOn: NumberAssignmentSchema.optional(),
+})
 export const NumberRangesUpdateSchema = z.object({
-  OFFER: z.object({ pattern: NumberPatternSchema }).optional(),
-  INVOICE: z.object({ pattern: NumberPatternSchema }).optional(),
+  OFFER: DocumentRangeUpdateSchema.optional(),
+  INVOICE: DocumentRangeUpdateSchema.optional(),
+  CUSTOMER: z.object({ pattern: NumberPatternSchema }).optional(),
 }).meta({ id: 'NumberRangesUpdate' })
 export type NumberRangesUpdate = z.input<typeof NumberRangesUpdateSchema>
 
@@ -305,8 +372,6 @@ export const LegacyImportInputSchema = z.object({
   dump: z.unknown(),
   /** Only report what would happen; nothing is written. */
   dryRun: z.boolean().default(false),
-  /** Also import soft-deleted documents (with `deletedAt`). */
-  includeDeleted: z.boolean().default(false),
 }).meta({ id: 'LegacyImportInput' })
 export type LegacyImportInput = z.input<typeof LegacyImportInputSchema>
 

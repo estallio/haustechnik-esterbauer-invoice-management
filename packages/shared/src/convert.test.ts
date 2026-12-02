@@ -69,7 +69,7 @@ describe('convertOfferToInvoice', () => {
       sourceDocumentId: offer.id,
       createdAt: '2027-05-02T09:00:00.000Z',
       updatedAt: '2027-05-02T09:00:00.000Z',
-      deletedAt: null,
+      exportedAt: null,
     })
     expect('validUntil' in invoice).toBe(false)
     // eigene Überschrift bleibt

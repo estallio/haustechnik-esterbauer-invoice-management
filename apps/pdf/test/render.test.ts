@@ -99,7 +99,7 @@ describe('POST /render input handling (no Typst needed)', () => {
 describe.skipIf(!hasTypst)('POST /render with Typst', () => {
   it.each([
     ['sample-v2.json', 3],
-    ['sample-v2-ohne-gruppen.json', 4],
+    ['sample-v2-firmenkunde.json', 4], // ohne Gruppen, Firmenkunde mit Betreff und UID
   ])('renders %s to a %i page PDF', async (file, pages) => {
     const res = await post(JSON.stringify({ data: readJson(file), company }));
     expect(res.status).toBe(200);

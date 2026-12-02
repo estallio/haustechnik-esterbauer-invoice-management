@@ -22,6 +22,20 @@
       "when": 1796209130001,
       "tag": "0002_customer_number_rename",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796209871556,
+      "tag": "0003_hard_delete",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796209875040,
+      "tag": "0004_export_numbering",
+      "breakpoints": true
     }
   ]
 }

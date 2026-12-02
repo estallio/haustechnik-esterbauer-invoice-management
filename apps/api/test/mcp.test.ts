@@ -90,10 +90,12 @@ describe('tools', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
         'calculate_totals',
+        'check_document',
         'convert_offer_to_invoice',
         'create_customer',
         'create_document',
         'duplicate_document',
+        'export_document',
         'get_company_settings',
         'get_customer',
         'get_document',
@@ -138,13 +140,15 @@ describe('tools', () => {
     expect(offer.customer).toMatchObject({ name: 'Bau GmbH', customerNumber: 'K-0001', isBusiness: true })
     expect(offer.totals.grossCents).toBe(2_776_926)
     expect(textOf(created)).toContain('2027-001')
-    expect(created.structuredContent!.warnings).toEqual([])
+    expect(created.structuredContent!.checks).toEqual([])
+    expect(created.structuredContent!.invoicing).toMatchObject({ invoices: [], invoicedGrossCents: 0 })
 
     // search + get
     const search = await call(client, 'search_documents', { q: 'wärmepumpe', type: 'OFFER' })
     expect(search.structuredContent!.items.map((d: { id: string }) => d.id)).toEqual([offer.id])
     const got = await call(client, 'get_document', { id: offer.id })
     expect(got.structuredContent!.document.id).toBe(offer.id)
+    expect(got.structuredContent!.checks).toEqual([])
 
     // update: needs version, status limited to DRAFT/SENT
     const updated = await call(client, 'update_document', { id: offer.id, version: 1, subject: 'Heizungstausch', status: 'SENT' })
@@ -156,30 +160,58 @@ describe('tools', () => {
     expect(paid.isError).toBe(true)
     expect(textOf(paid)).toContain('status')
     const numbered = await call(client, 'update_document', { id: offer.id, version: 2, number: '2027-005' })
-    expect(numbered.structuredContent!.warnings.map((w: { code: string }) => w.code)).toContain('GAP')
+    expect(numbered.structuredContent!.checks).toEqual([expect.objectContaining({ code: 'GAP', severity: 'info' })])
+    expect(textOf(numbered)).toContain('Prüfungen:\n- Hinweis: Die Nummer erzeugt eine Lücke')
 
     // duplicate
     const copy = await call(client, 'duplicate_document', { id: offer.id, date: '2027-03-20' })
     expect(copy.structuredContent!.document).toMatchObject({ status: 'DRAFT', type: 'OFFER', date: '2027-03-20' })
     expect(copy.structuredContent!.document.number).not.toBe('2027-005')
 
-    // convert with alternative selection
+    // convert with alternative selection: invoice draft without number
     const converted = await call(client, 'convert_offer_to_invoice', { id: offer.id, selection: { p21: 'p21a', p31: null }, date: '2027-05-02' })
     expect(converted.isError).toBeFalsy()
     const { invoice, offer: invoicedOffer } = converted.structuredContent!
-    expect(invoice).toMatchObject({ type: 'INVOICE', status: 'DRAFT', number: '2027-001', sourceDocumentId: offer.id, customerId })
+    expect(invoice).toMatchObject({ type: 'INVOICE', status: 'DRAFT', number: null, sourceDocumentId: offer.id, customerId })
     expect(invoicedOffer).toMatchObject({ status: 'INVOICED' })
     // > 10.000 € brutto to a business without UID → warning in the result (and in the text for the agent)
-    expect(converted.structuredContent!.warnings.map((w: { code: string }) => w.code)).toEqual(['RECIPIENT_UID_MISSING'])
-    expect(textOf(converted)).toContain('Hinweise')
+    expect(converted.structuredContent!.checks.map((c: { code: string }) => c.code)).toEqual(['RECIPIENT_UID_MISSING'])
+    expect(textOf(converted)).toContain('Prüfungen:\n- Warnung: Bei Rechnungen über 10.000 €')
     expect(invoice.items.every((i: { type: string; alternatives?: unknown[] }) => i.type === 'GROUP' || i.alternatives!.length === 0)).toBe(true)
-    // the offer is invoiced now: agents can neither change it nor convert it again
+    // the offer is invoiced now: agents can't change it any more, but can create further (partial) invoices
     const locked = await call(client, 'update_document', { id: offer.id, version: invoicedOffer.version, subject: 'nein' })
     expect(locked.isError).toBe(true)
     expect(textOf(locked)).toContain('Verrechnet')
-    expect(textOf(await call(client, 'convert_offer_to_invoice', { id: offer.id }))).toContain('bereits verrechnet')
+    const partial = await call(client, 'convert_offer_to_invoice', { id: offer.id, date: '2027-06-01' })
+    expect(partial.isError).toBeFalsy()
+    expect(partial.structuredContent!.invoicing.invoices.map((i: { id: string }) => i.id)).toEqual([invoice.id, partial.structuredContent!.invoice.id])
+    expect(textOf(partial)).toContain('Verrechnet: ')
+    expect((await call(client, 'get_document', { id: offer.id })).structuredContent!.invoicing.invoices).toHaveLength(2)
 
-    // pdf: embedded resource, rendered by the (mocked) pdf service
+    // checks + export: the invoice gets its number at export
+    const checked = await call(client, 'check_document', { id: invoice.id })
+    expect(checked.structuredContent).toEqual({
+      checks: [expect.objectContaining({ code: 'RECIPIENT_UID_MISSING', severity: 'warning' })],
+      exportable: true,
+    })
+    expect(textOf(checked)).toContain('Export möglich')
+    const exported = await call(client, 'export_document', { id: invoice.id, version: 1 })
+    expect(exported.isError).toBeFalsy()
+    expect(exported.structuredContent!.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 2 })
+    expect(exported.structuredContent!.pdf).toMatchObject({ filename: 'Rechnung_2027-001.pdf', downloadPath: `/api/documents/${invoice.id}/pdf` })
+    const exportedPdf = exported.content.find((c) => c.type === 'resource')!.resource
+    expect(Buffer.from(exportedPdf.blob, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
+    expect(textOf(exported)).toContain('Exportiert: Rechnung 2027-001')
+    // blocked export: tool error with the failing checks
+    const emptyInvoice = await call(client, 'create_document', { type: 'INVOICE', customer: { name: 'Leer' } })
+    expect(emptyInvoice.structuredContent!.document.number).toBeNull()
+    const blocked = await call(client, 'export_document', { id: emptyInvoice.structuredContent!.document.id })
+    expect(blocked.isError).toBe(true)
+    expect(textOf(blocked)).toMatch(/export_blocked.*Export nicht möglich/)
+    expect(textOf(blocked)).toContain('SERVICE_PERIOD_MISSING')
+    expect((await call(client, 'check_document', { id: emptyInvoice.structuredContent!.document.id })).structuredContent!.exportable).toBe(false)
+
+    // pdf preview: embedded resource, rendered by the (mocked) pdf service
     const pdf = await call(client, 'get_document_pdf', { id: invoice.id })
     expect(pdf.isError).toBeFalsy()
     expect(pdf.structuredContent).toMatchObject({ filename: 'Rechnung_2027-001.pdf', mimeType: 'application/pdf', sizeBytes: PDF_BYTES.length })
@@ -190,10 +222,13 @@ describe('tools', () => {
 
     // settings
     expect((await call(client, 'get_company_settings')).structuredContent!.company).toEqual(company)
-    expect((await call(client, 'get_number_ranges')).structuredContent).toEqual({
-      OFFER: { pattern: '{YYYY}-{SEQ:3}' },
-      INVOICE: { pattern: '{YYYY}-{SEQ:3}' },
+    const ranges = await call(client, 'get_number_ranges')
+    expect(ranges.structuredContent).toEqual({
+      OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
+      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'export' },
+      CUSTOMER: { pattern: 'K-{SEQ:4}' },
     })
+    expect(textOf(ranges)).toContain('Rechnungen: {YYYY}-{SEQ:3} (beim Export)')
 
     // pure totals preview (nothing stored)
     const before = (await call(client, 'search_documents', {})).structuredContent!.total
@@ -216,6 +251,10 @@ describe('tools', () => {
     expect(textOf(badCustomer)).toContain('validation_error')
     const duplicate = await call(client, 'create_customer', { name: 'Zweiter', customerNumber: 'K-0001' })
     expect(textOf(duplicate)).toContain('bereits vergeben')
+    const auto = await call(client, 'create_customer', { name: 'Dritter' })
+    expect(auto.structuredContent!.customer.customerNumber).toMatch(/^K-\d{4}$/)
+    const missing2 = await call(client, 'check_document', { id: 'gibt-es-nicht' })
+    expect(textOf(missing2)).toContain('not_found')
     const noPdf = await call(client, 'get_document_pdf', { id: 'gibt-es-nicht' })
     expect(noPdf.isError).toBe(true)
     await client.close()

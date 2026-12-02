@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: 'json' }
-import sampleNoGroups from '../../../apps/pdf/templates/sample-v2-ohne-gruppen.json' with { type: 'json' }
+import sampleNoGroups from '../../../apps/pdf/templates/sample-v2-firmenkunde.json' with { type: 'json' }
 import { documentFromSample } from './__fixtures__/sample.ts'
 import {
   calculateAlternativeDifference,

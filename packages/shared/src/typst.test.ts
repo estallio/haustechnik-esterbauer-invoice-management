@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import company from '../../../apps/pdf/templates/company.example.json' with { type: 'json' }
-import sampleNoGroups from '../../../apps/pdf/templates/sample-v2-ohne-gruppen.json' with { type: 'json' }
+import sampleNoGroups from '../../../apps/pdf/templates/sample-v2-firmenkunde.json' with { type: 'json' }
 import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: 'json' }
 import { documentFromSample } from './__fixtures__/sample.ts'
 import { createEmptyDocument } from './defaults.ts'
@@ -16,7 +16,7 @@ describe('toTypstData', () => {
     expect(TypstInputSchema.safeParse(result).success).toBe(true)
   })
 
-  it('reproduziert sample-v2-ohne-gruppen.json (Rechnung ohne Gruppen)', () => {
+  it('reproduziert sample-v2-firmenkunde.json (Rechnung ohne Gruppen an einen Firmenkunden, mit Betreff und UID)', () => {
     expect(toTypstData(documentFromSample(sampleNoGroups), company).data).toEqual(sampleNoGroups)
   })
 

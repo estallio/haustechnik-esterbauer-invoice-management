@@ -4,6 +4,7 @@
 //   - (wie in der alten App) ein nacktes Array von Belegen
 // Alte Belege: Beträge in Euro (Float), `amount` = Menge, Zeitstempel in Unix-Sekunden, `deletedAt` = -1
 // wenn nicht gelöscht, Schema v0 ohne `tax`, Kunde als Freitext `{ name, address }`.
+// Gelöschte Belege werden immer übersprungen (Löschen ist im neuen Modell endgültig).
 import type { z } from 'zod'
 
 import { formatDate, isoDateInTimeZone } from './dates.ts'
@@ -45,8 +46,6 @@ export interface LegacyImportResult {
 }
 
 export interface LegacyImportOptions {
-  /** Gelöschte Belege (deletedAt > 0 bzw. `_deleted`) mit `deletedAt` übernehmen statt überspringen. */
-  includeDeleted?: boolean
   /** Fallback für fehlende Zeitstempel (ISO). Standard: jetzt. */
   now?: string
 }
@@ -196,7 +195,7 @@ export function mapLegacyDocument(raw: unknown, options: LegacyImportOptions & {
 
   const deletedAt = toInstant(raw.deletedAt)
   const deleted = deletedAt !== null || raw._deleted === true
-  if (deleted && !options.includeDeleted) {
+  if (deleted) {
     const when = deletedAt ? ` am ${formatDate(isoDateInTimeZone(deletedAt))}` : ''
     return { ok: false, legacyId, number, reason: `Beleg wurde${when} gelöscht.` }
   }
@@ -248,7 +247,6 @@ export function mapLegacyDocument(raw: unknown, options: LegacyImportOptions & {
     items,
     createdAt: (created ?? date).toISOString(),
     updatedAt: (updated ?? created ?? date).toISOString(),
-    deletedAt: deleted ? (deletedAt ?? updated ?? new Date(now)).toISOString() : null,
   }
 
   const parsed = DocumentSchema.safeParse(input)

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_NUMBER_RANGES,
+  hasHigherNumber,
   NumberRangesSchema,
   checkNumberChange,
   formatDocumentNumber,
@@ -40,7 +41,25 @@ describe('Nummernmuster', () => {
     expect(validateNumberPattern('{FOO}-{SEQ}')).toMatch(/FOO/)
     expect(validateNumberPattern('{SEQ}-{')).toMatch(/Klammer/)
     expect(NumberRangesSchema.safeParse(DEFAULT_NUMBER_RANGES).success).toBe(true)
-    expect(NumberRangesSchema.safeParse({ OFFER: { pattern: 'x' }, INVOICE: { pattern: P } }).success).toBe(false)
+    expect(NumberRangesSchema.safeParse({ OFFER: { pattern: 'x' }, INVOICE: { pattern: P }, CUSTOMER: { pattern: P } }).success).toBe(false)
+  })
+
+  it('vergibt Angebotsnummern standardmäßig beim Anlegen, Rechnungsnummern beim Export, Kunden mit K-{SEQ:4}', () => {
+    expect(DEFAULT_NUMBER_RANGES).toEqual({
+      OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
+      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'export' },
+      CUSTOMER: { pattern: 'K-{SEQ:4}' },
+    })
+    const parsed = NumberRangesSchema.parse({ OFFER: { pattern: P }, INVOICE: { pattern: P }, CUSTOMER: { pattern: 'K-{SEQ:4}' } })
+    expect([parsed.OFFER.assignOn, parsed.INVOICE.assignOn]).toEqual(['create', 'export'])
+    expect(NumberRangesSchema.safeParse({ ...DEFAULT_NUMBER_RANGES, INVOICE: { pattern: P, assignOn: 'later' } }).success).toBe(false)
+    expect(nextDocumentNumber('K-{SEQ:4}', ['K-0007', 'X-9999', null], '2027-01-01')).toBe('K-0008')
+  })
+
+  it('erkennt höhere Nummern (Lücke, wenn eine Nummer frei wird)', () => {
+    expect(hasHigherNumber(P, '2027-002', ['2027-001', '2027-003'])).toBe(true)
+    expect(hasHigherNumber(P, '2027-003', ['2027-001', '2027-002', '2028-009'])).toBe(false)
+    expect(hasHigherNumber(P, 'frei', ['2027-001'])).toBeNull()
   })
 })
 

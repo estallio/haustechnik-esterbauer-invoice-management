@@ -101,6 +101,7 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
           message: err.message,
           ...(err.issues ? { issues: err.issues } : {}),
           ...(err.details ? { details: err.details } : {}),
+          ...(err.checks ? { checks: err.checks } : {}),
         },
         httpStatusOf(err.code),
       )

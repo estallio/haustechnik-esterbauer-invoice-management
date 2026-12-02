@@ -1,9 +1,11 @@
 // PDF: builds the Typst template input from a document and the company settings and calls the PDF
 // render service (apps/pdf, `POST /render` with `{ data, company }`).
 import { DOCUMENT_TYPE_LABELS, toTypstData } from '@hte/shared'
+import type { Company } from '@hte/shared'
 import type { ServiceContext } from './context.ts'
 import { getDocument, toDomainDocument } from './documents.ts'
 import { ServiceError } from './errors.ts'
+import type { StoredDocument } from './schemas.ts'
 import { requireCompanySettings } from './settings.ts'
 
 export interface RenderedPdf {
@@ -29,10 +31,18 @@ async function upstreamMessage(response: Response): Promise<string> {
   return `HTTP ${response.status}`
 }
 
-/** Renders the PDF of a document. Errors: `not_found`, `company_not_configured`, `pdf_service_error`. */
+/**
+ * Renders the current state of a document (preview; drafts without number print no number). Not blocked by
+ * checks – use `exportDocument` to finalize. Errors: `not_found`, `company_not_configured`, `pdf_service_error`.
+ */
 export async function renderDocumentPdf(ctx: ServiceContext, id: string): Promise<RenderedPdf> {
   const stored = await getDocument(ctx, id)
   const company = await requireCompanySettings(ctx)
+  return renderPdf(ctx, stored, company)
+}
+
+/** Calls the PDF service for a document. Errors: `pdf_service_error`. */
+export async function renderPdf(ctx: ServiceContext, stored: StoredDocument, company: Company): Promise<RenderedPdf> {
   const input = toTypstData(toDomainDocument(stored), company)
   if (!ctx.pdf?.url) {
     throw new ServiceError('pdf_service_error', 'Der PDF-Dienst ist nicht konfiguriert (PDF_SERVICE_URL).')

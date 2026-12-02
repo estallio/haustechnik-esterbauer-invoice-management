@@ -8,8 +8,8 @@ interface NumberableItem {
 }
 
 /**
- * Positionsnummer je Element-ID. Positionen vor der ersten Gruppe (laut Schema ungültig, wenn es
- * Gruppen gibt) werden als Gruppe 0 gezählt („0.1“).
+ * Positionsnummer je Element-ID. Positionen vor der ersten Gruppe (Prüfung `GROUP_NOT_FIRST`,
+ * wenn es Gruppen gibt) werden als Gruppe 0 gezählt („0.1“).
  */
 export function derivePositionNumbers(items: readonly NumberableItem[]): Map<string, string> {
   const numbers = new Map<string, string>()

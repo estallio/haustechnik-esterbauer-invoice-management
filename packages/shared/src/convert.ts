@@ -91,6 +91,6 @@ export function convertOfferToInvoice(
     sourceDocumentId: offer.id,
     createdAt: now,
     updatedAt: now,
-    deletedAt: null,
+    exportedAt: null,
   })
 }

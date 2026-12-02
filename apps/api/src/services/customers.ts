@@ -1,13 +1,16 @@
 // Customers (basic master data). Documents keep a snapshot of the customer; `customerId` links the record.
+// Customer numbers come from the `CUSTOMER` number range (e.g. `K-{SEQ:4}`), stay editable and are unique.
+// Deleting is permanent; documents keep their snapshot (the link is set to null).
 import { randomId } from '@hte/shared'
 import type { CustomerSnapshot } from '@hte/shared'
-import { and, asc, count, eq, ilike, isNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, ilike, or } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { customers } from '../db/schema/index.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
+import { nextCustomerNumber } from './numbers.ts'
 import { CustomerInputSchema, CustomerListFilterSchema, CustomerUpdateInputSchema } from './schemas.ts'
 import type { Customer, CustomerInput, CustomerListFilter, CustomerUpdateInput } from './schemas.ts'
 import { containsPattern, searchWords } from './search.ts'
@@ -27,7 +30,6 @@ function toCustomer(row: CustomerRow): Customer {
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
   }
 }
 
@@ -45,7 +47,6 @@ function duplicateNumber(number: string | null | undefined, error: unknown): nev
 export async function listCustomers(ctx: ServiceContext, filter: CustomerListFilter = {}) {
   const f = parseOrThrow(CustomerListFilterSchema, filter, 'Suche')
   const conditions: SQL[] = []
-  if (!f.includeDeleted) conditions.push(isNull(customers.deletedAt))
   for (const word of searchWords(f.q)) {
     const pattern = containsPattern(word)
     conditions.push(
@@ -65,11 +66,8 @@ export async function listCustomers(ctx: ServiceContext, filter: CustomerListFil
   return { items: rows.map(toCustomer), total: total?.value ?? 0, limit: f.limit, offset: f.offset }
 }
 
-async function findRow(db: Db, id: string, includeDeleted = false): Promise<CustomerRow> {
-  const [row] = await db
-    .select()
-    .from(customers)
-    .where(includeDeleted ? eq(customers.id, id) : and(eq(customers.id, id), isNull(customers.deletedAt)))
+async function findRow(db: Db, id: string): Promise<CustomerRow> {
+  const [row] = await db.select().from(customers).where(eq(customers.id, id))
   if (!row) throw notFound(`Kunde ${id} nicht gefunden.`)
   return row
 }
@@ -90,29 +88,37 @@ export async function assertCustomerExists(db: Db, id: string): Promise<void> {
   if (!row) throw new ServiceError('validation_error', `Kunde ${id} gibt es nicht.`, { details: { customerId: id } })
 }
 
+/**
+ * Creates a customer. Without `customerNumber` the next number of the `CUSTOMER` number range is assigned;
+ * `null` creates a customer without number; a manual number must be unique (409 otherwise).
+ */
 export async function createCustomer(ctx: ServiceContext, input: CustomerInput): Promise<Customer> {
   const data = parseOrThrow(CustomerInputSchema, input, 'Kunde')
   const now = nowOf(ctx)
+  let customerNumber: string | null = emptyToNull(data.customerNumber) ?? null
   try {
-    const [row] = await ctx.db
-      .insert(customers)
-      .values({
-        id: randomId(),
-        customerNumber: emptyToNull(data.customerNumber) ?? null,
-        name: data.name,
-        address: data.address ?? '',
-        isBusiness: data.isBusiness ?? false,
-        uid: emptyToNull(data.uid) ?? null,
-        email: emptyToNull(data.email) ?? null,
-        phone: emptyToNull(data.phone) ?? null,
-        notes: data.notes ?? '',
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning()
-    return toCustomer(row!)
+    return await ctx.db.transaction(async (tx) => {
+      if (data.customerNumber === undefined) customerNumber = await nextCustomerNumber(tx, now)
+      const [row] = await tx
+        .insert(customers)
+        .values({
+          id: randomId(),
+          customerNumber,
+          name: data.name,
+          address: data.address ?? '',
+          isBusiness: data.isBusiness ?? false,
+          uid: emptyToNull(data.uid) ?? null,
+          email: emptyToNull(data.email) ?? null,
+          phone: emptyToNull(data.phone) ?? null,
+          notes: data.notes ?? '',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+      return toCustomer(row!)
+    })
   } catch (error) {
-    duplicateNumber(data.customerNumber, error)
+    duplicateNumber(customerNumber, error)
   }
 }
 
@@ -141,10 +147,9 @@ export async function updateCustomer(ctx: ServiceContext, id: string, input: Cus
   }
 }
 
-/** Soft delete; documents keep their snapshot and link. */
+/** Deletes a customer permanently and returns its last state. Documents keep their customer snapshot. */
 export async function deleteCustomer(ctx: ServiceContext, id: string): Promise<Customer> {
-  await findRow(ctx.db, id)
-  const now = nowOf(ctx)
-  const [row] = await ctx.db.update(customers).set({ deletedAt: now, updatedAt: now }).where(eq(customers.id, id)).returning()
-  return toCustomer(row!)
+  const [row] = await ctx.db.delete(customers).where(eq(customers.id, id)).returning()
+  if (!row) throw notFound(`Kunde ${id} nicht gefunden.`)
+  return toCustomer(row)
 }

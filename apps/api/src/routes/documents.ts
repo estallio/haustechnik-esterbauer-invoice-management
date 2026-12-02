@@ -6,22 +6,27 @@ import {
   AnyStatusSchema,
   ConvertInputSchema,
   ConvertResultSchema,
+  DocumentChecksResultSchema,
   DocumentCreateInputSchema,
+  DocumentDeleteResultSchema,
   DocumentListResultSchema,
+  DocumentResultSchema,
   DocumentUpdateInputSchema,
-  DocumentWriteResultSchema,
   DuplicateInputSchema,
-  StoredDocumentSchema,
+  ExportInputSchema,
+  ExportResultSchema,
 } from '../services/schemas.ts'
 import {
   convertOffer,
   createDocument,
   deleteDocument,
   duplicateDocument,
-  getDocument,
+  getDocumentChecks,
+  getDocumentResult,
   listDocuments,
   updateDocument,
 } from '../services/documents.ts'
+import { exportDocument, pdfDownloadPath } from '../services/export.ts'
 import { renderDocumentPdf } from '../services/pdf.ts'
 import type { AppEnv } from '../types.ts'
 import { BooleanQuery, IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
@@ -42,7 +47,6 @@ const ListQuerySchema = z.object({
   dateTo: IsoDateSchema.optional(),
   netMinCents: z.coerce.number().int().optional().openapi({ description: 'Netto ab (Cent)' }),
   netMaxCents: z.coerce.number().int().optional().openapi({ description: 'Netto bis (Cent)' }),
-  includeDeleted: BooleanQuery,
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })
@@ -64,9 +68,9 @@ const createDocumentRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg anlegen (vergibt die nächste Nummer, falls `number` fehlt)',
+  summary: 'Beleg anlegen (Nummer laut Nummernkreis: Angebote beim Anlegen, Rechnungen erst beim Export)',
   request: { body: jsonBody(DocumentCreateInputSchema) },
-  responses: { 201: jsonContent(DocumentWriteResultSchema, 'Angelegt'), ...errorResponses(409, 422) },
+  responses: { 201: jsonContent(DocumentResultSchema, 'Angelegt, mit Prüfungen'), ...errorResponses(409, 422) },
 })
 
 const getRoute = createRoute({
@@ -75,9 +79,9 @@ const getRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg laden',
+  summary: 'Beleg laden (mit Prüfungen; Angebote mit den daraus erzeugten Rechnungen)',
   request: { params: IdParamSchema },
-  responses: { 200: jsonContent(StoredDocumentSchema, 'Beleg'), ...errorResponses(404) },
+  responses: { 200: jsonContent(DocumentResultSchema, 'Beleg mit Prüfungen'), ...errorResponses(404) },
 })
 
 const updateRoute = createRoute({
@@ -88,7 +92,7 @@ const updateRoute = createRoute({
   middleware,
   summary: 'Beleg ändern (nur übergebene Felder; `version` erforderlich)',
   request: { params: IdParamSchema, body: jsonBody(DocumentUpdateInputSchema) },
-  responses: { 200: jsonContent(DocumentWriteResultSchema, 'Geändert, mit Hinweisen'), ...errorResponses(404, 409, 422) },
+  responses: { 200: jsonContent(DocumentResultSchema, 'Geändert, mit Prüfungen'), ...errorResponses(404, 409, 422) },
 })
 
 const deleteRoute = createRoute({
@@ -97,12 +101,12 @@ const deleteRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg löschen (Soft-Delete, Nummer bleibt reserviert)',
+  summary: 'Beleg endgültig löschen (Nummer wird frei; Hinweis bei Lücke im Nummernkreis)',
   request: {
     params: IdParamSchema,
     query: z.object({ version: z.coerce.number().int().positive().optional() }),
   },
-  responses: { 200: jsonContent(StoredDocumentSchema, 'Gelöscht'), ...errorResponses(404, 409) },
+  responses: { 200: jsonContent(DocumentDeleteResultSchema, 'Gelöscht, mit Prüfungen'), ...errorResponses(404, 409) },
 })
 
 const duplicateRoute = createRoute({
@@ -111,9 +115,9 @@ const duplicateRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg duplizieren (neuer Entwurf mit neuer Nummer)',
+  summary: 'Beleg duplizieren (neuer Entwurf; Nummer laut Nummernkreis)',
   request: { params: IdParamSchema, body: jsonBody(DuplicateInputSchema, false) },
-  responses: { 201: jsonContent(DocumentWriteResultSchema, 'Kopie'), ...errorResponses(404, 409, 422) },
+  responses: { 201: jsonContent(DocumentResultSchema, 'Kopie'), ...errorResponses(404, 409, 422) },
 })
 
 const convertRoute = createRoute({
@@ -122,9 +126,34 @@ const convertRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Angebot in Rechnung umwandeln (Auswahl der Alternativen je Position)',
+  summary: 'Angebot in Rechnung umwandeln (auch mehrfach: Teilrechnungen; Auswahl der Alternativen je Position)',
   request: { params: IdParamSchema, body: jsonBody(ConvertInputSchema, false) },
   responses: { 201: jsonContent(ConvertResultSchema, 'Rechnung angelegt, Angebot verrechnet'), ...errorResponses(404, 409, 422) },
+})
+
+const exportRoute = createRoute({
+  method: 'post',
+  path: '/api/documents/{id}/export',
+  tags,
+  security,
+  middleware,
+  summary: 'Beleg exportieren/abschließen: Nummer vergeben (falls keine), Status „Beim Kunden“ bzw. „Wartet auf Zahlung“, PDF',
+  description:
+    'Prüfungen mit Schweregrad `error` verhindern den Export (422 `export_blocked` mit `checks`). Schlägt die PDF-Erstellung ' +
+    'fehl, wird nichts geändert (keine Nummer verbraucht). Das PDF kommt Base64-kodiert in `pdf.base64`.',
+  request: { params: IdParamSchema, body: jsonBody(ExportInputSchema, false) },
+  responses: { 200: jsonContent(ExportResultSchema, 'Exportiert, mit PDF'), ...errorResponses(404, 409, 422, 502) },
+})
+
+const checksRoute = createRoute({
+  method: 'get',
+  path: '/api/documents/{id}/checks',
+  tags,
+  security,
+  middleware,
+  summary: 'Prüfungen eines Belegs (Hinweis / Warnung / Fehler; Fehler verhindern den Export)',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(DocumentChecksResultSchema, 'Prüfungen'), ...errorResponses(404) },
 })
 
 const pdfRoute = createRoute({
@@ -133,7 +162,7 @@ const pdfRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'PDF des Belegs (Typst)',
+  summary: 'PDF des Belegs (Typst; Vorschau des aktuellen Stands, ändert nichts)',
   request: { params: IdParamSchema, query: z.object({ download: BooleanQuery }) },
   responses: {
     200: {
@@ -146,9 +175,7 @@ const pdfRoute = createRoute({
 
 export function registerDocuments(app: OpenAPIHono<AppEnv>) {
   app.openapi(listRoute, async (c) => {
-    const { includeDeleted, ...query } = c.req.valid('query')
-    const result = await listDocuments(serviceContext(c), { ...query, includeDeleted: includeDeleted === 'true' })
-    return c.json(result, 200)
+    return c.json(await listDocuments(serviceContext(c), c.req.valid('query')), 200)
   })
 
   app.openapi(createDocumentRoute, async (c) => {
@@ -157,7 +184,7 @@ export function registerDocuments(app: OpenAPIHono<AppEnv>) {
   })
 
   app.openapi(getRoute, async (c) => {
-    return c.json(await getDocument(serviceContext(c), c.req.valid('param').id), 200)
+    return c.json(await getDocumentResult(serviceContext(c), c.req.valid('param').id), 200)
   })
 
   app.openapi(updateRoute, async (c) => {
@@ -180,6 +207,27 @@ export function registerDocuments(app: OpenAPIHono<AppEnv>) {
     const body = (c.req.valid('json') as z.input<typeof ConvertInputSchema> | undefined) ?? {}
     return c.json(await convertOffer(serviceContext(c), c.req.valid('param').id, body), 201)
   })
+
+  app.openapi(exportRoute, async (c) => {
+    const body = (c.req.valid('json') as z.input<typeof ExportInputSchema> | undefined) ?? {}
+    const id = c.req.valid('param').id
+    const { pdf, ...result } = await exportDocument(serviceContext(c), id, body)
+    return c.json(
+      {
+        ...result,
+        pdf: {
+          filename: pdf.filename,
+          mimeType: 'application/pdf' as const,
+          sizeBytes: pdf.pdf.length,
+          downloadPath: pdfDownloadPath(id),
+          base64: Buffer.from(pdf.pdf).toString('base64'),
+        },
+      },
+      200,
+    )
+  })
+
+  app.openapi(checksRoute, async (c) => c.json(await getDocumentChecks(serviceContext(c), c.req.valid('param').id), 200))
 
   app.openapi(pdfRoute, async (c) => {
     const { pdf, filename } = await renderDocumentPdf(serviceContext(c), c.req.valid('param').id)

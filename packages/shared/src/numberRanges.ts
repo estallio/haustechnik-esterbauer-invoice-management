@@ -1,4 +1,4 @@
-// Nummernkreise: Belegnummern aus einem Muster, getrennt für Angebote und Rechnungen.
+// Nummernkreise: Nummern aus einem Muster, getrennt für Angebote, Rechnungen und Kunden.
 //
 // Platzhalter im Muster:
 //   {YYYY}   Jahr vierstellig (aus dem Belegdatum)
@@ -7,6 +7,10 @@
 //   {SEQ:n}  laufende Nummer, mit Nullen auf mindestens n Stellen aufgefüllt
 // Enthält das Muster ein Jahr, beginnt die laufende Nummer jedes Jahr bei 1.
 // Alle anderen Zeichen werden wörtlich übernommen, z. B. `R-{YYYY}/{SEQ:4}` → `R-2027/0018`.
+//
+// Zeitpunkt der Vergabe je Belegart (`assignOn`): beim Anlegen (`create`, Standard für Angebote) oder erst beim
+// Export (`export`, Standard für Rechnungen – Entwürfe haben keine Nummer, gelöschte Entwürfe hinterlassen keine
+// Lücken). Kundennummern werden immer beim Anlegen vergeben.
 import { z } from 'zod'
 
 import { formatDate, yearOf } from './dates.ts'
@@ -58,21 +62,49 @@ export const NumberPatternSchema = z.string().superRefine((pattern, ctx) => {
   if (error) ctx.addIssue({ code: 'custom', message: error })
 })
 
-export const NumberRangeSchema = z.object({ pattern: NumberPatternSchema })
-export type NumberRange = z.infer<typeof NumberRangeSchema>
+/** Nummernkreise: je einer für Angebote, Rechnungen und Kunden. */
+export const NUMBER_RANGE_TYPES = ['OFFER', 'INVOICE', 'CUSTOMER'] as const
+export type NumberRangeType = (typeof NUMBER_RANGE_TYPES)[number]
 
-/** Je ein Nummernkreis für Angebote und Rechnungen. */
-export const NumberRangesSchema = z.object({ OFFER: NumberRangeSchema, INVOICE: NumberRangeSchema })
-export type NumberRanges = z.infer<typeof NumberRangesSchema>
+/** Wann ein Beleg seine Nummer bekommt: beim Anlegen oder erst beim Export. */
+export const NUMBER_ASSIGNMENTS = ['create', 'export'] as const
+export const NumberAssignmentSchema = z.enum(NUMBER_ASSIGNMENTS)
+export type NumberAssignment = z.infer<typeof NumberAssignmentSchema>
 
 export const DEFAULT_NUMBER_PATTERN = '{YYYY}-{SEQ:3}'
+export const DEFAULT_CUSTOMER_NUMBER_PATTERN = 'K-{SEQ:4}'
 
-export const DEFAULT_NUMBER_RANGES: NumberRanges = {
-  OFFER: { pattern: DEFAULT_NUMBER_PATTERN },
-  INVOICE: { pattern: DEFAULT_NUMBER_PATTERN },
+/** Standard-Zeitpunkt der Nummernvergabe: Angebote beim Anlegen, Rechnungen beim Export. */
+export const DEFAULT_NUMBER_ASSIGNMENT: Readonly<Record<DocumentType, NumberAssignment>> = {
+  OFFER: 'create',
+  INVOICE: 'export',
 }
 
-export function numberPatternFor(ranges: NumberRanges, type: DocumentType): string {
+const documentRangeSchema = (assignOn: NumberAssignment) =>
+  z.object({ pattern: NumberPatternSchema, assignOn: NumberAssignmentSchema.default(assignOn) })
+
+/** Nummernkreis einer Belegart: Muster + Zeitpunkt der Vergabe. */
+export const DocumentNumberRangeSchema = documentRangeSchema('create')
+export type DocumentNumberRange = z.infer<typeof DocumentNumberRangeSchema>
+
+/** Nummernkreis der Kunden (Vergabe immer beim Anlegen). */
+export const CustomerNumberRangeSchema = z.object({ pattern: NumberPatternSchema })
+export type CustomerNumberRange = z.infer<typeof CustomerNumberRangeSchema>
+
+export const NumberRangesSchema = z.object({
+  OFFER: documentRangeSchema(DEFAULT_NUMBER_ASSIGNMENT.OFFER),
+  INVOICE: documentRangeSchema(DEFAULT_NUMBER_ASSIGNMENT.INVOICE),
+  CUSTOMER: CustomerNumberRangeSchema,
+})
+export type NumberRanges = z.infer<typeof NumberRangesSchema>
+
+export const DEFAULT_NUMBER_RANGES: NumberRanges = {
+  OFFER: { pattern: DEFAULT_NUMBER_PATTERN, assignOn: DEFAULT_NUMBER_ASSIGNMENT.OFFER },
+  INVOICE: { pattern: DEFAULT_NUMBER_PATTERN, assignOn: DEFAULT_NUMBER_ASSIGNMENT.INVOICE },
+  CUSTOMER: { pattern: DEFAULT_CUSTOMER_NUMBER_PATTERN },
+}
+
+export function numberPatternFor(ranges: NumberRanges, type: NumberRangeType): string {
   return ranges[type].pattern
 }
 
@@ -135,7 +167,7 @@ export interface UsedNumber {
   date?: string | null
 }
 
-type UsedNumberInput = string | UsedNumber | null | undefined
+export type UsedNumberInput = string | UsedNumber | null | undefined
 
 function normalizeUsed(used: Iterable<UsedNumberInput>): UsedNumber[] {
   const out: UsedNumber[] = []
@@ -171,15 +203,27 @@ export function nextDocumentNumber(pattern: string, usedNumbers: Iterable<UsedNu
   return formatDocumentNumber(pattern, { year, seq: max + 1 })
 }
 
-export type NumberWarningCode =
-  | 'EMPTY'
-  | 'DUPLICATE'
-  | 'PATTERN_MISMATCH'
-  | 'DIFFERENT_YEAR'
-  | 'GAP'
-  | 'OUT_OF_SEQUENCE'
-  | 'DATE_ORDER'
-  | 'PREVIOUS_NUMBER_FREED'
+/**
+ * true, wenn es im selben Jahr (bzw. ohne Jahr im Muster insgesamt) eine höhere laufende Nummer gibt – wird
+ * `number` frei, entsteht dann eine Lücke. `null`, wenn `number` nicht zum Muster passt.
+ */
+export function hasHigherNumber(pattern: string, number: string, usedNumbers: Iterable<UsedNumberInput>): boolean | null {
+  const parsed = parseDocumentNumber(pattern, number)
+  if (!parsed) return null
+  return parseUsed(pattern, normalizeUsed(usedNumbers), parsed.year).some((item) => item.seq > parsed.seq)
+}
+
+export const NUMBER_WARNING_CODES = [
+  'EMPTY',
+  'DUPLICATE',
+  'PATTERN_MISMATCH',
+  'DIFFERENT_YEAR',
+  'GAP',
+  'OUT_OF_SEQUENCE',
+  'DATE_ORDER',
+  'PREVIOUS_NUMBER_FREED',
+] as const
+export type NumberWarningCode = (typeof NUMBER_WARNING_CODES)[number]
 
 export interface NumberWarning {
   code: NumberWarningCode

@@ -1,6 +1,6 @@
-// Settings: company data (PDF header/footer) and number ranges.
-import { CompanySchema, DEFAULT_NUMBER_RANGES, DOCUMENT_TYPES } from '@hte/shared'
-import type { Company, DocumentType, NumberRanges } from '@hte/shared'
+// Settings: company data (PDF header/footer) and number ranges (offers, invoices, customers).
+import { CompanySchema, DEFAULT_NUMBER_ASSIGNMENT, DEFAULT_NUMBER_RANGES, DOCUMENT_TYPES } from '@hte/shared'
+import type { Company, NumberAssignment, NumberRangeType, NumberRanges } from '@hte/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { companySettings, numberRanges } from '../db/schema/index.ts'
@@ -42,32 +42,61 @@ export async function updateCompanySettings(ctx: ServiceContext, input: unknown)
 
 // ---------- Number ranges ----------
 
-export async function getNumberRanges(ctx: Pick<ServiceContext, 'db'>): Promise<NumberRanges> {
-  const rows = await ctx.db.select().from(numberRanges)
-  const ranges: NumberRanges = { OFFER: { ...DEFAULT_NUMBER_RANGES.OFFER }, INVOICE: { ...DEFAULT_NUMBER_RANGES.INVOICE } }
+type RangeRow = typeof numberRanges.$inferSelect
+
+/** Stored values merged over the defaults of @hte/shared. */
+function rangesFrom(rows: RangeRow[]): NumberRanges {
+  const ranges: NumberRanges = {
+    OFFER: { ...DEFAULT_NUMBER_RANGES.OFFER },
+    INVOICE: { ...DEFAULT_NUMBER_RANGES.INVOICE },
+    CUSTOMER: { ...DEFAULT_NUMBER_RANGES.CUSTOMER },
+  }
   for (const row of rows) {
-    if (row.type === 'OFFER' || row.type === 'INVOICE') ranges[row.type] = { pattern: row.pattern }
+    if (row.type === 'OFFER' || row.type === 'INVOICE') {
+      ranges[row.type] = { pattern: row.pattern, assignOn: row.assignOn ?? DEFAULT_NUMBER_ASSIGNMENT[row.type] }
+    } else if (row.type === 'CUSTOMER') {
+      ranges.CUSTOMER = { pattern: row.pattern }
+    }
   }
   return ranges
 }
 
-/** Pattern of one type (stored or default). */
-export async function getNumberPattern(db: Db, type: DocumentType): Promise<string> {
-  const [row] = await db.select({ pattern: numberRanges.pattern }).from(numberRanges).where(eq(numberRanges.type, type))
-  return row?.pattern ?? DEFAULT_NUMBER_RANGES[type].pattern
+export async function getNumberRanges(ctx: Pick<ServiceContext, 'db'>): Promise<NumberRanges> {
+  return rangesFrom(await ctx.db.select().from(numberRanges))
 }
 
-/** Sets the pattern of one or both types (validated: placeholders `{YYYY}`, `{YY}`, `{SEQ}`, `{SEQ:n}`). */
+/** Number range of one type (stored or default). */
+export async function getNumberRange<T extends NumberRangeType>(db: Db, type: T): Promise<NumberRanges[T]> {
+  const rows = await db.select().from(numberRanges).where(eq(numberRanges.type, type))
+  return rangesFrom(rows)[type]
+}
+
+/** Pattern of one type (stored or default). */
+export async function getNumberPattern(db: Db, type: NumberRangeType): Promise<string> {
+  return (await getNumberRange(db, type)).pattern
+}
+
+/**
+ * Changes pattern and/or assignment time (`assignOn`) of the given types (patterns validated: placeholders
+ * `{YYYY}`, `{YY}`, `{SEQ}`, `{SEQ:n}`). Existing numbers stay as they are.
+ */
 export async function updateNumberRanges(ctx: ServiceContext, input: NumberRangesUpdate): Promise<NumberRanges> {
   const update = parseOrThrow(NumberRangesUpdateSchema, input, 'Nummernkreis')
   const updatedAt = nowOf(ctx)
-  for (const type of DOCUMENT_TYPES) {
-    const range = update[type]
-    if (!range) continue
-    await ctx.db
-      .insert(numberRanges)
-      .values({ type, pattern: range.pattern, updatedAt })
-      .onConflictDoUpdate({ target: numberRanges.type, set: { pattern: sql`excluded.pattern`, updatedAt } })
-  }
+  await ctx.db.transaction(async (tx) => {
+    const current = rangesFrom(await tx.select().from(numberRanges))
+    const values: { type: NumberRangeType; pattern: string; assignOn: NumberAssignment | null }[] = []
+    for (const type of DOCUMENT_TYPES) {
+      const change = update[type]
+      if (change) values.push({ type, pattern: change.pattern ?? current[type].pattern, assignOn: change.assignOn ?? current[type].assignOn })
+    }
+    if (update.CUSTOMER) values.push({ type: 'CUSTOMER', pattern: update.CUSTOMER.pattern, assignOn: null })
+    for (const { type, pattern, assignOn } of values) {
+      await tx
+        .insert(numberRanges)
+        .values({ type, pattern, assignOn, updatedAt })
+        .onConflictDoUpdate({ target: numberRanges.type, set: { pattern: sql`excluded.pattern`, assignOn: sql`excluded.assign_on`, updatedAt } })
+    }
+  })
   return getNumberRanges(ctx)
 }

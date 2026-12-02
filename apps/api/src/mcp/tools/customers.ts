@@ -17,7 +17,7 @@ export const customerTools: ToolModule = (server, ctx) => {
       name: 'search_customers',
       title: 'Kunden suchen',
       description: 'Sucht im Kundenstamm (alle Wörter in Name, Kundennummer, Anschrift, E-Mail). Ohne `q` werden alle Kunden alphabetisch geliefert.',
-      input: CustomerListFilterSchema.omit({ includeDeleted: true }),
+      input: CustomerListFilterSchema,
       output: CustomerListResultSchema,
       readOnly: true,
     },
@@ -51,7 +51,8 @@ export const customerTools: ToolModule = (server, ctx) => {
       title: 'Kunde anlegen',
       description:
         'Legt einen Kunden im Kundenstamm an. Vorher mit search_customers prüfen, ob es ihn schon gibt. ' +
-        '`isBusiness` = Unternehmen (nur diese haben eine UID). Die Kundennummer ist optional und muss eindeutig sein.',
+        '`isBusiness` = Unternehmen (nur diese haben eine UID). Die Kundennummer vergibt das System aus dem Nummernkreis ' +
+        '(z. B. K-0001); eine eigene Nummer ist möglich, muss aber eindeutig sein.',
       input: CustomerInputSchema,
       output: z.object({ customer: CustomerSchema }),
     },

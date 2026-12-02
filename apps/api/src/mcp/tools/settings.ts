@@ -28,15 +28,19 @@ export const settingsTools: ToolModule = (server, ctx) => {
       name: 'get_number_ranges',
       title: 'Nummernkreise',
       description:
-        'Liefert das Nummernmuster für Angebote und Rechnungen (Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; z. B. {YYYY}-{SEQ:3} → 2027-018). ' +
-        'Nummern werden beim Anlegen automatisch vergeben.',
+        'Liefert die Nummernkreise für Angebote, Rechnungen und Kunden (Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; z. B. {YYYY}-{SEQ:3} → 2027-018) ' +
+        'und wann Belegnummern vergeben werden (`assignOn`: create = beim Anlegen, export = beim Export; Standard: Angebote beim Anlegen, Rechnungen beim Export).',
       input: z.object({}),
       output: NumberRangesOutSchema,
       readOnly: true,
     },
     async () => {
       const ranges = await getNumberRanges(ctx)
-      return { data: ranges, text: `Angebote: ${ranges.OFFER.pattern}, Rechnungen: ${ranges.INVOICE.pattern}` }
+      const when = (assignOn: 'create' | 'export') => (assignOn === 'create' ? 'beim Anlegen' : 'beim Export')
+      return {
+        data: ranges,
+        text: `Angebote: ${ranges.OFFER.pattern} (${when(ranges.OFFER.assignOn)}), Rechnungen: ${ranges.INVOICE.pattern} (${when(ranges.INVOICE.assignOn)}), Kunden: ${ranges.CUSTOMER.pattern}`,
+      }
     },
   )
 }

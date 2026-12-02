@@ -1,5 +1,6 @@
 // Typed service errors with German messages. REST maps `code` to an HTTP status (see `httpStatusOf`),
 // MCP tools return `message` as tool error text.
+import type { Check } from '@hte/shared'
 
 export type ServiceErrorCode =
   | 'not_found'
@@ -9,6 +10,8 @@ export type ServiceErrorCode =
   | 'conflict'
   | 'company_not_configured'
   | 'pdf_service_error'
+  /** Export blocked by checks with severity `error` (the checks are attached). */
+  | 'export_blocked'
 
 export interface ValidationIssue {
   path: (string | number)[]
@@ -19,17 +22,20 @@ export class ServiceError extends Error {
   readonly code: ServiceErrorCode
   readonly details: Record<string, unknown> | undefined
   readonly issues: ValidationIssue[] | undefined
+  /** Document checks (e.g. why an export is blocked). */
+  readonly checks: Check[] | undefined
 
   constructor(
     code: ServiceErrorCode,
     message: string,
-    extra: { details?: Record<string, unknown>; issues?: ValidationIssue[]; cause?: unknown } = {},
+    extra: { details?: Record<string, unknown>; issues?: ValidationIssue[]; checks?: Check[]; cause?: unknown } = {},
   ) {
     super(message, extra.cause === undefined ? undefined : { cause: extra.cause })
     this.name = 'ServiceError'
     this.code = code
     this.details = extra.details
     this.issues = extra.issues
+    this.checks = extra.checks
   }
 }
 
@@ -45,6 +51,7 @@ export function httpStatusOf(code: ServiceErrorCode): 404 | 409 | 422 | 502 {
       return 409
     case 'validation_error':
     case 'company_not_configured':
+    case 'export_blocked':
       return 422
     case 'pdf_service_error':
       return 502

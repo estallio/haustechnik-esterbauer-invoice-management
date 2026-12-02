@@ -1,6 +1,8 @@
 import { DEFAULT_INVOICE_HEADER_TEXT, DEFAULT_OFFER_HEADER_TEXT, calculateDocumentTotals, convertOfferToInvoice } from '@hte/shared'
+import type { Check } from '@hte/shared'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { documentNumbers, documents } from '../src/db/schema/index.ts'
 import {
   ServiceError,
@@ -9,14 +11,19 @@ import {
   createDocument,
   deleteDocument,
   duplicateDocument,
+  exportDocument,
   getDocument,
+  getDocumentChecks,
+  getDocumentResult,
   listDocuments,
   toDomainDocument,
+  updateCompanySettings,
   updateDocument,
+  updateNumberRanges,
 } from '../src/services/index.ts'
 import type { DocumentCreateInput } from '../src/services/index.ts'
 import { sampleOfferInput, sampleTotals } from './fixtures.ts'
-import { api, createTestApp, signIn } from './helpers.ts'
+import { api, createTestApp, fakePdfFetch, signIn } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
 
@@ -30,101 +37,277 @@ async function expectServiceError(promise: Promise<unknown>, code: string) {
   return error as ServiceError
 }
 
-const invoice = (overrides: Partial<Extract<DocumentCreateInput, { type: 'INVOICE' }>> = {}): DocumentCreateInput => ({
-    type: 'INVOICE',
-    date: '2027-03-01',
-    customer: { name: 'Max Muster', address: 'Weg 1\n4020 Linz' },
-    items: [{ type: 'POSITION', title: 'Montage', quantity: 2, unit: 'HOURS', unitPriceCents: 6500 }],
-    ...overrides,
-  })
+const codes = (checks: Check[]) => checks.map((check) => check.code)
 
-describe('numbers and reservations', () => {
+/** Complete invoice (no checks), exportable once the company settings exist. */
+const invoice = (overrides: Partial<Extract<DocumentCreateInput, { type: 'INVOICE' }>> = {}): DocumentCreateInput => ({
+  type: 'INVOICE',
+  date: '2027-03-01',
+  customer: { name: 'Max Muster', address: 'Weg 1\n4020 Linz' },
+  servicePeriod: { kind: 'DATE', date: '2027-02-27' },
+  items: [{ type: 'POSITION', title: 'Montage', quantity: 2, unit: 'HOURS', unitPriceCents: 6500 }],
+  ...overrides,
+})
+
+async function reservations(t: T, documentId: string) {
+  return (await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, documentId))).map((r) => r.number)
+}
+
+describe('numbers: offers on create, invoices at export', () => {
   let t: T
   beforeAll(async () => {
     t = await createTestApp()
+    await updateCompanySettings(t.ctx, company)
   })
   afterAll(() => t.close())
 
-  it('assigns the next number per type and year and reserves it', async () => {
-    const a = await createDocument(t.ctx, invoice())
-    const b = await createDocument(t.ctx, invoice({ date: '2027-03-02' }))
-    const offer = await createDocument(t.ctx, { type: 'OFFER', date: '2027-03-02' })
-    const nextYear = await createDocument(t.ctx, invoice({ date: '2028-01-02' }))
-    expect([a.document.number, b.document.number, offer.document.number, nextYear.document.number]).toEqual([
-      '2027-001',
-      '2027-002',
-      '2027-001',
-      '2028-001',
+  it('numbers offers on create (per year) and keeps invoice drafts without number', async () => {
+    const a = await createDocument(t.ctx, { type: 'OFFER', date: '2027-03-01' })
+    const b = await createDocument(t.ctx, { type: 'OFFER', date: '2027-03-02' })
+    const nextYear = await createDocument(t.ctx, { type: 'OFFER', date: '2028-01-02' })
+    expect([a.document.number, b.document.number, nextYear.document.number]).toEqual(['2027-001', '2027-002', '2028-001'])
+    expect(await reservations(t, a.document.id)).toEqual(['2027-001'])
+    expect(a.document).toMatchObject({ status: 'DRAFT', statusLabel: 'In Arbeit', version: 1, headline: 'Angebot', exportedAt: null })
+    expect(a.document.headerText).toBe(DEFAULT_OFFER_HEADER_TEXT)
+
+    const draft = await createDocument(t.ctx, invoice())
+    expect(draft.document).toMatchObject({ number: null, status: 'DRAFT', headline: 'Rechnung', exportedAt: null })
+    expect(draft.document.footerText).toContain('Vielen Dank')
+    expect(draft.checks).toEqual([])
+    expect(draft.invoicing).toBeNull()
+    expect(await reservations(t, draft.document.id)).toEqual([])
+  })
+
+  it('exports: assigns the next number, sets SENT and the export time, returns the PDF', async () => {
+    const { document } = await createDocument(t.ctx, invoice())
+    const exported = await exportDocument(t.ctx, document.id, { version: 1 })
+    expect(exported.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 2 })
+    expect(exported.document.exportedAt).not.toBeNull()
+    expect(exported.checks).toEqual([])
+    expect(exported.pdf.filename).toBe('Rechnung_2027-001.pdf')
+    expect(new TextDecoder().decode(exported.pdf.pdf.subarray(0, 5))).toBe('%PDF-')
+    expect(await reservations(t, document.id)).toEqual(['2027-001'])
+
+    // Re-export: same number, nothing changes (first export time stays).
+    const again = await exportDocument(t.ctx, document.id)
+    expect(again.document).toMatchObject({ number: '2027-001', version: 2, exportedAt: exported.document.exportedAt })
+    await expectServiceError(exportDocument(t.ctx, document.id, { version: 1 }), 'version_conflict')
+  })
+
+  it('assigns unique, gapless numbers for concurrent exports (also of the same document)', async () => {
+    const drafts = await Promise.all(Array.from({ length: 6 }, () => createDocument(t.ctx, invoice({ date: '2029-05-01' }))))
+    const ids = drafts.map((d) => d.document.id)
+    const results = await Promise.all([...ids, ids[0]!, ids[1]!].map((id) => exportDocument(t.ctx, id)))
+    const byId = new Map(results.map((r) => [r.document.id, r.document.number]))
+    expect([...byId.values()].sort()).toEqual(['2029-001', '2029-002', '2029-003', '2029-004', '2029-005', '2029-006'])
+    expect(results.filter((r) => r.document.id === ids[0]).map((r) => r.document.number)).toEqual([byId.get(ids[0]!), byId.get(ids[0]!)])
+    const rows = await t.db.select().from(documentNumbers).where(sql`${documentNumbers.number} like '2029-%'`)
+    expect(rows).toHaveLength(6)
+  })
+
+  it('keeps manual numbers editable and reserved; export continues after the highest number', async () => {
+    const draft = await createDocument(t.ctx, invoice({ date: '2027-03-05' }))
+    // Manual number on a draft: reserved, hint about the gap (2027-002 … 2027-009).
+    const manual = await updateDocument(t.ctx, draft.document.id, { version: 1, number: '2027-010' })
+    expect(manual.document.number).toBe('2027-010')
+    expect(manual.checks).toEqual([
+      expect.objectContaining({ code: 'GAP', severity: 'warning', path: ['number'], message: expect.stringContaining('2027-002 bis 2027-009') }),
     ])
-    const reservation = await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, a.document.id))
-    expect(reservation).toMatchObject([{ type: 'INVOICE', number: '2027-001' }])
-    expect(a.warnings).toEqual([])
-    expect(a.document).toMatchObject({ status: 'DRAFT', statusLabel: 'In Arbeit', version: 1, headline: 'Rechnung' })
-    expect(a.document.footerText).toContain('Vielen Dank')
-  })
-
-  it('handles concurrent creates without duplicates', async () => {
-    const results = await Promise.all(Array.from({ length: 6 }, () => createDocument(t.ctx, invoice({ date: '2029-05-01' }))))
-    const numbers = results.map((r) => r.document.number).sort()
-    expect(numbers).toEqual(['2029-001', '2029-002', '2029-003', '2029-004', '2029-005', '2029-006'])
-  })
-
-  it('edits a number with warnings and moves the reservation', async () => {
-    const created = await createDocument(t.ctx, invoice({ date: '2027-03-05' })) // 2027-003
-    expect(created.document.number).toBe('2027-003')
-    const updated = await updateDocument(t.ctx, created.document.id, { version: 1, number: '2027-010' })
-    expect(updated.document.number).toBe('2027-010')
-    expect(updated.document.version).toBe(2)
-    expect(updated.warnings.map((w) => w.code)).toEqual(['GAP'])
-    expect(updated.warnings[0]?.message).toContain('2027-003 bis 2027-009')
-    const rows = await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, created.document.id))
-    expect(rows.map((r) => r.number)).toEqual(['2027-010'])
-    // The old number is free again, the sequence continues after the highest number.
+    expect(await reservations(t, draft.document.id)).toEqual(['2027-010'])
+    // Export keeps the manual number.
+    expect((await exportDocument(t.ctx, draft.document.id)).document.number).toBe('2027-010')
+    // The next export continues after it.
     const next = await createDocument(t.ctx, invoice({ date: '2027-03-06' }))
-    expect(next.document.number).toBe('2027-011')
-    const manualOld = await createDocument(t.ctx, invoice({ date: '2027-03-06', number: '2027-003' }))
-    expect(manualOld.document.number).toBe('2027-003')
-    expect(manualOld.warnings.map((w) => w.code)).toContain('OUT_OF_SEQUENCE')
+    expect((await exportDocument(t.ctx, next.document.id)).document.number).toBe('2027-011')
+    // Renumber an exported invoice afterwards: allowed, the old number is freed (hint).
+    const renumbered = await updateDocument(t.ctx, next.document.id, { version: 2, number: '2027-002' })
+    expect(renumbered.document.number).toBe('2027-002')
+    expect(codes(renumbered.checks)).toEqual(['OUT_OF_SEQUENCE'])
+    expect(await reservations(t, next.document.id)).toEqual(['2027-002'])
+    // Stored number without change: no change-hints.
+    expect((await getDocumentResult(t.ctx, next.document.id)).checks).toEqual([])
   })
 
-  it('rejects a number taken by another document (409 via REST)', async () => {
+  it('rejects a number taken by another document (409 via REST), also at create', async () => {
     await expectServiceError(createDocument(t.ctx, invoice({ number: '2027-001' })), 'number_conflict')
     const doc = await createDocument(t.ctx, invoice({ date: '2027-04-01' }))
     const cookie = await signIn(t.app)
-    const res = await api(t.app, cookie)('PATCH', `/api/documents/${doc.document.id}`, { version: 1, number: '2027-002' })
+    const res = await api(t.app, cookie)('PATCH', `/api/documents/${doc.document.id}`, { version: 1, number: '2027-010' })
     expect(res.status).toBe(409)
-    expect(await res.json()).toMatchObject({ error: 'number_conflict', message: expect.stringContaining('2027-002') })
+    expect(await res.json()).toMatchObject({ error: 'number_conflict', message: expect.stringContaining('2027-010') })
     // Same number for the other type is fine.
-    const offer = await createDocument(t.ctx, { type: 'OFFER', date: '2027-04-01', number: '2027-002' })
-    expect(offer.document.number).toBe('2027-002')
+    const offer = await createDocument(t.ctx, { type: 'OFFER', date: '2027-04-01', number: '2027-010' })
+    expect(offer.document.number).toBe('2027-010')
   })
 
-  it('keeps the reservation of a deleted document', async () => {
-    const doc = await createDocument(t.ctx, invoice({ date: '2030-01-10' }))
-    expect(doc.document.number).toBe('2030-001')
-    const deleted = await deleteDocument(t.ctx, doc.document.id, { version: 1 })
-    expect(deleted.deletedAt).not.toBeNull()
-    await expectServiceError(getDocument(t.ctx, doc.document.id), 'not_found')
-    expect((await getDocument(t.ctx, doc.document.id, { includeDeleted: true })).number).toBe('2030-001')
-    const next = await createDocument(t.ctx, invoice({ date: '2030-01-11' }))
-    expect(next.document.number).toBe('2030-002')
-    await expectServiceError(createDocument(t.ctx, invoice({ date: '2030-01-11', number: '2030-001' })), 'number_conflict')
-  })
-
-  it('allows documents without number and removing a number', async () => {
-    const draft = await createDocument(t.ctx, invoice({ number: null }))
-    expect(draft.document.number).toBeNull()
-    const numbered = await createDocument(t.ctx, invoice({ date: '2031-02-01' }))
-    const cleared = await updateDocument(t.ctx, numbered.document.id, { version: 1, number: null })
+  it('removing a number frees it with a hint', async () => {
+    const doc = await createDocument(t.ctx, invoice({ date: '2031-02-01' }))
+    await exportDocument(t.ctx, doc.document.id) // 2031-001
+    const second = await createDocument(t.ctx, invoice({ date: '2031-02-02' }))
+    await exportDocument(t.ctx, second.document.id) // 2031-002
+    const cleared = await updateDocument(t.ctx, doc.document.id, { version: 2, number: null })
     expect(cleared.document.number).toBeNull()
-    expect(await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, numbered.document.id))).toEqual([])
+    expect(cleared.checks).toEqual([
+      { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2031-001 wird frei – Lücke im Nummernkreis.', path: ['number'] },
+    ])
+    expect(await reservations(t, doc.document.id)).toEqual([])
+  })
+
+  it('follows the per-type setting assignOn', async () => {
+    await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'create' }, OFFER: { assignOn: 'export' } })
+    try {
+      const inv = await createDocument(t.ctx, invoice({ date: '2032-01-10' }))
+      expect(inv.document.number).toBe('2032-001')
+      const offer = await createDocument(t.ctx, { ...sampleOfferInput(), date: '2032-01-10' })
+      expect(offer.document.number).toBeNull()
+      const exported = await exportDocument(t.ctx, offer.document.id)
+      expect(exported.document).toMatchObject({ number: '2032-001', status: 'SENT', statusLabel: 'Beim Kunden' })
+    } finally {
+      await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'export' }, OFFER: { assignOn: 'create' } })
+    }
   })
 })
 
-describe('updates, totals, locking', () => {
+describe('export blocking and rollback', () => {
+  let pdfDown = false
+  let t: T
+  beforeAll(async () => {
+    t = await createTestApp({
+      pdfFetch: ((...args: Parameters<typeof fetch>) =>
+        pdfDown ? Promise.reject(new Error('connection refused')) : fakePdfFetch(...args)) as typeof fetch,
+    })
+  })
+  afterAll(() => t.close())
+
+  it('is blocked by errors (422 with checks) and uses no number', async () => {
+    const { document } = await createDocument(t.ctx, invoice({ servicePeriod: null }))
+    // Saving works despite errors.
+    expect(codes((await getDocumentResult(t.ctx, document.id)).checks)).toEqual(['SERVICE_PERIOD_MISSING', 'COMPANY_MISSING'])
+    const blocked = await expectServiceError(exportDocument(t.ctx, document.id), 'export_blocked')
+    expect(blocked.message).toContain('Leistungsdatum')
+    expect(codes(blocked.checks ?? [])).toEqual(['SERVICE_PERIOD_MISSING', 'COMPANY_MISSING'])
+
+    const call = api(t.app, await signIn(t.app))
+    const res = await call('POST', `/api/documents/${document.id}/export`)
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({
+      error: 'export_blocked',
+      checks: [expect.objectContaining({ code: 'SERVICE_PERIOD_MISSING', severity: 'error' }), expect.objectContaining({ code: 'COMPANY_MISSING' })],
+    })
+    const checks = (await (await call('GET', `/api/documents/${document.id}/checks`)).json()) as { exportable: boolean; checks: Check[] }
+    expect(checks.exportable).toBe(false)
+
+    await updateCompanySettings(t.ctx, company)
+    const fixed = await updateDocument(t.ctx, document.id, { version: 1, servicePeriod: { kind: 'TEXT', text: 'KW 9/2027' } })
+    expect(fixed.checks).toEqual([])
+    expect(await getDocumentChecks(t.ctx, document.id)).toEqual({ checks: [], exportable: true })
+    expect((await getDocument(t.ctx, document.id)).number).toBeNull()
+
+    // Warnings and infos don't block.
+    const warned = await createDocument(t.ctx, invoice({ items: [{ type: 'POSITION', title: 'Gratis', quantity: 1, unit: 'PIECES', unitPriceCents: 0 }] }))
+    expect(codes(warned.checks)).toEqual(['TOTAL_ZERO'])
+    expect((await exportDocument(t.ctx, warned.document.id)).document.number).toBe('2027-001')
+  })
+
+  it('rolls back number and status when the PDF service fails', async () => {
+    const { document } = await createDocument(t.ctx, invoice({ date: '2027-06-01' }))
+    pdfDown = true
+    try {
+      await expectServiceError(exportDocument(t.ctx, document.id), 'pdf_service_error')
+    } finally {
+      pdfDown = false
+    }
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', exportedAt: null, version: 1 })
+    expect(await reservations(t, document.id)).toEqual([])
+    expect((await exportDocument(t.ctx, document.id)).document.number).toBe('2027-002')
+  })
+
+  it('exports via REST with the PDF as Base64', async () => {
+    const { document } = await createDocument(t.ctx, invoice({ date: '2027-07-01' }))
+    const res = await api(t.app, await signIn(t.app))('POST', `/api/documents/${document.id}/export`, { version: 1 })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { document: { number: string; status: string }; checks: unknown[]; pdf: Record<string, unknown> }
+    expect(body.document).toMatchObject({ number: '2027-003', status: 'SENT' })
+    expect(body.checks).toEqual([])
+    expect(body.pdf).toMatchObject({ filename: 'Rechnung_2027-003.pdf', mimeType: 'application/pdf', downloadPath: `/api/documents/${document.id}/pdf` })
+    expect(Buffer.from(body.pdf.base64 as string, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
+  })
+})
+
+describe('delete (permanent)', () => {
   let t: T
   beforeAll(async () => {
     t = await createTestApp()
+    await updateCompanySettings(t.ctx, company)
+  })
+  afterAll(() => t.close())
+
+  it('deletes drafts without hints and frees numbers for reuse', async () => {
+    const draft = await createDocument(t.ctx, invoice())
+    const deleted = await deleteDocument(t.ctx, draft.document.id, { version: 1 })
+    expect(deleted).toMatchObject({ document: { id: draft.document.id }, checks: [] })
+    await expectServiceError(getDocument(t.ctx, draft.document.id), 'not_found')
+    expect(await t.db.select().from(documents).where(eq(documents.id, draft.document.id))).toEqual([])
+    await expectServiceError(deleteDocument(t.ctx, draft.document.id), 'not_found')
+
+    // The highest number is assigned again after deleting its invoice.
+    const first = await createDocument(t.ctx, invoice())
+    await exportDocument(t.ctx, first.document.id) // 2027-001
+    const removed = await deleteDocument(t.ctx, first.document.id)
+    expect(removed.checks).toEqual([
+      {
+        code: 'NUMBER_FREED',
+        severity: 'warning',
+        message: 'Rechnungsnummer 2027-001 wird frei und als nächste Nummer erneut vergeben. Der Beleg wurde bereits exportiert.',
+        path: ['number'],
+      },
+    ])
+    expect(await reservations(t, first.document.id)).toEqual([])
+    const again = await createDocument(t.ctx, invoice())
+    expect((await exportDocument(t.ctx, again.document.id)).document.number).toBe('2027-001')
+  })
+
+  it('warns about the gap when deleting an exported invoice (REST)', async () => {
+    const a = await createDocument(t.ctx, invoice({ date: '2027-03-02' }))
+    const b = await createDocument(t.ctx, invoice({ date: '2027-03-03' }))
+    await exportDocument(t.ctx, a.document.id) // 2027-002
+    await exportDocument(t.ctx, b.document.id) // 2027-003
+    const call = api(t.app, await signIn(t.app))
+    const stale = await call('DELETE', `/api/documents/${a.document.id}?version=1`)
+    expect(stale.status).toBe(409)
+    const res = await call('DELETE', `/api/documents/${a.document.id}?version=2`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      document: { id: a.document.id, number: '2027-002' },
+      checks: [
+        {
+          code: 'NUMBER_FREED',
+          severity: 'warning',
+          message: 'Rechnungsnummer 2027-002 wird frei – Lücke im Nummernkreis. Der Beleg wurde bereits exportiert.',
+        },
+      ],
+    })
+    expect((await call('GET', `/api/documents/${a.document.id}`)).status).toBe(404)
+    // The gap shows up as hint on the next invoice.
+    expect(codes((await getDocumentResult(t.ctx, b.document.id)).checks)).toEqual(['GAP'])
+  })
+
+  it('keeps invoices of a deleted offer (source link cleared)', async () => {
+    const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
+    const { invoice: inv } = await convertOffer(t.ctx, offer.id)
+    const deleted = await deleteDocument(t.ctx, offer.id)
+    expect(deleted.checks).toEqual([
+      expect.objectContaining({ code: 'NUMBER_FREED', severity: 'info', message: 'Angebotsnummer 2027-001 wird frei und als nächste Nummer erneut vergeben.' }),
+    ])
+    expect(await getDocument(t.ctx, inv.id)).toMatchObject({ sourceDocumentId: null, type: 'INVOICE' })
+  })
+})
+
+describe('updates, totals, checks, locking', () => {
+  let t: T
+  beforeAll(async () => {
+    t = await createTestApp()
+    await updateCompanySettings(t.ctx, company)
   })
   afterAll(() => t.close())
 
@@ -157,9 +340,10 @@ describe('updates, totals, locking', () => {
     await expectServiceError(deleteDocument(t.ctx, document.id, { version: 1 }), 'version_conflict')
   })
 
-  it('generates item IDs and validates the items', async () => {
+  it('generates item IDs; structure problems are checks, not errors', async () => {
     const { document } = await createDocument(t.ctx, {
       type: 'OFFER',
+      customer: { name: 'Max', address: 'Linz' },
       items: [
         { type: 'GROUP', title: 'Material' },
         {
@@ -174,21 +358,31 @@ describe('updates, totals, locking', () => {
     })
     expect(document.items.every((item) => item.id.length > 0)).toBe(true)
     expect(document.totals.netCents).toBe(1500)
-    const invalid = await expectServiceError(
-      createDocument(t.ctx, {
-        type: 'OFFER',
-        items: [
-          { type: 'POSITION', title: 'A', quantity: 1, unit: 'PIECES', unitPriceCents: 1 },
-          { type: 'GROUP', title: 'G' },
-        ],
-      }),
+
+    // Positions before the first group and a discount out of range are saved – and reported.
+    const loose = await createDocument(t.ctx, {
+      type: 'OFFER',
+      customer: { name: 'Max', address: 'Linz' },
+      items: [
+        { type: 'POSITION', title: 'A', quantity: 1, unit: 'PIECES', unitPriceCents: 100, discountPercent: 150 },
+        { type: 'GROUP', title: 'G' },
+        { type: 'POSITION', title: 'B', quantity: 1, unit: 'PIECES', unitPriceCents: 100 },
+      ],
+    })
+    expect(loose.checks.map((c) => [c.code, c.severity])).toEqual([
+      ['GROUP_NOT_FIRST', 'warning'],
+      ['DISCOUNT_OUT_OF_RANGE', 'error'],
+    ])
+    expect(loose.document.totals.positionsSumCents).toBe(50) // −50 + 100
+    // Structurally invalid input is still rejected.
+    await expectServiceError(updateDocument(t.ctx, document.id, { version: 1, status: 'PAID' }), 'validation_error')
+    await expectServiceError(
+      createDocument(t.ctx, { type: 'OFFER', items: [{ type: 'POSITION', title: 'A', quantity: 1, unit: 'KILO' as never, unitPriceCents: 1 }] }),
       'validation_error',
     )
-    expect(invalid.message).toContain('Erste Position muss eine Gruppe sein')
-    await expectServiceError(updateDocument(t.ctx, document.id, { version: 1, status: 'PAID' }), 'validation_error')
   })
 
-  it('takes the customer snapshot from a customer record and warns about a missing UID', async () => {
+  it('takes the customer snapshot from a customer record and reports a missing UID', async () => {
     const customer = await createCustomer(t.ctx, {
       customerNumber: 'K-0001',
       name: 'Bau GmbH',
@@ -196,7 +390,8 @@ describe('updates, totals, locking', () => {
       isBusiness: true,
     })
     const big = await createDocument(t.ctx, {
-      type: 'INVOICE',
+      ...invoice(),
+      customer: undefined,
       customerId: customer.id,
       items: [{ type: 'POSITION', title: 'Anlage', quantity: 1, unit: 'PIECES', unitPriceCents: 900_000 }],
     })
@@ -208,32 +403,37 @@ describe('updates, totals, locking', () => {
       customerNumber: 'K-0001',
       isBusiness: true,
     })
-    expect(big.warnings).toEqual([
+    expect(big.checks).toEqual([
       {
         code: 'RECIPIENT_UID_MISSING',
+        severity: 'warning',
         message: 'Bei Rechnungen über 10.000 € brutto an Unternehmen ist die UID des Empfängers anzugeben.',
+        path: ['customer', 'uid'],
       },
     ])
     const withUid = await updateDocument(t.ctx, big.document.id, {
       version: 1,
       customer: { ...big.document.customer, uid: 'ATU12345678' },
     })
-    expect(withUid.warnings).toEqual([])
+    expect(withUid.checks).toEqual([])
     await expectServiceError(createDocument(t.ctx, { type: 'INVOICE', customerId: 'missing' }), 'validation_error')
   })
 
-  it('duplicates as new draft with a new number', async () => {
+  it('duplicates as new draft (offers get a new number, invoices none)', async () => {
     const { document } = await createDocument(t.ctx, { ...sampleOfferInput(), status: 'SENT', projectName: 'Berger Bad' })
     const copy = await duplicateDocument(t.ctx, document.id, { date: '2027-06-01' })
     expect(copy.document.id).not.toBe(document.id)
-    expect(copy.document).toMatchObject({ status: 'DRAFT', date: '2027-06-01', projectName: 'Berger Bad', totals: sampleTotals })
+    expect(copy.document).toMatchObject({ status: 'DRAFT', date: '2027-06-01', projectName: 'Berger Bad', totals: sampleTotals, exportedAt: null })
+    expect(copy.document.number).not.toBeNull()
     expect(copy.document.number).not.toBe(document.number)
     expect(copy.document.items.map((i) => i.title)).toEqual(document.items.map((i) => i.title))
     expect(copy.document.items[0]?.id).not.toBe(document.items[0]?.id)
+    const inv = await createDocument(t.ctx, invoice({ number: '2027-050' }))
+    expect((await duplicateDocument(t.ctx, inv.document.id)).document.number).toBeNull()
   })
 })
 
-describe('convert offer → invoice', () => {
+describe('convert offer → invoice (partial invoices)', () => {
   let t: T
   beforeAll(async () => {
     t = await createTestApp()
@@ -244,21 +444,43 @@ describe('convert offer → invoice', () => {
     const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
     const selection = { p21: 'p21a', p43: 'p43a', p31: null }
     const result = await convertOffer(t.ctx, offer.id, { selection, date: '2027-05-02', version: 1 })
-    const { invoice } = result
-    expect(invoice).toMatchObject({ type: 'INVOICE', status: 'DRAFT', number: '2027-001', date: '2027-05-02', sourceDocumentId: offer.id })
-    const positions = invoice.items.filter((i) => i.type === 'POSITION')
+    const { invoice: inv } = result
+    expect(inv).toMatchObject({ type: 'INVOICE', status: 'DRAFT', number: null, date: '2027-05-02', sourceDocumentId: offer.id })
+    const positions = inv.items.filter((i) => i.type === 'POSITION')
     expect(positions.every((p) => p.alternatives.length === 0)).toBe(true)
     const titles = positions.map((p) => p.title)
     expect(titles).toContain('Luft/Wasser-Wärmepumpe 10 kW, Split')
     expect(titles).not.toContain('Luft/Wasser-Wärmepumpe 8 kW, Monoblock')
     const expected = calculateDocumentTotals(convertOfferToInvoice(toDomainDocument(offer) as never, selection))
-    expect(invoice.totals.grossCents).toBe(expected.grossCents)
-    expect(invoice.totals.grossCents).not.toBe(sampleTotals.grossCents)
+    expect(inv.totals.grossCents).toBe(expected.grossCents)
+    expect(inv.totals.grossCents).not.toBe(sampleTotals.grossCents)
     expect(result.offer).toMatchObject({ status: 'INVOICED', statusLabel: 'Verrechnet', version: 2 })
-    expect(result.warnings).toEqual([])
+    expect(codes(result.checks)).toEqual(['COMPANY_MISSING']) // service period „KW 16–18/2027“ taken from the offer
+    await expectServiceError(convertOffer(t.ctx, inv.id), 'validation_error')
+  })
 
-    await expectServiceError(convertOffer(t.ctx, offer.id), 'conflict')
-    await expectServiceError(convertOffer(t.ctx, invoice.id), 'validation_error')
+  it('converts an offer several times and lists its invoices with the amount invoiced', async () => {
+    const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
+    const first = await convertOffer(t.ctx, offer.id, { date: '2027-04-01' })
+    expect(first.offer.version).toBe(2)
+    // Partial invoice: keep only the first group.
+    const firstItems = first.invoice.items.slice(0, 4).map(({ id: _id, ...item }) => item)
+    await updateDocument(t.ctx, first.invoice.id, { version: 1, items: firstItems as never })
+    const second = await convertOffer(t.ctx, offer.id, { date: '2027-05-01' })
+    expect(second.offer).toMatchObject({ status: 'INVOICED', version: 2 }) // unchanged after the first conversion
+    expect(second.invoicing.invoices.map((i) => i.id)).toEqual([first.invoice.id, second.invoice.id])
+    const firstGross = (await getDocument(t.ctx, first.invoice.id)).totals.grossCents
+    expect(second.invoicing).toMatchObject({
+      invoicedGrossCents: firstGross + sampleTotals.grossCents,
+      offerGrossCents: sampleTotals.grossCents,
+      remainingGrossCents: -firstGross,
+    })
+
+    // Cancelled invoices don't count.
+    await updateDocument(t.ctx, second.invoice.id, { version: 1, status: 'CANCELLED' })
+    const result = await getDocumentResult(t.ctx, offer.id)
+    expect(result.invoicing).toMatchObject({ invoicedGrossCents: firstGross, remainingGrossCents: sampleTotals.grossCents - firstGross })
+    expect(result.invoicing?.invoices.map((i) => i.statusLabel)).toEqual(['In Arbeit', 'Storniert'])
   })
 
   it('uses the default invoice intro unless the offer has its own header text', async () => {
@@ -268,6 +490,7 @@ describe('convert offer → invoice', () => {
     }
     expect(await intro(undefined)).toBe(DEFAULT_INVOICE_HEADER_TEXT)
     expect(await intro(DEFAULT_OFFER_HEADER_TEXT)).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(await intro('')).toBe(DEFAULT_INVOICE_HEADER_TEXT)
     expect(await intro('Sehr geehrter Herr Huber,')).toBe('Sehr geehrter Herr Huber,')
   })
 
@@ -278,14 +501,19 @@ describe('convert offer → invoice', () => {
     expect((await getDocument(t.ctx, offer.id)).status).toBe('DRAFT')
   })
 
-  it('converts via REST', async () => {
+  it('converts via REST, twice', async () => {
     const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
     const call = api(t.app, await signIn(t.app))
     const res = await call('POST', `/api/documents/${offer.id}/convert`, { selection: { p21: 'p21b' }, date: '2027-05-03' })
     expect(res.status).toBe(201)
-    const body = (await res.json()) as { invoice: { number: string; type: string }; offer: { status: string } }
-    expect(body.invoice).toMatchObject({ type: 'INVOICE', number: '2027-002' })
+    const body = (await res.json()) as { invoice: { number: string | null; type: string }; offer: { status: string }; invoicing: { invoices: unknown[] } }
+    expect(body.invoice).toMatchObject({ type: 'INVOICE', number: null })
     expect(body.offer.status).toBe('INVOICED')
+    const again = await call('POST', `/api/documents/${offer.id}/convert`)
+    expect(again.status).toBe(201)
+    expect(((await again.json()) as typeof body).invoicing.invoices).toHaveLength(2)
+    const got = (await (await call('GET', `/api/documents/${offer.id}`)).json()) as { invoicing: { invoices: unknown[] }; checks: unknown[] }
+    expect(got.invoicing.invoices).toHaveLength(2)
   })
 })
 
@@ -294,8 +522,8 @@ describe('list filters', () => {
   beforeAll(async () => {
     t = await createTestApp()
     await createDocument(t.ctx, { ...sampleOfferInput(), subject: 'Heizungstausch', projectName: 'Berger Leonding Bad' })
-    await createDocument(t.ctx, invoice({ date: '2027-01-15', subject: 'Reparatur Therme', customer: { name: 'Erika Musterfrau' } }))
-    await createDocument(t.ctx, invoice({ date: '2027-02-20', subject: 'Wartung', customer: { name: 'Max 50%_Rabatt' } }))
+    await createDocument(t.ctx, invoice({ date: '2027-01-15', number: '2027-001', subject: 'Reparatur Therme', customer: { name: 'Erika Musterfrau' } }))
+    await createDocument(t.ctx, invoice({ date: '2027-02-20', number: '2027-002', subject: 'Wartung', customer: { name: 'Max 50%_Rabatt' } }))
     const gone = await createDocument(t.ctx, invoice({ date: '2027-02-21', subject: 'Gelöscht' }))
     await deleteDocument(t.ctx, gone.document.id)
   })
@@ -304,13 +532,13 @@ describe('list filters', () => {
   const subjects = async (filter: Parameters<typeof listDocuments>[1]) =>
     (await listDocuments(t.ctx, filter)).items.map((d) => d.subject)
 
-  it('sorts by date desc and hides deleted documents', async () => {
+  it('sorts by date desc; deleted documents are gone', async () => {
     const result = await listDocuments(t.ctx)
     expect(result.total).toBe(3)
     expect(result.items.map((d) => d.date)).toEqual(['2027-03-12', '2027-02-20', '2027-01-15'])
-    expect(result.items[0]).toMatchObject({ type: 'OFFER', statusLabel: 'In Arbeit', projectName: 'Berger Leonding Bad', totals: sampleTotals })
+    expect(result.items[0]).toMatchObject({ type: 'OFFER', statusLabel: 'In Arbeit', projectName: 'Berger Leonding Bad', totals: sampleTotals, exportedAt: null })
     expect(result.items[0]).not.toHaveProperty('items')
-    expect(await subjects({ includeDeleted: true })).toContain('Gelöscht')
+    expect(await subjects({})).not.toContain('Gelöscht')
   })
 
   it('filters like the old app', async () => {
@@ -350,8 +578,8 @@ describe('list filters', () => {
   })
 })
 
-describe('migration 0002 (customer number key)', () => {
-  it('renames customer.customerId to customer.customerNumber in stored documents', async () => {
+describe('migrations', () => {
+  it('0002 renames customer.customerId to customer.customerNumber in stored documents', async () => {
     const { readFileSync } = await import('node:fs')
     const t = await createTestApp()
     try {
@@ -364,6 +592,40 @@ describe('migration 0002 (customer number key)', () => {
       expect(row?.customer).not.toHaveProperty('customerId')
     } finally {
       await t.close()
+    }
+  })
+
+  it('0003 removes soft-deleted rows for good and clears dangling source links', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { PGlite } = await import('@electric-sql/pglite')
+    const client = new PGlite()
+    const run = async (file: string) => {
+      const text = readFileSync(new URL(`../drizzle/${file}`, import.meta.url), 'utf8')
+      for (const statement of text.split('--> statement-breakpoint')) await client.exec(statement)
+    }
+    try {
+      for (const file of ['0000_auth_init.sql', '0001_domain.sql', '0002_customer_number_rename.sql']) await run(file)
+      await client.exec(`
+        insert into customers (id, name, deleted_at) values ('c-live', 'Live', null), ('c-gone', 'Gone', now());
+        insert into documents (id, type, number, status, date, customer, vat_rate, source_document_id, deleted_at, customer_id) values
+          ('offer-gone', 'OFFER', '2027-001', 'INVOICED', '2027-01-01', '{"name":"x"}', 20, null, now(), null),
+          ('inv-live', 'INVOICE', null, 'DRAFT', '2027-01-02', '{"name":"x"}', 20, 'offer-gone', null, 'c-gone'),
+          ('inv-orphan', 'INVOICE', null, 'DRAFT', '2027-01-03', '{"name":"x"}', 20, 'never-existed', null, null);
+        insert into document_numbers (type, number, document_id) values ('OFFER', '2027-001', 'offer-gone');
+      `)
+      await run('0003_hard_delete.sql')
+      await run('0004_export_numbering.sql')
+      const docs = await client.query<{ id: string; source_document_id: string | null; customer_id: string | null }>(
+        'select id, source_document_id, customer_id from documents order by id',
+      )
+      expect(docs.rows).toEqual([
+        { id: 'inv-live', source_document_id: null, customer_id: null },
+        { id: 'inv-orphan', source_document_id: null, customer_id: null },
+      ])
+      expect((await client.query('select id from customers')).rows).toEqual([{ id: 'c-live' }])
+      expect((await client.query('select * from document_numbers')).rows).toEqual([])
+    } finally {
+      await client.close()
     }
   })
 })

@@ -27,7 +27,7 @@ describe('Import RxDB-Dump (Electron-App v1.x)', () => {
       date: '2021-10-10',
       createdAt: '2021-10-10T00:00:00.000Z',
       updatedAt: '2021-10-10T00:01:40.000Z',
-      deletedAt: null,
+      exportedAt: null,
       customer: { name: 'Max Mustermann', address: 'Hauptstraße 1\n4020 Linz', uid: null, customerNumber: null },
       subject: 'Heizungstausch',
       headline: 'Rechnung',
@@ -90,14 +90,6 @@ describe('Import Dexie-Export (Format v2)', () => {
     expect(result.skipped).toEqual([
       { index: 1, legacyId: 'INVOICE-deleted', number: '2026-003', reason: 'Beleg wurde am 12.04.2026 gelöscht.' },
     ])
-  })
-
-  it('übernimmt gelöschte Belege mit deletedAt, wenn gewünscht', () => {
-    const withDeleted = importLegacyDump(legacyDexieExport, { includeDeleted: true })
-    expect(withDeleted.skipped).toEqual([])
-    const deleted = withDeleted.documents.find((d) => d.legacyId === 'INVOICE-deleted')
-    expect(deleted?.document.deletedAt).toBe('2026-04-12T13:20:00.000Z')
-    expect(deleted?.document.date).toBe('2026-04-01') // 31.03. 23:33 UTC = 01.04. in Wien
   })
 
   it('rundet Preise auf Cent, korrigiert Einheiten und meldet Summenabweichungen', () => {

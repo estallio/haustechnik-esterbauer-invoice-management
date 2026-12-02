@@ -138,7 +138,7 @@ type WorkspaceTab = {
   target: AgentTarget            // typisiertes Ziel, s. u. – nie freie URLs
   title: string                  // „Angebot 2027-014 · Huber“
   dirty: boolean                 // ungespeicherte Änderungen (useBlocker)
-  openedBy: 'user' | 'agent'
+  openedBy: 'user' | 'assistant'
 }
 type Workspace = { tabs: WorkspaceTab[]; activeTabId: string; layout: 'single' | 'split-2' | 'split-3'; splitTabIds: string[] }
 

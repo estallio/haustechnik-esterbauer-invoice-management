@@ -27,7 +27,7 @@ import {
   Undo2,
   User,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useMe } from '@/api/queries'
 import {
   AlertDialog,
@@ -57,7 +57,7 @@ import { cn } from '@/lib/utils'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import { addAlternativeTo, addGroup, addPosition, duplicate, move, remove, toGroups } from './commands'
-import { useEditorView } from './context'
+import { useEditor, useEditorView } from './context'
 import { useEditorState } from './editorStore'
 import { HeaderFields } from './HeaderFields'
 import { fieldId } from './live'
@@ -65,14 +65,14 @@ import { ItemsEditor } from './ItemsEditor'
 import { LineDiscountButton, TotalsBar } from './Discounts'
 import { findItem, hasGroups, shortPos } from './model'
 
-export function DocumentEditor() {
-  const { editor } = useEditorView()
+/** Memoized: the parts that show live totals/checks subscribe themselves, the rest doesn't re-render per keystroke. */
+export const DocumentEditor = memo(function DocumentEditor() {
+  const editor = useEditor()
   const { tabId } = useTab()
-  const draft = useEditorState(editor, (s) => s.draft)
-  const base = useEditorState(editor, (s) => s.base)
+  const title = useEditorState(editor, (s) => documentTabTitle(s.draft))
+  const issuedAt = useEditorState(editor, (s) => s.base.issuedAt)
   const unlocked = useEditorState(editor, (s) => s.unlocked)
   const root = useRef<HTMLDivElement>(null)
-  const title = documentTabTitle(draft)
 
   useEffect(() => {
     workspaceStore.getState().setTitle(tabId, title)
@@ -120,7 +120,7 @@ export function DocumentEditor() {
   return (
     <div ref={root} className="@container/ed flex min-h-0 flex-1 flex-col" data-editor={editor.id}>
       <EditorHeader />
-      {base.issuedAt && unlocked && (
+      {issuedAt && unlocked && (
         <div className="navnote border-warn-soft bg-warn-soft text-warn" role="status">
           <AlertTriangle className="size-4" aria-hidden="true" />
           Ausgestellte Rechnung wird bearbeitet – das fixierte PDF bleibt unverändert. Für den Kunden gilt weiterhin das ausgestellte PDF.
@@ -141,10 +141,10 @@ export function DocumentEditor() {
       <SaveDialogs />
     </div>
   )
-}
+})
 
 function TextBlock({ field, label, placeholder }: { field: 'headerText' | 'footerText'; label: string; placeholder: string }) {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   const value = useEditorState(editor, (s) => s.draft[field])
   return (
     <div className={cn('flex flex-col gap-0.5 px-2', field === 'headerText' ? 'pb-3' : 'pt-5')}>
@@ -164,7 +164,7 @@ function TextBlock({ field, label, placeholder }: { field: 'headerText' | 'foote
 }
 
 function SaveState() {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   const saving = useEditorState(editor, (s) => s.saving)
   const dirty = useEditorState(editor, (s) => s.dirty)
   const error = useEditorState(editor, (s) => s.error)
@@ -214,7 +214,7 @@ function SaveState() {
 }
 
 function EditorHeader() {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   const draft = useEditorState(editor, (s) => s.draft)
   const base = useEditorState(editor, (s) => s.base)
   const canUndo = useEditorState(editor, (s) => s.past.length > 0)
@@ -358,6 +358,7 @@ function CommandBar() {
           ? `Alternative ${positions.get(found.position.id)?.alternatives[found.altIndex]?.letter ?? ''} zu ${shortPos(positions.get(found.position.id)?.pos)}`
           : null
   const groupIds = items.filter((i) => i.type === 'GROUP').map((i) => i.id)
+  const focusText = () => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-text-for="${selectedId}"]`)?.focus())
   const allCollapsed = groupIds.length > 0 && groupIds.every((id) => collapsed[id])
 
   return (
@@ -367,17 +368,23 @@ function CommandBar() {
         <Plus />
         Position<span className="k ed-wide">Strg ↵</span>
       </button>
-      <button type="button" className="cmd" disabled={!found || found.kind === 'group'} onClick={() => addAlternativeTo(editor)}>
-        <CornerDownRight />
-        Alternative
-      </button>
-      <button type="button" className="cmd" onClick={() => addGroup(editor)}>
-        <FolderPlus />
-        Gruppe
-      </button>
       <button
         type="button"
         className="cmd"
+        title="Alternative"
+        disabled={!found || found.kind === 'group'}
+        onClick={() => addAlternativeTo(editor)}
+      >
+        <CornerDownRight />
+        <span className="cl">Alternative</span>
+      </button>
+      <button type="button" className="cmd" title="Gruppe" onClick={() => addGroup(editor)}>
+        <FolderPlus />
+        <span className="cl">Gruppe</span>
+      </button>
+      <button
+        type="button"
+        className="cmd cb-low"
         title="Neue Zeile – in der Bezeichnung tippen sucht in Katalogen und eigenen Belegen"
         onClick={() => addPosition(editor)}
       >
@@ -386,12 +393,7 @@ function CommandBar() {
       </button>
       <span className="v" />
       <LineDiscountButton lineId={found && found.kind !== 'group' ? selectedId : null} readOnly={false} />
-      <button
-        type="button"
-        className="cmd"
-        disabled={!found || found.kind === 'group'}
-        onClick={() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-text-for="${selectedId}"]`)?.focus())}
-      >
+      <button type="button" className="cmd cb-low" disabled={!found || found.kind === 'group'} onClick={focusText}>
         <Type />
         Zusatztext
       </button>
@@ -403,7 +405,7 @@ function CommandBar() {
         onClick={() => editor.setView({ showPurchase: !showPurchase })}
       >
         <ShoppingCart />
-        Einkauf
+        <span className="cl">Einkauf</span>
       </button>
       <span className="v" />
       <button
@@ -428,11 +430,18 @@ function CommandBar() {
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="cmd" aria-label="Weitere: Duplizieren, Löschen, Gruppen">
+          <button type="button" className="cmd" aria-label="Weitere: Katalog, Zusatztext, Duplizieren, Löschen, Gruppen">
             <MoreHorizontal />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuItem onSelect={() => addPosition(editor)}>
+            <Package /> Aus Katalog (neue Zeile)
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!found || found.kind === 'group'} onSelect={focusText}>
+            <Type /> Zusatztext
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!found} onSelect={() => duplicate(editor)}>
             <Copy /> Duplizieren
           </DropdownMenuItem>
@@ -457,7 +466,7 @@ function CommandBar() {
 
 /** Version conflict and renumbering confirmation. */
 function SaveDialogs() {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   const error = useEditorState(editor, (s) => s.error)
   const number = useEditorState(editor, (s) => s.draft.number)
   const me = useMe()

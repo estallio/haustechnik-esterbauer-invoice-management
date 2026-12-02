@@ -1,13 +1,29 @@
 // Positions of the editor: groups (collapsible, subtotal), positions, alternatives, insertion line, drag & drop
 // (dnd-kit: positions within/between groups, groups as blocks, alternatives within their position).
+//
+// Performance: rows are memoized and get their slice of the live view (amounts, checks) as props; they re-render only
+// when their own line, amounts or checks change, not on every keystroke elsewhere (100+ positions stay responsive).
+//
+// Drag & drop: rows don't move while dragging (no sortable transforms – they would shift rows across group headers and
+// sums); a drop line shows where the line lands and a compact copy follows the pointer. The target is the row under
+// the pointer (only the main row of a position is measured, not its alternatives), between rows the nearest one.
 import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
-import type { Announcements, CollisionDetection, DragEndEvent, DragStartEvent, Modifier } from '@dnd-kit/core'
+import type {
+  Announcements,
+  Collision,
+  CollisionDetection,
+  DragEndEvent,
+  DragOverEvent,
+  DragStartEvent,
+  DroppableContainer,
+  Modifier,
+} from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
+import { getEventCoordinates } from '@dnd-kit/utilities'
 import { UNITS, UNIT_LABELS, formatPercent, positionMargin } from '@hte/shared'
-import type { Alternative, Check, Group, Position, Unit } from '@hte/shared'
+import type { Alternative, Check, DocumentItem, Group, GroupTotals, Position, PositionTotals, Unit } from '@hte/shared'
 import { ChevronDown, ChevronRight, FolderPlus, GripVertical, Plus } from 'lucide-react'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,12 +37,15 @@ import {
 import { formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { worst } from './checks'
+import type { CheckIndex } from './checks'
 import { addAlternativeTo, addGroup, addPosition, duplicate, move, remove, setLine } from './commands'
-import { useEditorView } from './context'
+import { useEditor, useEditorLive } from './context'
+import type { EditorLive } from './context'
 import { useEditorState } from './editorStore'
 import { moneyField, ParsedField, percentField, quantityField } from './fields'
 import { LineTitle } from './LineTitle'
-import { dropAlternative, dropGroup, dropPosition, hasGroups, renameGroup, shortPos, toBlocks } from './model'
+import { dropAlternative, dropGroup, dropPosition, findItem, hasGroups, renameGroup, shortPos, toBlocks } from './model'
+import type { Block } from './model'
 import { PurchasePanel } from './PurchasePanel'
 
 type DragData =
@@ -37,7 +56,10 @@ type DragData =
 
 const dataOf = (value: unknown) => value as DragData | undefined
 
-/** Only targets that make sense for what is dragged. */
+/**
+ * Only targets that make sense for what is dragged; of those the one under the pointer, else the vertically nearest
+ * (pointer between rows: insertion line, group sum, alternatives).
+ */
 const collision: CollisionDetection = (args) => {
   const active = dataOf(args.active.data.current)
   const droppableContainers = args.droppableContainers.filter((container) => {
@@ -48,10 +70,26 @@ const collision: CollisionDetection = (args) => {
     if (active.type === 'alternative') return data.type === 'alternative' && data.parentId === active.parentId
     return false
   })
-  return closestCenter({ ...args, droppableContainers })
+  const pointer = args.pointerCoordinates
+  if (!pointer) return closestCenter({ ...args, droppableContainers })
+  let best: { container: DroppableContainer; distance: number } | null = null
+  for (const container of droppableContainers) {
+    const rect = args.droppableRects.get(container.id)
+    if (!rect) continue
+    const distance = pointer.y < rect.top ? rect.top - pointer.y : pointer.y > rect.bottom ? pointer.y - rect.bottom : 0
+    if (!best || distance < best.distance) best = { container, distance }
+  }
+  if (!best) return []
+  const hit: Collision = { id: best.container.id, data: { droppableContainer: best.container, value: best.distance } }
+  return [hit]
 }
 
-const vertical: Modifier = ({ transform }) => ({ ...transform, x: 0 })
+/** The dragged copy moves vertically only and sits just below the pointer – the drop line under the pointer stays visible. */
+const belowPointer: Modifier = ({ transform, activatorEvent, draggingNodeRect }) => {
+  const start = activatorEvent ? getEventCoordinates(activatorEvent) : null
+  if (!start || !draggingNodeRect) return { ...transform, x: 0 }
+  return { ...transform, x: 0, y: transform.y + (start.y - draggingNodeRect.top) + 12 }
+}
 
 /** Screen reader texts of dnd-kit in German (moving by keyboard: Alt ↑/↓). */
 const accessibility = {
@@ -66,26 +104,73 @@ const accessibility = {
   } satisfies Announcements,
 }
 const roleDescription = { roleDescription: 'verschiebbar' }
+/** Scroll only close to the edge (default 20 % of the pane height starts scrolling while aiming at a row). */
+const AUTO_SCROLL = { threshold: { x: 0, y: 0.08 } }
+/** A constant: new options would make dnd-kit re-render every row (new sensors → new context). */
+const POINTER_OPTIONS = { activationConstraint: { distance: 4 } }
+
+/** Where the dragged line will land (shown as a line). */
+type DropAt = { before: string } | { after: string } | { afterBlock: string } | null
+
+interface DragState {
+  id: string
+  data: DragData
+  overId: string | null
+  over: DragData | undefined
+}
+
+function dropAt(drag: DragState | null, items: readonly { id: string }[], blocks: Block[]): DropAt {
+  if (!drag?.overId || !drag.over) return null
+  if (drag.data.type === 'position') {
+    if (drag.over.type === 'group-drop') return { after: `grp:${drag.over.groupId}` }
+    if (drag.overId === drag.id) return null
+    const from = items.findIndex((i) => i.id === drag.id)
+    const to = items.findIndex((i) => i.id === drag.overId)
+    return from < to ? { after: drag.overId } : { before: drag.overId }
+  }
+  if (drag.data.type === 'group' && drag.over.type === 'group-drop') {
+    const target = drag.over.groupId
+    if (target === drag.data.groupId) return null
+    const from = blocks.findIndex((b) => b.group?.id === (drag.data as { groupId: string }).groupId)
+    const to = blocks.findIndex((b) => b.group?.id === target)
+    return from < to ? { afterBlock: target } : { before: `grp:${target}` }
+  }
+  return null
+}
+
+function DropLine() {
+  return <div className="dropline" aria-hidden="true" />
+}
+
+/** Same ids → same array (dnd-kit's contexts change, and every row re-renders, when the array changes). */
+function useStableIds(ids: string[]): string[] {
+  const key = ids.join('\n')
+  return useMemo(() => (key ? key.split('\n') : []), [key])
+}
 
 export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
-  const { editor, groups, totals } = useEditorView()
+  const editor = useEditor()
+  const live = useEditorLive()
+  const { totals } = live
   const items = useEditorState(editor, (s) => s.draft.items)
   const collapsed = useEditorState(editor, (s) => s.collapsed)
   const blocks = useMemo(() => toBlocks(items), [items])
   const grouped = hasGroups(items)
-  const visiblePositions = useMemo(
-    () => blocks.flatMap((b) => (b.group && collapsed[b.group.id] ? [] : b.positions.map((p) => p.id))),
-    [blocks, collapsed],
-  )
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
-  const [draggedGroup, setDraggedGroup] = useState<string | null>(null)
+  const visiblePositions = useStableIds(blocks.flatMap((b) => (b.group && collapsed[b.group.id] ? [] : b.positions.map((p) => p.id))))
+  const sensors = useSensors(useSensor(PointerSensor, POINTER_OPTIONS))
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const target = dropAt(drag, items, blocks)
+  const isBefore = (id: string) => target !== null && 'before' in target && target.before === id
+  const isAfter = (id: string) => target !== null && 'after' in target && target.after === id
 
-  const onDragStart = (event: DragStartEvent) => {
-    const data = dataOf(event.active.data.current)
-    if (data?.type === 'group') setDraggedGroup(data.groupId)
+  const onDragStart = ({ active }: DragStartEvent) => {
+    const data = dataOf(active.data.current)
+    if (data) setDrag({ id: String(active.id), data, overId: null, over: undefined })
   }
+  const onDragOver = ({ over }: DragOverEvent) =>
+    setDrag((d) => (d ? { ...d, overId: over ? String(over.id) : null, over: dataOf(over?.data.current) } : d))
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    setDraggedGroup(null)
+    setDrag(null)
     const from = dataOf(active.data.current)
     const to = dataOf(over?.data.current)
     if (!from || !to || !over) return
@@ -98,10 +183,9 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
       select = from.groupId
     } else if (from.type === 'alternative') next = dropAlternative(current, String(active.id), String(over.id))
     if (JSON.stringify(next.map((i) => i.id)) === JSON.stringify(current.map((i) => i.id)) && from.type !== 'alternative') return
+    if (from.type === 'alternative' && JSON.stringify(next) === JSON.stringify(current)) return
     editor.edit((d) => ({ ...d, items: next }), { select })
   }
-
-  const dragged = draggedGroup ? groups.get(draggedGroup) : undefined
 
   return (
     <div role="table" aria-label="Positionen" className="flex flex-col">
@@ -129,46 +213,52 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
         accessibility={accessibility}
         sensors={sensors}
         collisionDetection={collision}
+        autoScroll={AUTO_SCROLL}
         onDragStart={onDragStart}
+        onDragOver={onDragOver}
         onDragEnd={onDragEnd}
-        onDragCancel={() => setDraggedGroup(null)}
-        modifiers={[vertical]}
+        onDragCancel={() => setDrag(null)}
       >
         <SortableContext id="positions" items={visiblePositions} strategy={verticalListSortingStrategy}>
           {blocks.map((block) => {
-            const isCollapsed = Boolean(block.group && collapsed[block.group.id])
+            const group = block.group
+            const isCollapsed = Boolean(group && collapsed[group.id])
+            const groupAmounts = group ? live.groups.get(group.id) : undefined
             return (
-              <Fragment key={block.group?.id ?? 'loose'}>
-                {block.group && <GroupHeader group={block.group} collapsed={isCollapsed} readOnly={readOnly} />}
-                {!isCollapsed && block.group && !readOnly && <InsertLine afterId={block.group.id} />}
+              <Fragment key={group?.id ?? 'loose'}>
+                {group && isBefore(`grp:${group.id}`) && <DropLine />}
+                {group && (
+                  <GroupHeader
+                    group={group}
+                    amounts={groupAmounts}
+                    summary={isCollapsed ? collapsedSummary(block, live.positions) : ''}
+                    collapsed={isCollapsed}
+                    readOnly={readOnly}
+                  />
+                )}
+                {group && isAfter(`grp:${group.id}`) && <DropLine />}
+                {!isCollapsed && group && !readOnly && <InsertLine afterId={group.id} />}
                 {!isCollapsed &&
                   block.positions.map((position) => (
                     <Fragment key={position.id}>
-                      <PositionRow position={position} readOnly={readOnly} />
+                      {isBefore(position.id) && <DropLine />}
+                      <PositionRow position={position} live={live} readOnly={readOnly} />
+                      {isAfter(position.id) && <DropLine />}
                       {!readOnly && <InsertLine afterId={position.id} />}
                     </Fragment>
                   ))}
-                {block.group && !isCollapsed && (
+                {group && !isCollapsed && (
                   <div className="gsum">
-                    Summe {block.group.title || `Gruppe ${shortPos(groups.get(block.group.id)?.pos)}`}{' '}
-                    <b>{formatMoney(groups.get(block.group.id)?.subtotalCents ?? 0)}</b>
+                    Summe {group.title || `Gruppe ${shortPos(groupAmounts?.pos)}`} <b>{formatMoney(groupAmounts?.subtotalCents ?? 0)}</b>
                   </div>
                 )}
+                {group && target && 'afterBlock' in target && target.afterBlock === group.id && <DropLine />}
               </Fragment>
             )
           })}
         </SortableContext>
-        <DragOverlay>
-          {dragged ? (
-            <div className="grp e rounded-lg border border-brand-line shadow-pop">
-              <GripVertical className="size-4 text-brand-strong" aria-hidden="true" />
-              <span className="nr">{shortPos(dragged.pos)}</span>
-              <span className="tt">{dragged.title || 'Gruppe'}</span>
-              <span className="say">
-                {dragged.positionCount} {dragged.positionCount === 1 ? 'Position' : 'Positionen'}
-              </span>
-            </div>
-          ) : null}
+        <DragOverlay dropAnimation={null} modifiers={[belowPointer]} zIndex={5}>
+          {drag ? <DragGhost drag={drag} items={items} live={live} /> : null}
         </DragOverlay>
       </DndContext>
       {items.length === 0 && (
@@ -200,11 +290,63 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
   )
 }
 
+/** „3 Positionen · 1 Rabatt · 2 Alternativen“ for a collapsed group. */
+function collapsedSummary(block: Block, positions: Map<string, PositionTotals>): string {
+  const alternatives = block.positions.reduce((n, p) => n + (positions.get(p.id)?.alternatives.length ?? p.alternatives.length), 0)
+  const discounts = block.positions.filter((p) => p.discountPercent !== 0).length
+  const count = block.positions.length
+  return [
+    `${count} ${count === 1 ? 'Position' : 'Positionen'}`,
+    discounts ? `${discounts} Rabatt` : null,
+    alternatives ? `${alternatives} ${alternatives === 1 ? 'Alternative' : 'Alternativen'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** Compact copy of the dragged line that follows the pointer. */
+function DragGhost({ drag, items, live }: { drag: DragState; items: readonly DocumentItem[]; live: EditorLive }) {
+  if (drag.data.type === 'group') {
+    const amounts = live.groups.get(drag.data.groupId)
+    return (
+      <div className="grp e rounded-lg border border-brand-line shadow-pop">
+        <GripVertical className="size-4 text-brand-strong" aria-hidden="true" />
+        <span className="nr">{shortPos(amounts?.pos)}</span>
+        <span className="tt">{amounts?.title || 'Gruppe'}</span>
+        <span className="say">
+          {amounts?.positionCount} {amounts?.positionCount === 1 ? 'Position' : 'Positionen'}
+        </span>
+      </div>
+    )
+  }
+  const found = findItem(items, drag.id)
+  if (found?.kind !== 'position' && found?.kind !== 'alternative') return null
+  const line = found.kind === 'position' ? found.position : found.alternative
+  const amounts = live.positions.get(found.position.id)
+  const label = found.kind === 'position' ? shortPos(amounts?.pos) : (amounts?.alternatives[found.altIndex]?.letter ?? '')
+  const total = found.kind === 'position' ? amounts?.lineTotalCents : amounts?.alternatives[found.altIndex]?.lineTotalCents
+  return (
+    <div className="dragghost">
+      <GripVertical className="size-4 text-brand-strong" aria-hidden="true" />
+      <span className="n">{label}</span>
+      <span className="tt">{line.title || (found.kind === 'position' ? 'Position' : 'Alternative')}</span>
+      {found.kind === 'position' && found.position.alternatives.length > 0 && (
+        <span className="say">
+          + {found.position.alternatives.length} {found.position.alternatives.length === 1 ? 'Alternative' : 'Alternativen'}
+        </span>
+      )}
+      <span className="flex-1" />
+      <b className="tnum">{formatMoney(total ?? 0)}</b>
+    </div>
+  )
+}
+
 const lastPositionId = (items: readonly { id: string; type: string }[]) =>
   [...items].reverse().find((i) => i.type === 'POSITION')?.id ?? null
 
-function InsertLine({ afterId }: { afterId: string }) {
-  const { editor } = useEditorView()
+/** „+“ between rows: a new position here. */
+const InsertLine = memo(function InsertLine({ afterId }: { afterId: string }) {
+  const editor = useEditor()
   return (
     <div className="insz">
       <span className="insl" />
@@ -213,10 +355,10 @@ function InsertLine({ afterId }: { afterId: string }) {
       </button>
     </div>
   )
-}
+})
 
 function LineMenu({ id, kind, children }: { id: string; kind: 'group' | 'position' | 'alternative'; children: ReactNode }) {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
@@ -243,103 +385,105 @@ function LineMenu({ id, kind, children }: { id: string; kind: 'group' | 'positio
   )
 }
 
-function GroupHeader({ group, collapsed, readOnly }: { group: Group; collapsed: boolean; readOnly: boolean }) {
-  const { editor, groups, positions } = useEditorView()
-  const amounts = groups.get(group.id)
-  const selected = useEditorState(editor, (s) => s.selectedId === group.id)
-  const focusId = useEditorState(editor, (s) => s.focusId)
-  const input = useRef<HTMLInputElement>(null)
-  const drag = useDraggable({
-    id: `grp:${group.id}`,
-    data: { type: 'group', groupId: group.id } satisfies DragData,
-    disabled: readOnly,
-    attributes: roleDescription,
-  })
-  const drop = useDroppable({ id: `gd:${group.id}`, data: { type: 'group-drop', groupId: group.id } satisfies DragData })
-  const items = useEditorState(editor, (s) => s.draft.items)
+const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
-  useEffect(() => {
-    if (focusId === group.id) {
-      input.current?.focus()
-      editor.focused()
-    }
-  }, [focusId, group.id, editor])
+interface GroupHeaderProps {
+  group: Group
+  amounts: GroupTotals | undefined
+  summary: string
+  collapsed: boolean
+  readOnly: boolean
+}
 
-  const summary = useMemo(() => {
-    if (!collapsed) return ''
-    const own = [...positions.values()].filter((p) => p.groupId === group.id)
-    const alternatives = own.reduce((n, p) => n + p.alternatives.length, 0)
-    const discounts = items.filter((i) => i.type === 'POSITION' && own.some((p) => p.id === i.id) && i.discountPercent !== 0).length
-    return [
-      `${own.length} ${own.length === 1 ? 'Position' : 'Positionen'}`,
-      discounts ? `${discounts} Rabatt` : null,
-      alternatives ? `${alternatives} ${alternatives === 1 ? 'Alternative' : 'Alternativen'}` : null,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }, [collapsed, positions, group.id, items])
+const GroupHeader = memo(
+  function GroupHeader({ group, amounts, summary, collapsed, readOnly }: GroupHeaderProps) {
+    const editor = useEditor()
+    const selected = useEditorState(editor, (s) => s.selectedId === group.id)
+    const focus = useEditorState(editor, (s) => s.focusId === group.id)
+    const input = useRef<HTMLInputElement>(null)
+    const drag = useDraggable({
+      id: `grp:${group.id}`,
+      data: { type: 'group', groupId: group.id } satisfies DragData,
+      disabled: readOnly,
+      attributes: roleDescription,
+    })
+    const drop = useDroppable({ id: `gd:${group.id}`, data: { type: 'group-drop', groupId: group.id } satisfies DragData })
 
-  return (
-    <LineMenu id={group.id} kind="group">
-      <div
-        ref={(node) => {
-          drop.setNodeRef(node)
-          drag.setNodeRef(node)
-        }}
-        className={cn(
-          'grp e',
-          collapsed && 'collapsed',
-          selected && 'bg-brand-softer',
-          drop.isOver && drag.active?.id !== `grp:${group.id}` && dataOf(drag.active?.data.current)?.type !== 'alternative' && 'drop',
-          drag.isDragging && 'opacity-40',
-        )}
-        role="row"
-        data-line-id={group.id}
-        onMouseDown={() => editor.select(group.id)}
-        onFocusCapture={() => editor.select(group.id)}
-      >
-        {!readOnly ? (
+    useEffect(() => {
+      if (focus) {
+        input.current?.focus()
+        editor.focused()
+      }
+    }, [focus, editor])
+
+    return (
+      <LineMenu id={group.id} kind="group">
+        <div
+          ref={(node) => {
+            drop.setNodeRef(node)
+            drag.setNodeRef(node)
+          }}
+          className={cn(
+            'grp e',
+            collapsed && 'collapsed',
+            selected && 'bg-brand-softer',
+            drop.isOver && drag.active?.id !== `grp:${group.id}` && dataOf(drag.active?.data.current)?.type !== 'alternative' && 'drop',
+            drag.isDragging && 'opacity-40',
+          )}
+          role="row"
+          data-line-id={group.id}
+          onMouseDown={() => editor.select(group.id)}
+          onFocusCapture={() => editor.select(group.id)}
+        >
+          {!readOnly ? (
+            <button
+              type="button"
+              className="g -ml-1 grid h-[22px] w-5 place-items-center border-0 bg-transparent p-0 text-[#b4b4af]"
+              aria-label={`Gruppe ${shortPos(amounts?.pos)} verschieben (ziehen)`}
+              ref={drag.setActivatorNodeRef}
+              {...drag.attributes}
+              {...drag.listeners}
+            >
+              <GripVertical className="size-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="w-4" />
+          )}
           <button
             type="button"
-            className="g -ml-1 grid h-[22px] w-5 place-items-center border-0 bg-transparent p-0 text-[#b4b4af]"
-            aria-label={`Gruppe ${shortPos(amounts?.pos)} verschieben (ziehen)`}
-            ref={drag.setActivatorNodeRef}
-            {...drag.attributes}
-            {...drag.listeners}
+            className="tw"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Gruppe aufklappen' : 'Gruppe zuklappen'}
+            onClick={() => editor.toggleCollapsed(group.id)}
           >
-            <GripVertical className="size-4" aria-hidden="true" />
+            {collapsed ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
           </button>
-        ) : (
-          <span className="w-4" />
-        )}
-        <button
-          type="button"
-          className="tw"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? 'Gruppe aufklappen' : 'Gruppe zuklappen'}
-          onClick={() => editor.toggleCollapsed(group.id)}
-        >
-          {collapsed ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
-        </button>
-        <span className="nr">{shortPos(amounts?.pos)}</span>
-        <input
-          ref={input}
-          className="ed"
-          value={group.title}
-          placeholder="Gruppenname"
-          aria-label={`Gruppe ${shortPos(amounts?.pos)}`}
-          disabled={readOnly}
-          onChange={(e) =>
-            editor.edit((d) => ({ ...d, items: renameGroup(d.items, group.id, e.target.value) }), { key: `${group.id}:title` })
-          }
-        />
-        {collapsed && <span className="say whitespace-nowrap">{summary}</span>}
-        <span className="flex-1" />
-        {collapsed && <span className="tnum text-ink">{formatMoney(amounts?.subtotalCents ?? 0)}</span>}
-      </div>
-    </LineMenu>
-  )
-}
+          <span className="nr">{shortPos(amounts?.pos)}</span>
+          <input
+            ref={input}
+            className="ed"
+            value={group.title}
+            placeholder="Gruppenname"
+            aria-label={`Gruppe ${shortPos(amounts?.pos)}`}
+            disabled={readOnly}
+            onChange={(e) =>
+              editor.edit((d) => ({ ...d, items: renameGroup(d.items, group.id, e.target.value) }), { key: `${group.id}:title` })
+            }
+          />
+          {collapsed && <span className="say whitespace-nowrap">{summary}</span>}
+          <span className="flex-1" />
+          {collapsed && <span className="tnum text-ink">{formatMoney(amounts?.subtotalCents ?? 0)}</span>}
+        </div>
+      </LineMenu>
+    )
+  },
+  (a, b) =>
+    a.group === b.group &&
+    a.summary === b.summary &&
+    a.collapsed === b.collapsed &&
+    a.readOnly === b.readOnly &&
+    sameJson(a.amounts, b.amounts),
+)
 
 function CheckLines({ checks }: { checks: Check[] | undefined }) {
   const relevant = (checks ?? []).filter((c) => c.severity !== 'info')
@@ -360,9 +504,12 @@ function fieldClass(checks: Check[] | undefined): string {
   return level === 'warning' ? 'warn' : ''
 }
 
+/** Discount column: „−5 %“ (a negative discount from elsewhere is a surcharge: „+5 %“). */
+const discountDisplay = (v: number) => (v === 0 ? '' : v < 0 ? `+${formatPercent(-v)} %` : `−${formatPercent(v)} %`)
+
 /** Quantity, unit, unit price, discount, total – shared by positions and alternatives. */
-function LineCells({ line, readOnly, total }: { line: Alternative; readOnly: boolean; total: ReactNode }) {
-  const { editor, index } = useEditorView()
+function LineCells({ line, readOnly, total, index }: { line: Alternative; readOnly: boolean; total: ReactNode; index: CheckIndex }) {
+  const editor = useEditor()
   const priceChecks = index.fields.get(`${line.id}:unitPriceCents`)
   const discountChecks = index.fields.get(`${line.id}:discountPercent`)
   return (
@@ -407,7 +554,7 @@ function LineCells({ line, readOnly, total }: { line: Alternative; readOnly: boo
         disabled={readOnly}
         value={line.discountPercent}
         {...percentField}
-        display={(v) => (v === 0 ? '' : `−${formatPercent(v)} %`)}
+        display={discountDisplay}
         onCommit={(discountPercent) => setLine(editor, line.id, { discountPercent }, 'discount')}
       />
       <span className="r">{total}</span>
@@ -429,13 +576,34 @@ function PurchaseLine({ line }: { line: Alternative }) {
   )
 }
 
-function PositionRow({ position, readOnly }: { position: Position; readOnly: boolean }) {
-  const { editor, positions, index } = useEditorView()
-  const amounts = positions.get(position.id)
-  const selectedId = useEditorState(editor, (s) => s.selectedId)
+interface PositionRowProps {
+  position: Position
+  /** Live view of the whole editor – the row only looks at (and only re-renders for) its own lines. */
+  live: EditorLive
+  readOnly: boolean
+}
+
+/** Only re-render when this position, its amounts or the checks of its lines changed. */
+function positionRowEqual(a: PositionRowProps, b: PositionRowProps): boolean {
+  if (a.position !== b.position || a.readOnly !== b.readOnly) return false
+  if (a.live === b.live) return true
+  const id = b.position.id
+  if (!sameJson(a.live.positions.get(id), b.live.positions.get(id))) return false
+  if (a.live.index === b.live.index) return true
+  const lines = [id, ...b.position.alternatives.map((alt) => alt.id)]
+  return lines.every((line) => sameJson(a.live.index.lines.get(line), b.live.index.lines.get(line)))
+}
+
+const PositionRow = memo(function PositionRow({ position, live, readOnly }: PositionRowProps) {
+  const editor = useEditor()
+  const { index } = live
+  const amounts = live.positions.get(position.id)
+  const selected = useEditorState(editor, (s) => s.selectedId === position.id)
+  const selectedAlternativeId = useEditorState(editor, (s) =>
+    position.alternatives.some((a) => a.id === s.selectedId) ? s.selectedId : null,
+  )
   const showPurchase = useEditorState(editor, (s) => s.showPurchase)
-  const selected = selectedId === position.id
-  const selectedAlternative = position.alternatives.find((a) => a.id === selectedId)
+  const selectedAlternative = position.alternatives.find((a) => a.id === selectedAlternativeId)
   const sortable = useSortable({
     id: position.id,
     data: { type: 'position' } satisfies DragData,
@@ -444,19 +612,14 @@ function PositionRow({ position, readOnly }: { position: Position; readOnly: boo
   })
   const checks = index.lines.get(position.id)
   const level = worst(checks)
-  const style = { transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }
 
   return (
-    <div ref={sortable.setNodeRef} style={style} className={cn('relative', sortable.isDragging && 'z-10')} data-line-id={position.id}>
+    <div className={cn('relative', sortable.isDragging && 'opacity-40')} data-line-id={position.id}>
       <LineMenu id={position.id} kind="position">
+        {/* Only the main row is the drag/drop node: its alternatives don't make the target taller. */}
         <div
-          className={cn(
-            'pg e',
-            selected && 'sel',
-            !selected && level === 'error' && 'err',
-            !selected && level === 'warning' && 'warnrow',
-            sortable.isDragging && 'dragging',
-          )}
+          ref={sortable.setNodeRef}
+          className={cn('pg e', selected && 'sel', !selected && level === 'error' && 'err', !selected && level === 'warning' && 'warnrow')}
           role="row"
           aria-selected={selected}
           onMouseDown={() => editor.select(position.id)}
@@ -497,6 +660,7 @@ function PositionRow({ position, readOnly }: { position: Position; readOnly: boo
           <LineCells
             line={position}
             readOnly={readOnly}
+            index={index}
             total={
               <span className="inline-block font-semibold leading-5">
                 {formatMoney(amounts?.lineTotalCents ?? 0)}
@@ -518,6 +682,7 @@ function PositionRow({ position, readOnly }: { position: Position; readOnly: boo
               differenceCents={amounts?.alternatives[altIndex]?.differenceCents ?? 0}
               lineTotalCents={amounts?.alternatives[altIndex]?.lineTotalCents ?? 0}
               pos={shortPos(amounts?.pos)}
+              index={index}
               readOnly={readOnly}
             />
           ))}
@@ -525,7 +690,7 @@ function PositionRow({ position, readOnly }: { position: Position; readOnly: boo
       )}
     </div>
   )
-}
+}, positionRowEqual)
 
 function AlternativeRow({
   alternative,
@@ -534,6 +699,7 @@ function AlternativeRow({
   differenceCents,
   lineTotalCents,
   pos,
+  index,
   readOnly,
 }: {
   alternative: Alternative
@@ -542,9 +708,10 @@ function AlternativeRow({
   differenceCents: number
   lineTotalCents: number
   pos: string
+  index: CheckIndex
   readOnly: boolean
 }) {
-  const { editor, index } = useEditorView()
+  const editor = useEditor()
   const selected = useEditorState(editor, (s) => s.selectedId === alternative.id)
   const sortable = useSortable({
     id: alternative.id,
@@ -552,14 +719,14 @@ function AlternativeRow({
     disabled: readOnly,
     attributes: roleDescription,
   })
-  const style = { transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }
   const checks = index.lines.get(alternative.id)
+  // Drop line: an alternative takes the place of the one it is dropped on (before it upwards, after it downwards).
+  const dropHere = sortable.isOver && !sortable.isDragging ? (sortable.activeIndex < sortable.index ? 'drop-after' : 'drop-before') : null
   return (
     <LineMenu id={alternative.id} kind="alternative">
       <div
         ref={sortable.setNodeRef}
-        style={style}
-        className={cn('altb e', selected && 'bg-brand-softer', sortable.isDragging && 'relative z-10 bg-white shadow-pop')}
+        className={cn('altb e', selected && 'bg-brand-softer', sortable.isDragging && 'opacity-40', dropHere)}
         data-line-id={alternative.id}
         onMouseDown={() => editor.select(alternative.id)}
         onFocusCapture={() => editor.select(alternative.id)}
@@ -604,6 +771,7 @@ function AlternativeRow({
           <LineCells
             line={alternative}
             readOnly={readOnly}
+            index={index}
             total={
               <span className="inline-block font-semibold leading-5">
                 {formatMoney(differenceCents, { sign: true })}

@@ -192,7 +192,8 @@ export const files = pgTable(
   ],
 )
 
-export const AUDIT_ACTIONS = ['issue', 'renumber', 'delete', 'import'] as const
+/** `edit`: content of an issued document changed (admins; details: changed fields). */
+export const AUDIT_ACTIONS = ['issue', 'renumber', 'delete', 'import', 'edit'] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
 /**

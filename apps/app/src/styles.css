@@ -107,28 +107,48 @@
 }
 
 /*
- * Hard rule: never a pointer/hand cursor (docs/ANFORDERUNGEN.md § 6). `!important` wins over any `cursor-pointer`
- * utility from shadcn or third-party components; text fields keep the text cursor.
+ * Hard rule: never a pointer/hand cursor (docs/ANFORDERUNGEN.md § 6). Only `pointer` is forbidden: the base layer
+ * resets every element to the arrow (links included – their hand comes from the browser's stylesheet), utilities like
+ * `cursor-not-allowed`/`cursor-grab` still win over it, and everything that asks for the hand explicitly
+ * (`cursor-pointer` utilities from shadcn or third-party components, inline styles, unlayered library CSS) is
+ * overridden below. The e2e smoke test checks that no element ends up with `pointer`.
  */
-*,
-*::before,
-*::after {
-  cursor: default !important;
+@layer base {
+  *,
+  *::before,
+  *::after {
+    cursor: default;
+  }
+  input:not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='file'],
+    [type='range'],
+    [type='color']
+  ),
+  textarea,
+  [contenteditable='true'],
+  [cmdk-input] {
+    cursor: text;
+  }
+  :is(button, input, select, textarea):disabled {
+    cursor: not-allowed;
+  }
+  /* drag handles (positions, groups, alternatives) */
+  [aria-roledescription='verschiebbar']:not(:disabled) {
+    cursor: grab;
+  }
 }
-input:not(
-  [type='checkbox'],
-  [type='radio'],
-  [type='button'],
-  [type='submit'],
-  [type='reset'],
-  [type='file'],
-  [type='range'],
-  [type='color']
-),
-textarea,
-[contenteditable='true'],
-[cmdk-input] {
-  cursor: text !important;
+/* Explicit hands: utilities, inline styles and third-party CSS outside the layers (sonner's toast buttons). */
+[class*='cursor-pointer'],
+[style*='cursor: pointer'],
+[style*='cursor:pointer'],
+[data-sonner-toast],
+[data-sonner-toast] * {
+  cursor: default !important;
 }
 
 @layer components {
@@ -348,17 +368,19 @@ textarea,
     font-size: 21px;
     letter-spacing: -0.01em;
   }
+  /* Command bar: never cut off – narrow panes hide labels and low-priority commands (container queries below), and
+     as a last resort the bar wraps onto a second line. */
   .cb {
-    height: 44px;
+    min-height: 44px;
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    padding: 0 12px 0 20px;
+    padding: 6px 12px 6px 20px;
     border-top: 1px solid var(--color-line);
     border-bottom: 1px solid var(--color-line);
     background: #fcfcfb;
-    overflow-x: auto;
     white-space: nowrap;
   }
   .cb .ctx {
@@ -1128,7 +1150,64 @@ textarea,
   }
   .grp.e.drop {
     background: var(--color-brand-soft);
-    box-shadow: inset 0 2px 0 var(--color-brand);
+  }
+  /* drag & drop: where the dragged line lands (rows don't move while dragging) */
+  /* above the dragged copy (DragOverlay z-index 5) */
+  .dropline {
+    position: relative;
+    height: 0;
+    z-index: 6;
+  }
+  .dropline::before {
+    content: '';
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    top: -1px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--color-brand);
+  }
+  .dropline::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: -4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 2px solid var(--color-brand);
+    background: #fff;
+  }
+  .altb.e.drop-before {
+    box-shadow: 0 -2px 0 var(--color-brand);
+  }
+  .altb.e.drop-after {
+    box-shadow: 0 2px 0 var(--color-brand);
+  }
+  .dragghost {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 100%;
+    max-height: 44px;
+    padding: 0 12px 0 8px;
+    border: 1px solid var(--color-brand-line);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: var(--shadow-pop);
+  }
+  .dragghost .n {
+    color: var(--color-brand-strong);
+    font-weight: 600;
+    min-width: 28px;
+  }
+  .dragghost .tt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
   }
   .grp .tw {
     border: 0;
@@ -1325,6 +1404,24 @@ textarea,
   }
 }
 
+/* Command bars (editor, lists) in a narrow pane: first low-priority commands go (they are also in „…“), then the
+   labels of icon commands (still read by screen readers). */
+@container (max-width: 1040px) {
+  .cb .cb-low {
+    display: none;
+  }
+}
+@container (max-width: 900px) {
+  .cb .cmd .cl {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* Editor in a narrow workspace (context pane, preview, split view) */
 @container ed (max-width: 1180px) {
   .ed-xl {
@@ -1394,4 +1491,16 @@ textarea,
   .list .sub .sup {
     display: none;
   }
+}
+
+/* Toasts with two buttons and a longer text (closing a tab that couldn't be saved): buttons under the text. */
+li[data-sonner-toast].toast-wide {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+li[data-sonner-toast].toast-wide [data-content] {
+  flex: 1 1 calc(100% - 32px);
+}
+li[data-sonner-toast].toast-wide [data-cancel] {
+  margin-left: auto;
 }

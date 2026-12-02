@@ -370,8 +370,8 @@ export function issuedInvoiceChangeCheck(action: 'delete' | 'renumber', number: 
     severity: 'error',
     message:
       `${label} wurde bereits ausgestellt und kann nur mit ausdrücklicher Bestätigung ${what} werden ` +
-      '(`confirm: true`, optional mit Begründung; wird protokolliert, die Nummer bleibt gesperrt). Empfohlen: die Rechnung ' +
-      'stornieren (Status „Storniert“) und eine Gutschrift bzw. neue Rechnung ausstellen.',
+      '(wird protokolliert, die bisherige Nummer bleibt gesperrt). Empfohlen: die Rechnung stornieren (Status „Storniert“) ' +
+      'und eine Gutschrift bzw. neue Rechnung ausstellen.',
     path: action === 'delete' ? [] : ['number'],
   }
 }

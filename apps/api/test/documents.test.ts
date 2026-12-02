@@ -547,6 +547,53 @@ describe('updates, totals, checks, locking', () => {
   })
 })
 
+describe('issued documents: content only by admins, status by everyone', () => {
+  let t: T
+  beforeAll(async () => {
+    t = await createTestApp()
+    await updateCompanySettings(t.ctx, company)
+  })
+  afterAll(() => t.close())
+
+  it('rejects content changes of an issued invoice by a non-admin, allows status changes, logs admin edits and marks the list', async () => {
+    const admin = api(t.app, await signIn(t, 'chefin@example.com', 'admin'))
+    const plain = api(t.app, await signIn(t, 'mitarbeiter@example.com', 'user'))
+    const { document } = await createDocument(t.ctx, invoice())
+    const issued = (await issueDocument(t.ctx, document.id)).document
+    const listed = async () => ((await (await admin('GET', '/api/documents')).json()) as { items: { id: string; changedAfterIssue: boolean }[] }).items.find((d) => d.id === document.id)
+    expect(await listed()).toMatchObject({ changedAfterIssue: false })
+
+    // Non-admin: items, customer, texts – 403, nothing stored.
+    const items = issued.items.map((i) => (i.type === 'POSITION' ? { ...i, unitPriceCents: i.unitPriceCents + 100_000 } : i))
+    for (const body of [{ items }, { customer: { ...issued.customer, name: 'Geändert' } }, { footerText: 'neu' }]) {
+      const res = await plain('PATCH', `/api/documents/${document.id}`, { version: issued.version, ...body })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toMatchObject({ error: 'forbidden', message: expect.stringContaining('Administratoren') })
+    }
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ version: issued.version, totals: issued.totals })
+
+    // Non-admin: the status is free (also with unchanged content sent along).
+    const paid = await plain('PATCH', `/api/documents/${document.id}`, { version: issued.version, status: 'PAID', subject: issued.subject, items: issued.items })
+    expect(paid.status).toBe(200)
+    const afterStatus = ((await paid.json()) as { document: { version: number; status: string } }).document
+    expect(afterStatus.status).toBe('PAID')
+    expect(await listed()).toMatchObject({ changedAfterIssue: false })
+
+    // Admin: content change allowed and logged; the list marks it until it is issued again.
+    const edited = await admin('PATCH', `/api/documents/${document.id}`, { version: afterStatus.version, footerText: 'Korrigiert', reason: 'Tippfehler' })
+    expect(edited.status).toBe(200)
+    const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, document.id), eq(auditLog.action, 'edit')))
+    expect(entry).toMatchObject({ number: issued.number, reason: 'Tippfehler', details: { fields: ['footerText'] } })
+    expect(await listed()).toMatchObject({ changedAfterIssue: true })
+    await issueDocument(t.ctx, document.id)
+    expect(await listed()).toMatchObject({ changedAfterIssue: false })
+
+    // Drafts stay free for everyone.
+    const draft = await createDocument(t.ctx, invoice())
+    expect((await plain('PATCH', `/api/documents/${draft.document.id}`, { version: 1, footerText: 'frei' })).status).toBe(200)
+  })
+})
+
 describe('convert offer → invoice', () => {
   let t: T
   beforeAll(async () => {

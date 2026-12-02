@@ -2,14 +2,15 @@
 import { formatMoney, formatPercent, formatQuantity, roundHalfUp } from '@hte/shared'
 
 /**
- * German decimal input → number, `null` if it isn't a number. Accepts `1.234,56`, `1234,56`, `1234.56` (a single dot
- * followed by not exactly three digits is a decimal point), `€`/`%`/spaces, `−` or `-` as minus.
+ * German decimal input → number, `null` if it isn't a number (also trailing garbage like `1e3` – never cut off).
+ * Accepts `1.234,56`, `1234,56`, `1234.56`, `€`/`%`/spaces, `−` or `-` as minus. Dots followed by groups of exactly
+ * three digits are thousands separators (`1.234`, `12.345.678`) – unless the number starts with 0 (`0.125` = 0,125).
  */
 export function parseDecimal(text: string): number | null {
   let s = text.replace(/[\s\u00a0€%]/g, '').replace(/[−–]/g, '-')
   if (s === '' || s === '-') return null
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
-  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(s)) return null
   const value = Number(s)
   return Number.isFinite(value) ? value : null

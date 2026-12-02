@@ -1,7 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
+import type { DocumentResult } from '@/api/types'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { editorFor, resetEditors } from '@/features/editor/editorStore'
+import { result, storedDocument } from '@/features/editor/fixtures'
 import { HOME_TAB_ID, workspace, workspaceStore } from '@/workspace/store'
 import { WorkspaceTabs } from './WorkspaceTabs'
 
@@ -13,7 +17,31 @@ const renderTabs = () =>
   )
 
 describe('WorkspaceTabs', () => {
-  beforeEach(() => workspaceStore.getState().reset())
+  beforeEach(() => {
+    workspaceStore.getState().reset()
+    resetEditors()
+  })
+
+  it('closing a tab with unsaved changes saves first and keeps the tab if that fails', async () => {
+    const user = userEvent.setup()
+    const tab = workspaceStore.getState().openTab({ page: 'document', id: 'doc-1' }, { title: 'Angebot 2026-010 · Berger' })
+    const doc = storedDocument()
+    const patch = vi.fn(async (): Promise<DocumentResult> => {
+      throw new ApiError(0, { error: 'network_error', message: 'Der Server ist nicht erreichbar.' })
+    })
+    const editor = editorFor(result(doc), { patch, load: async () => result(doc), autosaveMs: 60_000 })
+    editor.edit((d) => ({ ...d, subject: 'Offline getippt' }))
+    renderTabs()
+    await user.click(screen.getByRole('button', { name: 'Angebot 2026-010 · Berger schließen' }))
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(editor.state.error?.kind).toBe('failed'))
+    expect(workspaceStore.getState().tabs.map((t) => t.id)).toContain(tab)
+    expect(editor.state.draft.subject).toBe('Offline getippt')
+    // Saved now: the next close goes through.
+    patch.mockImplementation(async () => result({ ...doc, subject: 'Offline getippt', version: 2 }))
+    await user.click(screen.getByRole('button', { name: 'Angebot 2026-010 · Berger schließen' }))
+    await vi.waitFor(() => expect(workspaceStore.getState().tabs.map((t) => t.id)).not.toContain(tab))
+  })
 
   it('shows the home tab and open tabs, focuses and closes them', async () => {
     const user = userEvent.setup()

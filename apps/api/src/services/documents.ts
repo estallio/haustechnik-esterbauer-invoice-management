@@ -6,8 +6,10 @@
 // another document (409) or a stale version (409). Everything else is reported as checks in the result (e.g. an
 // invoice marked as sent/paid that was never issued → warning `STATUS_NOT_ISSUED`).
 // Hard rules (legal state of issued invoices): deleting or renumbering an issued invoice only with `confirm: true` by an
-// admin (409 otherwise; audit log), issued numbers are never reissued (`issued_numbers`). Agents (MCP/API keys) only
-// work on drafts that were never issued (see `permissions.ts`).
+// admin (409 otherwise; audit log), issued numbers are never reissued (`issued_numbers`). The content of an issued
+// document (everything except the status) is only changed by admins (audit log `edit`; the list marks it „nach
+// Ausstellung geändert“ until it is issued again); the status stays free for everyone. Agents (MCP/API keys) only work
+// on drafts that were never issued (see `permissions.ts`).
 import {
   DOCUMENT_TYPE_LABELS,
   DocumentItemsSchema,
@@ -27,7 +29,7 @@ import {
 } from '@hte/shared'
 import type { CalculableDocument } from '@hte/shared'
 import type { Check, CustomerSnapshot, Document, DocumentItem, DocumentType, Offer, SiteSnapshot } from '@hte/shared'
-import { and, count, desc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, getTableColumns, gte, ilike, lte, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { documents } from '../db/schema/index.ts'
@@ -38,7 +40,7 @@ import { assertCustomerExists, customerSnapshot } from './customers.ts'
 import { ServiceError, notFound, parseOrThrow } from './errors.ts'
 import { deleteDocumentUploads, removeBlobs } from './files.ts'
 import { recordIssuedNumber, releaseReservation, reserveManualNumber, reserveNextNumber, usedNumbers } from './numbers.ts'
-import { forbidden, isAgent, requireAdmin } from './permissions.ts'
+import { forbidAgent, forbidden, isAgent, requireAdmin } from './permissions.ts'
 import { findSiteRow, siteSnapshot } from './sites.ts'
 import {
   ConvertInputSchema,
@@ -120,7 +122,7 @@ export function toStored(row: DocumentRow): StoredDocument {
   return { ...base, type: 'INVOICE', status, statusLabel: statusLabel({ type: 'INVOICE', status }) }
 }
 
-export function toSummary(row: DocumentRow): DocumentSummary {
+export function toSummary(row: DocumentRow, changedAfterIssue = false): DocumentSummary {
   const stored = toStored(row)
   return {
     id: stored.id,
@@ -142,9 +144,17 @@ export function toSummary(row: DocumentRow): DocumentSummary {
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
     issuedAt: stored.issuedAt,
+    changedAfterIssue,
   }
 }
 
+/**
+ * Issued, and its content was changed since it was issued the last time (audit `edit` newer than the last `issue`;
+ * entries from before the rename say `export`).
+ */
+const changedAfterIssueSql = sql<boolean>`("documents"."issued_at" is not null and exists (
+  select 1 from "audit_log" e where e.document_id = "documents"."id" and e.action = 'edit' and e.id > coalesce(
+    (select max(i.id) from "audit_log" i where i.document_id = "documents"."id" and i.action in ('issue', 'export')), 0)))`
 /** Domain document (shared `Document`) from a stored document. */
 export function toDomainDocument(stored: StoredDocument): Document {
   const { customerId: _c, siteId: _i, version: _v, createdBy: _b, statusLabel: _s, totals: _t, ...document } = stored
@@ -333,7 +343,7 @@ export async function listDocuments(ctx: Pick<ServiceContext, 'db'>, filter: Doc
   const where = conditions.length > 0 ? and(...conditions) : undefined
   const [rows, [total]] = await Promise.all([
     ctx.db
-      .select()
+      .select({ ...getTableColumns(documents), changedAfterIssue: changedAfterIssueSql })
       .from(documents)
       .where(where)
       .orderBy(desc(documents.date), desc(documents.number), desc(documents.createdAt))
@@ -341,7 +351,12 @@ export async function listDocuments(ctx: Pick<ServiceContext, 'db'>, filter: Doc
       .offset(f.offset),
     ctx.db.select({ value: count() }).from(documents).where(where),
   ])
-  return { items: rows.map(toSummary), total: total?.value ?? 0, limit: f.limit, offset: f.offset }
+  return {
+    items: rows.map(({ changedAfterIssue, ...row }) => toSummary(row, Boolean(changedAfterIssue))),
+    total: total?.value ?? 0,
+    limit: f.limit,
+    offset: f.offset,
+  }
 }
 
 // ---------- Writing ----------
@@ -515,8 +530,53 @@ function assertAgentMayChange(ctx: ServiceContext, row: DocumentRow, action: str
 function assertIssuedInvoiceChange(ctx: ServiceContext, row: DocumentRow, action: 'delete' | 'renumber', confirm: boolean | undefined): void {
   if (row.type !== 'INVOICE' || row.issuedAt === null) return
   const check = issuedInvoiceChangeCheck(action, row.number)
-  if (!confirm) throw new ServiceError('confirmation_required', check.message, { checks: [check], details: { documentId: row.id } })
+  if (!confirm) {
+    throw new ServiceError('confirmation_required', check.message, {
+      checks: [check],
+      details: { documentId: row.id, retryWith: { confirm: true } },
+    })
+  }
   requireAdmin(ctx, action === 'delete' ? 'Ausgestellte Rechnungen löschen' : 'Ausgestellte Rechnungen umnummerieren')
+}
+
+/** Fields of a document that are its content (printed or part of it); the status is not. */
+const CONTENT_FIELDS = [
+  'date',
+  'customer',
+  'site',
+  'subject',
+  'projectName',
+  'headline',
+  'headerText',
+  'footerText',
+  'vatRate',
+  'discountPercent',
+  'reverseCharge',
+  'servicePeriod',
+  'validUntil',
+  'items',
+] as const
+
+/** JSON with sorted keys (jsonb columns come back with their keys reordered). */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  )
+}
+
+/** Content fields that differ between two versions of a document (both normalized by the same schema). */
+function changedContent(before: Document, after: Document): string[] {
+  let normalized: Document = before
+  try {
+    normalized = validateDocument(before)
+  } catch {
+    // stored before a stricter rule – compare as stored
+  }
+  const a = normalized as unknown as Record<string, unknown>
+  const b = after as unknown as Record<string, unknown>
+  return CONTENT_FIELDS.filter((field) => stableJson(a[field] ?? null) !== stableJson(b[field] ?? null))
 }
 
 /**
@@ -556,6 +616,32 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
       ...(items ? { items: withItemIds(items) } : {}),
       updatedAt: now,
     })
+
+    // Issued documents: the status is free for everyone, the content only for admins (and logged).
+    const contentChanges = [
+      ...changedContent(current, document),
+      ...(customerIdChanged ? ['customerId'] : []),
+      ...(site.siteId !== row.siteId ? ['siteId'] : []),
+    ]
+    if (row.issuedAt !== null && (contentChanges.length > 0 || numberChanges)) {
+      forbidAgent(ctx, 'Ausgestellte Belege ändern')
+      if (actorOf(ctx).role !== 'admin') {
+        throw forbidden(
+          'Der Beleg wurde bereits ausgestellt – nur Administratoren dürfen ihn inhaltlich ändern. Den Status können alle setzen.',
+          { issued: true, fields: contentChanges },
+        )
+      }
+    }
+    if (row.issuedAt !== null && contentChanges.length > 0) {
+      await appendAudit(tx, ctx, {
+        action: 'edit',
+        documentId: id,
+        documentType: document.type,
+        number: data.number !== undefined ? data.number : row.number,
+        reason: reason ?? null,
+        details: { fields: contentChanges },
+      })
+    }
 
     let numberChange: NumberChange | undefined
     let nextNumber = row.number

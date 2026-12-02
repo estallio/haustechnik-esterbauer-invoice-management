@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { DocumentView } from '@/features/documents/DocumentView'
 import { workspaceStore } from '@/workspace/store'
 import { useTab } from '@/workspace/TabContext'
-import { EditorContext } from './context'
+import { EditorContext, EditorLiveContext } from './context'
 import { DocumentEditor } from './DocumentEditor'
 import { editorFor, useEditorState } from './editorStore'
 import type { EditorController } from './editorStore'
@@ -40,11 +40,19 @@ export function DocumentTab({ id }: { id: string }) {
 function EditorOrView({ editor }: { editor: EditorController }) {
   const issued = useEditorState(editor, (s) => s.base.issuedAt !== null)
   const unlocked = useEditorState(editor, (s) => s.unlocked)
-  const view = useLiveView(editor)
   if (issued && !unlocked) return <DocumentView id={editor.id} onUnlock={() => editor.setView({ unlocked: true })} />
   return (
-    <EditorContext.Provider value={view}>
-      <DocumentEditor />
+    <EditorContext.Provider value={editor}>
+      <LiveEditor editor={editor} />
     </EditorContext.Provider>
+  )
+}
+
+function LiveEditor({ editor }: { editor: EditorController }) {
+  const live = useLiveView(editor)
+  return (
+    <EditorLiveContext.Provider value={live}>
+      <DocumentEditor />
+    </EditorLiveContext.Provider>
   )
 }

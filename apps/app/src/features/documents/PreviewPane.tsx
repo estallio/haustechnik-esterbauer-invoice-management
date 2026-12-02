@@ -51,6 +51,10 @@ function Preview({ id, version, pending }: { id: string; version: number; pendin
   }, [pdf.data])
 
   const unreachable = isApiError(pdf.error) && (pdf.error.status === 502 || pdf.error.status === 503 || pdf.error.status === 504)
+  useEffect(() => {
+    // Development hint only in the console, never in the UI.
+    if (unreachable && import.meta.env.DEV) console.info('PDF-Dienst nicht erreichbar – Entwicklung: PORT=3301 pnpm --filter @hte/pdf dev')
+  }, [unreachable])
   const updating = pending || settled !== version || pdf.isFetching
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-muted-bg">
@@ -79,7 +83,7 @@ function Preview({ id, version, pending }: { id: string; version: number; pendin
             <b>{unreachable ? 'Der PDF-Dienst ist nicht erreichbar.' : 'Die Vorschau konnte nicht erstellt werden.'}</b>
             <span>
               {unreachable
-                ? 'Bearbeiten und Speichern funktionieren weiter. Für Vorschau und Ausstellen den PDF-Dienst starten (Entwicklung: PORT=3301 pnpm --filter @hte/pdf dev).'
+                ? 'Bearbeiten und Speichern funktionieren weiter. Vorschau und Ausstellen sind wieder möglich, sobald der PDF-Dienst läuft – bitte später erneut versuchen oder die Administration verständigen.'
                 : errorMessage(pdf.error)}
             </span>
           </div>

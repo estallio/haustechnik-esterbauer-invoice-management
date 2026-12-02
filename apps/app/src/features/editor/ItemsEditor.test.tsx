@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { qk } from '@/api/queries'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { EditorContext } from './context'
+import { EditorContext, EditorLiveContext, useEditor } from './context'
 import { EditorController } from './editorStore'
 import { result, storedDocument } from './fixtures'
 import { ItemsEditor } from './ItemsEditor'
@@ -42,12 +42,20 @@ const items: DocumentItem[] = [
 /** Text as rendered (the money format uses a non-breaking space before €). */
 const money = (cents: number, options?: { sign?: boolean }) => formatMoney(cents, options).replace(/\u00a0/g, ' ')
 
-function View({ editor }: { editor: EditorController }) {
-  const view = useLiveView(editor)
+function Live() {
+  const editor = useEditor()
   return (
-    <EditorContext.Provider value={view}>
+    <EditorLiveContext.Provider value={useLiveView(editor)}>
       <ItemsEditor />
       <TotalsBar readOnly={false} />
+    </EditorLiveContext.Provider>
+  )
+}
+
+function View({ editor }: { editor: EditorController }) {
+  return (
+    <EditorContext.Provider value={editor}>
+      <Live />
     </EditorContext.Provider>
   )
 }

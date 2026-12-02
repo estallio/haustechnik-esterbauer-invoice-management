@@ -119,3 +119,47 @@ describe('EditorController', () => {
     expect(editor.state.error).toBeNull()
   })
 })
+
+describe('EditorController: newer versions from elsewhere', () => {
+  it('never moves `base` under local changes – the save reports a conflict instead of overwriting the other change', async () => {
+    // Reviewer's scenario: I type in the intro, a colleague saves subject and closing text, the list/query cache hands
+    // the newer version to the open editor, then my autosave runs.
+    const { editor, patch, changeOnServer, server } = setup()
+    editor.edit((d) => ({ ...d, headerText: 'Meine Einleitung' }), { key: 'headerText' })
+    changeOnServer({ subject: 'Betreff von Kollegin', footerText: 'Schlusstext von Kollegin' })
+    editor.adopt(result(server()))
+    expect(editor.state.base.version).toBe(1)
+    expect(editor.state.draft.headerText).toBe('Meine Einleitung')
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(patch).toHaveBeenCalledTimes(1)
+    expect(patch.mock.calls[0]![1]).toEqual({ headerText: 'Meine Einleitung', version: 1 })
+    expect(editor.state.error?.kind).toBe('conflict')
+    expect(server()).toMatchObject({ subject: 'Betreff von Kollegin', footerText: 'Schlusstext von Kollegin', version: 2 })
+    expect(server().headerText).not.toBe('Meine Einleitung')
+    // „Überschreiben“ keeps both: my field on top of the newer version.
+    await editor.overwrite()
+    expect(server()).toMatchObject({
+      subject: 'Betreff von Kollegin',
+      footerText: 'Schlusstext von Kollegin',
+      headerText: 'Meine Einleitung',
+    })
+  })
+
+  it('takes a newer version over when there are no local changes', () => {
+    const { editor, changeOnServer, server } = setup()
+    changeOnServer({ status: 'SENT' })
+    editor.adopt(result(server()))
+    expect(editor.state).toMatchObject({ dirty: false, base: { version: 2, status: 'SENT' }, draft: { status: 'SENT' } })
+  })
+
+  it('ignores a newer version while a save is running or failed', async () => {
+    const { editor, patch, changeOnServer, server } = setup()
+    patch.mockRejectedValueOnce(new ApiError(0, { error: 'network_error', message: 'offline' }))
+    editor.edit((d) => ({ ...d, subject: 'X' }))
+    await editor.save()
+    expect(editor.state.error?.kind).toBe('failed')
+    changeOnServer({ projectName: 'anderswo' })
+    editor.adopt(result(server()))
+    expect(editor.state.base.version).toBe(1)
+  })
+})

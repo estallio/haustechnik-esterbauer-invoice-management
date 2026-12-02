@@ -43,8 +43,9 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   Passwort wird verdeckt abgefragt, per `--password-stdin` oder `HTE_USER_PASSWORD` übergeben (nie als Argument).
   `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers.
 - **Rollen** `admin` / `user` (Spalte `user.role`, nie per Anfrage setzbar). Nur Administratoren dürfen Firmendaten,
-  Nummernkreise und App-Einstellungen ändern, Altdaten importieren sowie ausgestellte Rechnungen löschen oder
-  umnummerieren (mit Bestätigung). Sonst 403 `forbidden`. `GET /api/me` liefert `role` und `authMethod`.
+  Nummernkreise und App-Einstellungen ändern, Altdaten importieren, den **Inhalt ausgestellter Belege** ändern sowie
+  ausgestellte Rechnungen löschen oder umnummerieren (mit Bestätigung). Sonst 403 `forbidden`. Den **Status** setzen
+  alle (auch bei ausgestellten Belegen). `GET /api/me` liefert `role` und `authMethod`.
 - **API-Schlüssel** (`@better-auth/api-key`) für Agents: angemeldet `POST /api/auth/api-key/create` mit
   `{ "name": "Claude" }` → `{ key: "hte_…" }` (nur einmal sichtbar; Liste/Löschen unter `/api/auth/api-key/*`). Senden
   als `x-api-key: hte_…` oder `Authorization: Bearer hte_…`. Jeder Schlüssel hat den Scope `agent` und unterliegt auf
@@ -79,8 +80,11 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   `DELETE …?confirm=true&reason=…`) und als Administrator; ohne Bestätigung 409 `confirmation_required` mit der
   Fehler-Prüfung `ISSUED_INVOICE_DELETE`/`ISSUED_INVOICE_RENUMBER` (Empfehlung: stornieren + Gutschrift). Die alte
   Nummer bleibt gesperrt (`NUMBER_RETIRED`).
+- **Ausgestellte Belege inhaltlich ändern** (alles außer dem Status) dürfen nur Administratoren; die Änderung wird als
+  `edit` protokolliert (geänderte Felder, optional `reason`). Die Liste meldet `changedAfterIssue: true` („nach
+  Ausstellung geändert“), bis der Beleg erneut ausgestellt wird – das fixierte PDF bleibt unverändert.
 - **Protokoll** (`audit_log`, nur anfügen – UPDATE/DELETE/TRUNCATE lehnt ein Trigger ab): Ausstellen (`issue`, mit
-  Datei-ID und SHA-256 des PDFs), Umnummerieren und Löschen ausgestellter Belege (mit Begründung, Benutzer,
+  Datei-ID und SHA-256 des PDFs), inhaltliche Änderungen (`edit`), Umnummerieren und Löschen ausgestellter Belege (mit Begründung, Benutzer,
   Agent/Mensch; beim Löschen eine Kopie des Belegs für die Aufbewahrung), importierte Nummern. Einträge von vor der
   Umbenennung heißen `export`.
 - **Agent-Regeln** (MCP-Tools immer, REST mit API-Schlüssel): nur Entwürfe anlegen (Status `DRAFT`, Nummern vom System);

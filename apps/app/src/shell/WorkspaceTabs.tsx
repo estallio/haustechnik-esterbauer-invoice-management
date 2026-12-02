@@ -4,6 +4,7 @@ import type { DragEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { closeTabSafely } from '@/features/editor/editorStore'
 import { cn } from '@/lib/utils'
 import { HOME_TAB_ID, useWorkspace, workspaceStore } from '@/workspace/store'
 import type { WorkspaceTab } from '@/workspace/store'
@@ -33,7 +34,9 @@ export function WorkspaceTabs() {
   const activeTabId = useWorkspace((s) => s.activeTabId)
   const layout = useWorkspace((s) => s.layout)
   const splitTabIds = useWorkspace((s) => s.splitTabIds)
-  const { focusTab, closeTab, closeOtherTabs, moveTab, setSplit, toggleSplit } = workspaceStore.getState()
+  const { focusTab, closeOtherTabs, moveTab, setSplit, toggleSplit } = workspaceStore.getState()
+  // Unsaved changes are saved first; the tab stays open if that fails.
+  const closeTab = (id: string) => void closeTabSafely(id)
   const [dragId, setDragId] = useState<string | null>(null)
   const contextOpen = useUi((s) => s.contextOpen)
   const setContextOpen = useUi((s) => s.setContextOpen)

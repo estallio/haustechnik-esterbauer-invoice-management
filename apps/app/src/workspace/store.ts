@@ -26,7 +26,18 @@ export type WorkspaceLayout = 'single' | 'split'
 export interface WorkspaceNotice {
   message: string
   tabIds: string[]
-  undo: Snapshot | null
+  undo: AssistantChange | null
+}
+
+/** What „Rückgängig“ undoes: only the assistant's own change, not what the user did in the tabs meanwhile. */
+export interface AssistantChange {
+  /** Tabs the assistant opened (closed again if they have no unsaved changes). */
+  created: string[]
+  /** The home tab before, if the assistant showed a list in it. */
+  home: WorkspaceTab | null
+  activeTabId: string
+  layout: WorkspaceLayout
+  splitTabIds: string[]
 }
 
 interface Snapshot {
@@ -280,6 +291,7 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         const openedBy = opts.openedBy ?? 'user'
         const list = openedBy === 'assistant' ? targets.slice(0, MAX_TABS_PER_CALL) : targets
         const before = snapshot()
+        const existing = new Set(before.tabs.map((t) => t.id))
         const ids: string[] = []
         set((state) => {
           let current: WorkspaceState = state
@@ -304,7 +316,13 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
                 ? `Vom Assistenten geöffnet: ${count} Tabs nebeneinander`
                 : `Vom Assistenten geöffnet: ${count === 1 ? '1 Tab' : `${count} Tabs`}`,
               tabIds: ids,
-              undo: before,
+              undo: {
+                created: ids.filter((id) => !existing.has(id)),
+                home: ids.includes(HOME_TAB_ID) ? (before.tabs.find((t) => t.id === HOME_TAB_ID) ?? null) : null,
+                activeTabId: before.activeTabId,
+                layout: before.layout,
+                splitTabIds: before.splitTabIds,
+              },
             }
           }
           return patch
@@ -426,11 +444,27 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       undoNotice() {
         const notice = get().notice
         if (!notice) return
-        if (notice.undo) {
-          const { tabs, activeTabId, layout, splitTabIds } = notice.undo
-          // Back to the tabs as they were before the assistant's action.
-          set(() => ({ tabs, activeTabId, layout, splitTabIds, notice: null }))
-        } else set(() => ({ notice: null }))
+        const change = notice.undo
+        if (!change) return set(() => ({ notice: null }))
+        set((state) => {
+          // Close the tabs the assistant opened (never ones with unsaved changes), give the home tab its list back if
+          // the user hasn't navigated it since, restore focus and layout. Everything else the user did stays.
+          const closable = new Set(change.created.filter((id) => state.tabs.some((t) => t.id === id && !t.dirty)))
+          const patch = withoutTabs(state, closable)
+          let tabs = patch.tabs ?? state.tabs
+          const home = tabs.find((t) => t.id === HOME_TAB_ID)
+          if (change.home && home?.openedBy === 'assistant') tabs = tabs.map((t) => (t.id === HOME_TAB_ID ? change.home! : t))
+          const exists = (id: string) => tabs.some((t) => t.id === id)
+          const split = change.layout === 'split' && change.splitTabIds.length === 2 && change.splitTabIds.every(exists)
+          return {
+            ...patch,
+            tabs,
+            activeTabId: exists(change.activeTabId) ? change.activeTabId : (patch.activeTabId ?? HOME_TAB_ID),
+            layout: split ? 'split' : 'single',
+            splitTabIds: split ? change.splitTabIds : [],
+            notice: null,
+          }
+        })
       },
 
       dismissNotice() {
@@ -492,18 +526,21 @@ export function useWorkspace<T>(selector: (state: Workspace) => T): T {
 export const selectActiveTab = (state: WorkspaceState): WorkspaceTab => state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0]!
 
 /**
- * Facade for the assistant (UI tools `navigate`, `open_tabs`, `focus_tab`, `close_tabs`) and other non-React code.
- * Tabs opened here are marked `openedBy: 'assistant'` unless stated otherwise.
+ * Facade for the assistant (UI tools `navigate`, `open_tabs`, `focus_tab`, `close_tabs`). Targets come from the model,
+ * so they are validated (`AppTargetSchema`, throws a ZodError for an invalid target). Tabs opened here are marked
+ * `openedBy: 'assistant'` unless stated otherwise; the assistant can only close its own tabs, never ones with unsaved
+ * changes.
  */
 export const workspace = {
   openTab: (target: AppTarget, options: OpenOptions = {}) =>
-    workspaceStore.getState().openTab(target, { openedBy: 'assistant', ...options }),
+    workspaceStore.getState().openTab(AppTargetSchema.parse(target), { openedBy: 'assistant', ...options }),
   openTabs: (targets: AppTarget[], layout?: WorkspaceLayout) =>
-    workspaceStore.getState().openTabs(targets, { openedBy: 'assistant', layout }),
+    workspaceStore.getState().openTabs(z.array(AppTargetSchema).parse(targets), { openedBy: 'assistant', layout }),
   navigate: (target: AppTarget, options: OpenOptions = {}) =>
-    workspaceStore.getState().navigate(target, { openedBy: 'assistant', ...options }),
+    workspaceStore.getState().navigate(AppTargetSchema.parse(target), { openedBy: 'assistant', ...options }),
   focusTab: (id: string) => workspaceStore.getState().focusTab(id),
-  closeTab: (id: string) => workspaceStore.getState().closeTab(id),
+  /** Only tabs the assistant opened and without unsaved changes. */
+  closeTab: (id: string) => workspaceStore.getState().closeTabs([id], { onlyAssistant: true }).length > 0,
   closeTabs: (ids: string[]) => workspaceStore.getState().closeTabs(ids, { onlyAssistant: true }),
   /** What the assistant needs to understand „dieses Angebot“ (sent with every chat request, not stored). */
   activeView: () => {

@@ -16,8 +16,9 @@ import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
 import { workspaceStore } from '@/workspace/store'
 import { DEFAULT_MARKUP_PERCENT, articleLine, insertLine, setLine } from './commands'
-import { useEditorView } from './context'
+import { useEditor } from './context'
 import { useEditorState } from './editorStore'
+import { peekLive } from './live'
 import { findItem, shortPos } from './model'
 import type { LineFields } from './model'
 
@@ -38,8 +39,8 @@ async function ownLine(hit: Hit): Promise<Partial<LineFields>> {
 }
 
 export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: 'position' | 'alternative'; readOnly: boolean }) {
-  const { editor, positions } = useEditorView()
-  const focusId = useEditorState(editor, (s) => s.focusId)
+  const editor = useEditor()
+  const focus = useEditorState(editor, (s) => s.focusId === line.id)
   const input = useRef<HTMLInputElement>(null)
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
@@ -74,11 +75,11 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
 
   useEffect(() => setActive(0), [q])
   useEffect(() => {
-    if (focusId === line.id) {
+    if (focus) {
       input.current?.focus()
       editor.focused()
     }
-  }, [focusId, line.id, editor])
+  }, [focus, editor])
 
   const pick = async (option: Option, asAlternative: boolean) => {
     setDismissed(true)
@@ -110,7 +111,7 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
   }
 
   const aboveId = open ? previousPositionId(editor.state.draft.items, line.id) : null
-  const above = aboveId ? `Pos. ${shortPos(positions.get(aboveId)?.pos)}` : null
+  const above = aboveId ? `Pos. ${shortPos(peekLive(editor)?.positions.get(aboveId)?.pos)}` : null
 
   return (
     <Popover open={open}>

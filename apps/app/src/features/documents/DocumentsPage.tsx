@@ -269,9 +269,9 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
               </button>
             </span>
           )}
-          <button type="button" className="cmd" disabled={targetDocs.length === 0} onClick={() => open(targetDocs)}>
+          <button type="button" className="cmd" title="Öffnen" disabled={targetDocs.length === 0} onClick={() => open(targetDocs)}>
             <Pencil />
-            Öffnen
+            <span className="cl">Öffnen</span>
           </button>
           <button
             type="button"
@@ -294,11 +294,12 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
           <button
             type="button"
             className="cmd"
+            title="Rechnung erstellen"
             disabled={!single || single.type !== 'OFFER' || actions.busy}
             onClick={() => single && void actions.createInvoice(single)}
           >
             <ArrowRightToLine />
-            Rechnung erstellen
+            <span className="cl">Rechnung erstellen</span>
           </button>
           <span className="v" />
           <DropdownMenu>
@@ -341,7 +342,7 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
             </DropdownMenuContent>
           </DropdownMenu>
           <span className="flex-1" />
-          <label className="srch mr-1.5 h-[30px] max-w-[260px] min-w-[120px] flex-[0_1_200px]">
+          <label className="srch mr-1.5 h-[30px] max-w-[260px] min-w-[120px] flex-[1_1_150px]">
             <Search className="size-4 flex-none" aria-hidden="true" />
             <input
               type="search"
@@ -352,9 +353,15 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <button type="button" className="cmd danger" disabled={targetDocs.length === 0} onClick={() => setToDelete(targetDocs)}>
+          <button
+            type="button"
+            className="cmd danger"
+            title="Löschen"
+            disabled={targetDocs.length === 0}
+            onClick={() => setToDelete(targetDocs)}
+          >
             <Trash2 />
-            Löschen
+            <span className="cl">Löschen</span>
           </button>
         </div>
       </div>
@@ -504,6 +511,11 @@ function DocumentRow({
           <td className="num">{formatMoney(doc.totals.netCents)}</td>
           <td>
             <DocumentStatus doc={doc} />
+            {doc.changedAfterIssue && (
+              <div className="sub text-warn" title="Inhalt nach dem Ausstellen geändert – das ausgestellte PDF zeigt den früheren Stand.">
+                nach Ausstellung geändert
+              </div>
+            )}
           </td>
         </tr>
       </ContextMenuTrigger>

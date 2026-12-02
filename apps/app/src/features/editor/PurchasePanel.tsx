@@ -8,13 +8,13 @@ import { Button } from '@/components/ui/button'
 import { formatMoney, today } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { setLine } from './commands'
-import { useEditorView } from './context'
+import { useEditor } from './context'
 import { moneyField, optionalMoneyField, optionalPercentField, ParsedField } from './fields'
 import { withPurchase } from './model'
 import type { LineFields } from './model'
 
 export function PurchasePanel({ line }: { line: Alternative }) {
-  const { editor } = useEditorView()
+  const editor = useEditor()
   const source = line.priceSource ?? null
   const purchase = source?.purchasePriceCents ?? null
   const markup = source?.markupPercent ?? null

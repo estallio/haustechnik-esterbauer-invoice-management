@@ -12,6 +12,21 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+    build: {
+      rolldownOptions: {
+        output: {
+          // Libraries in their own chunks (cached across app updates; keeps every chunk under Vite's 500 kB warning).
+          codeSplitting: {
+            groups: [
+              { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'tanstack', test: /node_modules[\\/]@tanstack[\\/]/ },
+              { name: 'radix', test: /node_modules[\\/](@radix-ui|radix-ui|@floating-ui|cmdk)[\\/]/ },
+              { name: 'zod', test: /node_modules[\\/]zod[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     server: {
       port: Number(env.HTE_APP_PORT || 5173),
       strictPort: true,

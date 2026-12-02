@@ -14,6 +14,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { forgetEditors } from '@/features/editor/editorStore'
 import { documentName, shortName } from '@/lib/format'
 import { workspaceStore } from '@/workspace/store'
 import { openConvertDialog } from './convert'
@@ -79,6 +80,7 @@ export function DeleteDocumentsDialog({
     setIssued(null)
     setDeleted([])
     if (ids.length > 0) {
+      forgetEditors(ids)
       const tabs = workspaceStore.getState().tabs.filter((t) => t.target.page === 'document' && ids.includes(t.target.id))
       workspaceStore.getState().closeTabs(tabs.map((t) => t.id))
     }

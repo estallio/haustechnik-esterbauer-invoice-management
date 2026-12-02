@@ -106,7 +106,7 @@ export async function customerOverview(ctx: Pick<ServiceContext, 'db'>, customer
     ctx.db.select().from(documents).where(eq(documents.customerId, customerId)).orderBy(desc(documents.updatedAt), desc(documents.id)),
     ctx.db.select({ value: count() }).from(files).where(eq(files.customerId, customerId)),
   ])
-  const summaries = rows.map(toSummary)
+  const summaries = rows.map((row) => toSummary(row))
   const counts = (type: 'OFFER' | 'INVOICE') => {
     const ofType = summaries.filter((doc) => doc.type === type)
     const byStatus: Record<string, number> = {}

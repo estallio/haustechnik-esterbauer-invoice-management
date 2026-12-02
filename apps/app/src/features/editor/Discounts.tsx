@@ -149,9 +149,9 @@ export function LineDiscountButton({ lineId, readOnly }: { lineId: string | null
   return (
     <Popover open={open && line !== null} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className="cmd" disabled={!line || readOnly} aria-pressed={Boolean(line?.discountPercent)}>
+        <button type="button" className="cmd" title="Rabatt" disabled={!line || readOnly} aria-pressed={Boolean(line?.discountPercent)}>
           <Percent />
-          {line?.discountPercent ? `Rabatt ${formatPercent(line.discountPercent)} %` : 'Rabatt'}
+          <span className="cl">{line?.discountPercent ? `Rabatt ${formatPercent(line.discountPercent)} %` : 'Rabatt'}</span>
         </button>
       </PopoverTrigger>
       {line && amounts && (

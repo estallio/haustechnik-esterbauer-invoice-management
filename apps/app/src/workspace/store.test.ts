@@ -8,6 +8,8 @@ import {
   restoreWorkspace,
   safeStorage,
   selectActiveTab,
+  workspace,
+  workspaceStore,
 } from './store'
 import type { AppTarget } from './targets'
 
@@ -206,5 +208,60 @@ describe('persistence', () => {
     } finally {
       Storage.prototype.setItem = original
     }
+  })
+})
+
+describe('assistant facade', () => {
+  const ws = () => workspaceStore.getState()
+  beforeEach(() => ws().reset())
+
+  it('validates targets from the model (invalid ones throw, nothing changes)', () => {
+    expect(() => workspace.openTab({ page: 'document' } as unknown as AppTarget)).toThrow()
+    expect(() => workspace.openTab({ page: 'nonsense', id: 'x' } as unknown as AppTarget)).toThrow()
+    expect(() => workspace.openTabs([doc('a'), { page: 'customer' } as unknown as AppTarget])).toThrow()
+    expect(() => workspace.navigate({ page: 'documents', filter: { view: 'bogus' } } as unknown as AppTarget)).toThrow()
+    expect(ws().tabs).toHaveLength(1)
+    expect(workspace.openTab(doc('a'))).not.toBe(HOME_TAB_ID)
+  })
+
+  it('closes only tabs the assistant opened, never ones with unsaved changes', () => {
+    const user = ws().openTab(doc('u'))
+    const [clean, dirty] = workspace.openTabs([doc('x'), doc('y')])
+    ws().setDirty(dirty!, true)
+    expect(workspace.closeTab(user)).toBe(false)
+    expect(workspace.closeTab(dirty!)).toBe(false)
+    expect(workspace.closeTab(clean!)).toBe(true)
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, user, dirty])
+  })
+
+  it('„Rückgängig“ undoes only the assistant’s change, not what the user did meanwhile', () => {
+    const a = ws().openTab(doc('a'), { title: 'Angebot A' })
+    workspace.openTabs([doc('x'), doc('y'), doc('z')], 'split')
+    const [x, y, z] = ws()
+      .tabs.filter((t) => t.openedBy === 'assistant')
+      .map((t) => t.id)
+    // Meanwhile the user renames a tab, opens another one and starts editing one of the assistant's tabs.
+    ws().setTitle(a, 'Angebot A (geändert)')
+    const b = ws().openTab(doc('b'), { background: true })
+    ws().setDirty(z!, true)
+    ws().undoNotice()
+    expect(
+      ws()
+        .tabs.map((t) => t.id)
+        .sort(),
+    ).toEqual([HOME_TAB_ID, a, z, b].sort())
+    expect(ws().tabs.find((t) => t.id === a)?.title).toBe('Angebot A (geändert)')
+    expect(ws().activeTabId).toBe(a)
+    expect(ws().layout).toBe('single')
+    expect([x, y].some((id) => ws().tabs.some((t) => t.id === id))).toBe(false)
+    expect(ws().notice).toBeNull()
+  })
+
+  it('„Rückgängig“ gives the home tab its list back', () => {
+    ws().openTab({ page: 'customers', q: 'huber' })
+    workspace.navigate({ page: 'documents', filter: { view: 'open-invoices' } })
+    workspace.openTabs([{ page: 'documents', filter: { view: 'drafts' } }])
+    ws().undoNotice()
+    expect(ws().tabs[0]?.target).toMatchObject({ page: 'documents', filter: { view: 'open-invoices' } })
   })
 })

@@ -70,6 +70,8 @@ workspace.openTab({ page: 'customer', id, tab: 'sites' })            // openedBy
 workspace.openTabs([{ page: 'document', id: a }, { page: 'document', id: b }], 'split')  // Hinweis + Rückgängig
 workspace.navigate({ page: 'documents', filter: { view: 'open-invoices', q: 'huber' } })
 workspace.focusTab(tabId); workspace.closeTabs(ids)                    // schließt nur saubere Assistenten-Tabs
+// Ziele werden mit AppTargetSchema geprüft (ungültig → ZodError); „Rückgängig“ im Hinweis schließt nur die vom
+// Assistenten geöffneten (sauberen) Tabs und stellt aktiven Tab/Layout wieder her
 workspace.activeView()                                                 // aktiver Tab, offene Tabs, Layout
 ```
 
@@ -78,15 +80,23 @@ anlegen“, Standort, Betreff, Datum, Gültig bis, Leistungszeitraum als Datum, 
 Angaben“ Projekt, Überschrift, USt., Nummer), Einleitung/Schlusstext, Gruppen (zuklappbar, Gruppensumme), Positionen mit
 Zusatztext, Alternativen (gestrichelt, Mehr-/Minderpreis, nicht in der Summe), Rabatte je Position und auf den Beleg,
 Summenleiste. Drag & Drop mit dnd-kit (Positionen auch zwischen Gruppen, Gruppen als Block, Alternativen innerhalb ihrer
-Position), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
+Position; Ziel = Zeile unter dem Mauszeiger, Zeilen bleiben stehen, eine Linie zeigt die Zielstelle), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
 Ohne Gruppen ist der Beleg eine einfache Liste („In Gruppen umwandeln“ = `groupItems`).
 
 - **Speichern:** automatisch 1,5 s nach der letzten Änderung (oder Strg S) per `PATCH` mit `version`. Der Editorzustand
-  liegt außerhalb von React (je Beleg ein Controller), Tabwechsel verlieren nichts; der Tab zeigt „ungespeichert“, beim
-  Schließen wird gespeichert. 409 (Version veraltet) → Dialog „Neu laden“ / „Überschreiben“ (meine geänderten Felder über
-  die neuere Fassung); Umnummerieren ausgestellter Rechnungen → Bestätigungsdialog (nur Admins).
-- **Prüfungen** laufen live (`runChecks` auf dem Entwurf; Nummernprüfungen vom letzten Speichern), markieren Feld/Zeile
-  über `path` und springen per Klick im Kontextbereich dorthin.
+  liegt außerhalb von React (je Beleg ein Controller), Tabwechsel verlieren nichts; der Tab zeigt „ungespeichert“. Beim
+  **Schließen** wird erst gespeichert (abgewartet); scheitert das (offline, Sitzung abgelaufen, Konflikt), bleibt der Tab
+  offen – Hinweis mit „Erneut versuchen“ / „Verwerfen“. Wird ein Tab während des Speicherns wieder geöffnet, ist es
+  derselbe Editor. Nach erneuter Anmeldung (gleicher Benutzer) wird Fehlgeschlagenes automatisch gespeichert. Eine neuere
+  Fassung von woanders wird nur ohne lokale Änderungen übernommen; sonst meldet das Speichern 409 (Version veraltet) →
+  Dialog „Neu laden“ / „Überschreiben“ (meine geänderten Felder über die neuere Fassung); Umnummerieren ausgestellter
+  Rechnungen → Bestätigungsdialog (nur Admins).
+- **Prüfungen** laufen live (`runChecks` auf dem Entwurf, verzögert per `useDeferredValue`; Nummernprüfungen vom letzten
+  Speichern), markieren Feld/Zeile über `path` und springen per Klick im Kontextbereich dorthin.
+- **Zahlenfelder** übernehmen jede gültige Eingabe sofort; Rückgängig mit Fokus im Feld zeigt den wiederhergestellten
+  Wert; ungültige Eingaben (`1e3`, negativer Rabatt) werden beim Verlassen verworfen und gemeldet.
+- **Leistung:** Zeilen sind memoisiert und bekommen ihren Teil der Live-Werte als Props (Kontext geteilt in stabilen
+  Controller `useEditor()` und Live-Werte `useEditorLive()`); bei 100 Positionen ≈ 1 Frame je Tastendruck.
 - **Einkauf (intern):** „Einkauf“ blendet EK, Lieferant/Artikelnummer und Aufschlag ein; Vorschlag per
   `suggestSalesPrice`, „Übernehmen“ setzt den Einzelpreis; Verkauf unter Einkauf = Warnung `BELOW_PURCHASE_PRICE`.
 - **Katalogsuche in der Zeile:** In einer neuen Zeile (ohne Preis) sucht die Bezeichnung gleichzeitig in den Katalogen
@@ -101,6 +111,6 @@ Ohne Gruppen ist der Beleg eine einfache Liste („In Gruppen umwandeln“ = `gr
 - Seiten werden bei Bedarf geladen (`React.lazy` je Seite, Login per `lazyRouteComponent`); der Editor mit dnd-kit ist
   ein eigener Chunk.
 
-**Regeln.** Keine Pointer-/Hand-Cursor (globale Regel in `src/styles.css`, gewinnt gegen jede `cursor-pointer`-Klasse;
-Textfelder behalten den Text-Cursor). Geldbeträge, Summen, Daten, Einheiten und Positionsnummern kommen aus
+**Regeln.** Keine Pointer-/Hand-Cursor (Regel in `src/styles.css`: Basis-Layer setzt den Pfeil, `cursor-pointer`-Klassen,
+Inline-Styles und Bibliotheks-CSS werden überschrieben; `text`, `not-allowed`, `grab` bleiben erlaubt). Geldbeträge, Summen, Daten, Einheiten und Positionsnummern kommen aus
 `@hte/shared` – die App rechnet nichts selbst (Ausnahme: Summe der markierten Belege = Addition von Cent-Beträgen).

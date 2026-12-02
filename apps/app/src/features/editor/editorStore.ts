@@ -3,13 +3,14 @@
 // unsaved changes and autosave keeps running for tabs that are not shown.
 import type { QueryClient } from '@tanstack/react-query'
 import { useStore } from 'zustand'
+import { toast } from 'sonner'
 import { createStore } from 'zustand/vanilla'
 import type { StoreApi } from 'zustand/vanilla'
 import { api, isApiError } from '@/api/client'
 import { qk } from '@/api/queries'
-import type { Check, DocumentResult, DocumentUpdateInput, StoredDocument } from '@/api/types'
+import type { Check, DocumentResult, DocumentUpdateInput, Me, StoredDocument } from '@/api/types'
 import { errorMessage } from '@/lib/errors'
-import { workspaceStore } from '@/workspace/store'
+import { HOME_TAB_ID, workspaceStore } from '@/workspace/store'
 import { draftPatch, toDraft } from './model'
 import type { Draft } from './model'
 
@@ -232,11 +233,29 @@ export class EditorController {
     return ok && !this.state.dirty
   }
 
-  /** Saves pending changes immediately (before issuing, converting, closing the tab). */
+  /**
+   * Saves pending changes immediately (before issuing, converting, closing the tab). Returns false if they could not be
+   * saved – also while a conflict or a confirmation is open (that needs a decision in the editor, not another try).
+   */
   async flush(): Promise<boolean> {
     if (this.inFlight) await this.inFlight
     if (!this.state.dirty) return true
+    const kind = this.state.error?.kind
+    if (kind === 'conflict' || kind === 'confirm') return false
     return this.save()
+  }
+
+  /** Unsaved, saving or not saved because of an error. */
+  get pending(): boolean {
+    const s = this.state
+    return s.dirty || s.saving || s.error !== null
+  }
+
+  /** Throws the local changes away (closing a tab with „Verwerfen“). */
+  discard(): void {
+    this.clearTimer()
+    const s = this.state
+    this.set({ draft: toDraft(s.base), dirty: false, error: null, past: [], future: [] })
   }
 
   /** Conflict: discard the local changes and load the latest version (undo brings them back). */
@@ -280,14 +299,16 @@ export class EditorController {
     return true
   }
 
-  /** A newer version from elsewhere (issue, status change in the list): taken over if there are no local changes. */
+  /**
+   * A newer version from elsewhere (issue, status change in the list): taken over only if there are no local changes.
+   * With local changes `base` stays where it is – the next save then fails with a version conflict and the conflict
+   * dialog lets the user decide. (Moving `base` forward would make the next PATCH silently overwrite the other
+   * change with the stale values of the draft.)
+   */
   adopt(result: DocumentResult): void {
     const s = this.state
     if (result.document.version < s.base.version) return
-    if (s.dirty || s.saving) {
-      if (result.document.version > s.base.version) this.set({ base: result.document, dirty: isDirty(result.document, s.draft) })
-      return
-    }
+    if (s.dirty || s.saving || s.error !== null) return
     this.set({ base: result.document, draft: toDraft(result.document), dirty: false, serverChecks: result.checks })
   }
 
@@ -304,6 +325,11 @@ export function useEditorState<T>(editor: EditorController, selector: (state: Ed
 // ---------- Registry ----------
 
 const editors = new Map<string, EditorController>()
+/**
+ * Editors of closed tabs that are still saving (or could not save). Reopening the document takes the same editor back
+ * (no stale copy, no conflict with its own save); once saved they are forgotten.
+ */
+const closing = new Map<string, EditorController>()
 let queryClient: QueryClient | null = null
 const listeners = new Set<() => void>()
 
@@ -323,22 +349,66 @@ function defaultDeps(): EditorDeps {
   }
 }
 
+const openDocumentIds = () =>
+  new Set(
+    workspaceStore
+      .getState()
+      .tabs.filter((t) => t.target.page === 'document')
+      .map((t) => (t.target as { id: string }).id),
+  )
+
+/** Editors of tabs that were closed without the tab bar (assistant, other code): save in the background. */
+function releaseClosedEditors(): void {
+  const open = openDocumentIds()
+  for (const [id, editor] of editors) {
+    if (open.has(id)) continue
+    editors.delete(id)
+    closing.set(id, editor)
+    notify()
+    void editor.flush().then((saved) => forgetIfSaved(editor, saved))
+  }
+}
+
+/**
+ * A closed tab's editor is forgotten once saved; not saved, it is kept (reopening brings the changes back, the browser
+ * warns before leaving).
+ */
+function forgetIfSaved(editor: EditorController, saved: boolean): void {
+  if (!saved || closing.get(editor.id) !== editor) return // not saved, or reopened meanwhile
+  closing.delete(editor.id)
+  editor.dispose()
+}
+
+/** Editors of open tabs and of closed tabs that are not saved yet. */
+const allEditors = () => [...editors.values(), ...closing.values()]
+
+/** Saves again what failed (e.g. after signing in again). */
+export function retryFailedSaves(): void {
+  for (const editor of allEditors()) {
+    if (editor.state.dirty && editor.state.error?.kind === 'failed') void editor.save().then((saved) => forgetIfSaved(editor, saved))
+  }
+}
+
 /** Called once at startup: query cache for saved documents, tab „dirty“ markers, cleanup of closed tabs. */
 export function configureEditors(client: QueryClient): void {
   queryClient = client
-  workspaceStore.subscribe((state) => {
-    const open = new Set(state.tabs.filter((t) => t.target.page === 'document').map((t) => (t.target as { id: string }).id))
-    for (const [id, editor] of editors) {
-      if (open.has(id)) continue
-      editors.delete(id)
-      // A closed tab never loses changes: save them, then forget the editor.
-      void editor.flush().finally(() => editor.dispose())
-      notify()
-    }
+  workspaceStore.subscribe(releaseClosedEditors)
+  // Session: signing in again as the same user saves what failed meanwhile (401); another user starts clean.
+  let userId: string | null = null
+  let signedOut = false
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.query.queryKey[0] !== qk.me[0]) return
+    const me = event.query.state.data as Me | null | undefined
+    if (me === null) signedOut = true
+    if (!me) return
+    if (userId !== null && userId !== me.id) resetEditors()
+    else if (signedOut && userId === me.id) retryFailedSaves()
+    signedOut = false
+    userId = me.id
   })
   if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', (event) => {
-      if ([...editors.values()].some((e) => e.state.dirty || e.state.saving)) event.preventDefault()
+      if (allEditors().some((e) => e.pending)) event.preventDefault()
     })
     // Switching to another app/window: save right away instead of waiting for the autosave delay.
     document.addEventListener('visibilitychange', () => {
@@ -361,20 +431,38 @@ export function subscribeEditors(listener: () => void): () => void {
 
 export const getEditor = (id: string): EditorController | undefined => editors.get(id)
 
+/** Tab marker „ungespeichert“ of the tabs showing this editor. */
+function syncTabMarkers(editor: EditorController): void {
+  const dirty = editor.pending
+  const ws = workspaceStore.getState()
+  for (const tab of ws.tabs) {
+    if (tab.target.page === 'document' && tab.target.id === editor.id && tab.dirty !== dirty) ws.setDirty(tab.id, dirty)
+  }
+}
+
+/** An editor of a closed tab, taken back because the document is open again. */
+function revive(id: string): EditorController | undefined {
+  const editor = closing.get(id)
+  if (!editor) return undefined
+  closing.delete(id)
+  editors.set(id, editor)
+  queueMicrotask(() => syncTabMarkers(editor))
+  notify()
+  return editor
+}
+
 /** The editor of a loaded document (created on first use). */
 export function editorFor(result: DocumentResult, deps: EditorDeps = defaultDeps()): EditorController {
-  const existing = editors.get(result.document.id)
+  const existing = editors.get(result.document.id) ?? revive(result.document.id)
   if (existing) return existing
   const editor = new EditorController(result, deps)
   editors.set(editor.id, editor)
-  // Tab marker: unsaved or saving.
   let last = false
-  editor.store.subscribe((s) => {
-    const dirty = s.dirty || s.saving
+  editor.store.subscribe(() => {
+    const dirty = editor.pending
     if (dirty === last) return
     last = dirty
-    const ws = workspaceStore.getState()
-    for (const tab of ws.tabs) if (tab.target.page === 'document' && tab.target.id === editor.id) ws.setDirty(tab.id, dirty)
+    syncTabMarkers(editor)
   })
   notify()
   return editor
@@ -382,7 +470,7 @@ export function editorFor(result: DocumentResult, deps: EditorDeps = defaultDeps
 
 /** Editor of a document that may not have been shown yet (loads it). */
 export async function ensureEditor(id: string): Promise<EditorController> {
-  const existing = editors.get(id)
+  const existing = editors.get(id) ?? revive(id)
   if (existing) return existing
   const result = queryClient
     ? await queryClient.fetchQuery({
@@ -393,8 +481,81 @@ export async function ensureEditor(id: string): Promise<EditorController> {
   return editorFor(result)
 }
 
+// ---------- Closing tabs ----------
+
+const editorOfTab = (tabId: string): EditorController | undefined => {
+  const tab = workspaceStore.getState().tabs.find((t) => t.id === tabId)
+  return tab?.target.page === 'document' ? editors.get(tab.target.id) : undefined
+}
+
+/** Closes the tab and forgets its editor without saving („Verwerfen“). */
+export function discardAndCloseTab(tabId: string): void {
+  const editor = editorOfTab(tabId)
+  if (editor) {
+    editor.discard()
+    editors.delete(editor.id)
+    editor.dispose()
+    notify()
+  }
+  workspaceStore.getState().closeTab(tabId)
+}
+
+/**
+ * Closes a tab from the tab bar. A document with unsaved changes is saved first (awaited); if that fails (offline,
+ * session expired, version conflict) the tab stays open and a toast offers „Erneut versuchen“ / „Verwerfen“ – closing a
+ * tab never loses changes silently. Returns true if the tab was closed.
+ */
+export async function closeTabSafely(tabId: string): Promise<boolean> {
+  if (tabId === HOME_TAB_ID) return false
+  const editor = editorOfTab(tabId)
+  if (editor?.pending) {
+    const saved = await editor.flush()
+    const tab = workspaceStore.getState().tabs.find((t) => t.id === tabId)
+    if (!tab) return false
+    if (!saved || editor.pending) {
+      workspaceStore.getState().focusTab(tabId)
+      const error = editor.state.error
+      // Same id: a second failed attempt replaces the toast (sonner dismisses asynchronously – never dismiss and
+      // re-create the same id in one go).
+      const reason =
+        error?.kind === 'conflict'
+          ? 'Der Beleg wurde inzwischen woanders geändert – bitte im Tab „Neu laden“ oder „Überschreiben“ wählen.'
+          : error?.kind === 'confirm'
+            ? 'Die neue Nummer braucht eine Bestätigung – bitte im Tab entscheiden.'
+            : (error?.message ?? '')
+      toast.error('Nicht gespeichert – der Tab bleibt offen', {
+        id: `close-${tabId}`,
+        description: `„${tab.title}“: ${reason}`,
+        duration: Infinity,
+        className: 'toast-wide',
+        ...(error?.kind === 'conflict' || error?.kind === 'confirm'
+          ? {}
+          : { action: { label: 'Erneut versuchen', onClick: () => void closeTabSafely(tabId) } }),
+        cancel: { label: 'Verwerfen', onClick: () => discardAndCloseTab(tabId) },
+      })
+      return false
+    }
+  }
+  toast.dismiss(`close-${tabId}`)
+  return workspaceStore.getState().closeTab(tabId)
+}
+
+/** Deleted documents: their editors are thrown away (nothing left to save). */
+export function forgetEditors(ids: readonly string[]): void {
+  for (const id of ids) {
+    const editor = editors.get(id) ?? closing.get(id)
+    if (!editor) continue
+    editor.discard()
+    editor.dispose()
+    editors.delete(id)
+    closing.delete(id)
+    notify()
+  }
+}
+
 /** For tests. */
 export function resetEditors(): void {
-  for (const editor of editors.values()) editor.dispose()
+  for (const editor of allEditors()) editor.dispose()
   editors.clear()
+  closing.clear()
 }

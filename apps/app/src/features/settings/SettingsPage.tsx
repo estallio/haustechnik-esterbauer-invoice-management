@@ -117,7 +117,7 @@ function CompanySection({ readOnly }: { readOnly: boolean }) {
                 id={`company-${f.key}`}
                 value={values[f.key]}
                 placeholder={f.placeholder}
-                readOnly={readOnly}
+                disabled={readOnly}
                 onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
               />
             </div>
@@ -184,7 +184,7 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
       <Input
         id={`range-${key}`}
         value={values[key]}
-        readOnly={readOnly}
+        disabled={readOnly}
         aria-invalid={Boolean(errors[key])}
         onChange={(e) => setValues({ ...values, [key]: e.target.value })}
       />

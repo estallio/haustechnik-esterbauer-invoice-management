@@ -194,6 +194,8 @@ export const DocumentSummarySchema = z.object({
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   issuedAt: IsoDateTimeSchema.nullable(),
+  /** Issued, and the content was changed (by an admin) after it was issued the last time. */
+  changedAfterIssue: z.boolean(),
 }).meta({ id: 'DocumentSummary' })
 export type DocumentSummary = z.infer<typeof DocumentSummarySchema>
 

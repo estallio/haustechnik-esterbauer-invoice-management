@@ -176,3 +176,11 @@ describe('Belegsummen ohne Gruppen', () => {
     })
   })
 })
+
+describe('Übergang der Steuerschuld', () => {
+  it('rechnet ohne USt., unabhängig vom USt.-Satz', () => {
+    const items = [{ id: 'a', type: 'POSITION' as const, title: 'A', text: '', quantity: 2, unit: 'HOURS' as const, unitPriceCents: 6500, discountPercent: 0, alternatives: [] }]
+    expect(calculateDocumentTotals({ items, vatRate: 20, reverseCharge: true })).toMatchObject({ netCents: 13_000, vatCents: 0, grossCents: 13_000 })
+    expect(calculateDocumentTotals({ items, vatRate: 20 })).toMatchObject({ vatCents: 2_600, grossCents: 15_600 })
+  })
+})

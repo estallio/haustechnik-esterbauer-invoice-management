@@ -1,6 +1,9 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
+import type { MiddlewareHandler } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
 import { registerCustomers } from './routes/customers.ts'
@@ -21,9 +24,31 @@ export type AppDeps = {
   webOrigins: string[]
   /** PDF render service (apps/pdf); without it the PDF route answers 502. */
   pdf?: PdfServiceConfig
+  /** Request body limits in bytes (default: 1 MB, legacy import 50 MB). */
+  bodyLimits?: { default?: number; import?: number }
 }
 
-export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
+export const DEFAULT_BODY_LIMIT = 1024 * 1024
+export const IMPORT_BODY_LIMIT = 50 * 1024 * 1024
+
+function limitBody(maxSize: number): MiddlewareHandler {
+  const mb = (maxSize / 1024 / 1024).toLocaleString('de-AT', { maximumFractionDigits: 1 })
+  return bodyLimit({
+    maxSize,
+    onError: (c) => c.json({ error: 'payload_too_large', message: `Die Anfrage ist zu groß (höchstens ${mb} MB).` }, 413),
+  })
+}
+
+/** Error code of an HTTPException (thrown by Hono validators/middleware), e.g. malformed JSON → `invalid_json`. */
+function httpErrorCode(err: HTTPException): string {
+  if (err.status === 400) return /json/i.test(err.message) ? 'invalid_json' : 'bad_request'
+  if (err.status === 401) return 'unauthorized'
+  if (err.status === 403) return 'forbidden'
+  if (err.status === 413) return 'payload_too_large'
+  return 'http_error'
+}
+
+export function createApp({ db, auth, webOrigins, pdf, bodyLimits = {} }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     // Uniform JSON body for request validation failures.
     defaultHook: (result, c) => {
@@ -49,13 +74,19 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
     await next()
   })
 
+  // Global request body limit: 1 MB, only the legacy import may send more.
+  const defaultLimit = limitBody(bodyLimits.default ?? DEFAULT_BODY_LIMIT)
+  const importLimit = limitBody(bodyLimits.import ?? IMPORT_BODY_LIMIT)
+  app.use('*', (c, next) => (c.req.path.startsWith('/api/import/') ? importLimit : defaultLimit)(c, next))
+
   app.use(
     '*',
     cors({
       origin: webOrigins,
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Mcp-Protocol-Version'],
+      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Mcp-Protocol-Version', 'X-Api-Key'],
+      exposeHeaders: ['X-Pdf-Source', 'Content-Disposition'],
       maxAge: 600,
     }),
   )
@@ -77,6 +108,13 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
     name: 'better-auth.session_token',
     description: 'Session-Cookie von Better Auth (POST /api/auth/sign-in/email)',
   })
+  app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', {
+    type: 'apiKey',
+    in: 'header',
+    name: 'x-api-key',
+    description:
+      'API-Schlüssel (`hte_…`, POST /api/auth/api-key/create; auch als `Authorization: Bearer hte_…`). Wirkt als Agent: nur Entwürfe.',
+  })
 
   app.doc31('/openapi.json', {
     openapi: '3.1.0',
@@ -86,7 +124,7 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
       { name: 'auth', description: 'Session info (Better Auth endpoints live under /api/auth/*)' },
       { name: 'documents', description: 'Angebote und Rechnungen' },
       { name: 'customers', description: 'Kundenstamm' },
-      { name: 'settings', description: 'Firmendaten und Nummernkreise' },
+      { name: 'settings', description: 'Firmendaten, Nummernkreise, App-Einstellungen' },
       { name: 'import', description: 'Import der Altdaten' },
     ],
   })
@@ -107,7 +145,9 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
       )
     }
     if (err instanceof HTTPException) {
-      return c.json({ error: 'http_error', message: err.message }, err.status)
+      const status = (err.status >= 400 ? err.status : 500) as ContentfulStatusCode
+      const message = err.status === 400 && /json/i.test(err.message) ? 'Ungültiges JSON im Request-Body.' : err.message || 'Fehler'
+      return c.json({ error: httpErrorCode(err), message }, status)
     }
     console.error(err)
     return c.json({ error: 'internal_error', message: 'Interner Fehler' }, 500)

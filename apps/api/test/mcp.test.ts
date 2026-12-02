@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
-import { updateCompanySettings } from '../src/services/index.ts'
+import { exportDocument, updateAppSettings, updateCompanySettings } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
 import { cookieHeader, createTestApp, json, TEST_ORIGIN } from './helpers.ts'
 
@@ -150,23 +150,25 @@ describe('tools', () => {
     expect(got.structuredContent!.document.id).toBe(offer.id)
     expect(got.structuredContent!.checks).toEqual([])
 
-    // update: needs version, status limited to DRAFT/SENT
-    const updated = await call(client, 'update_document', { id: offer.id, version: 1, subject: 'Heizungstausch', status: 'SENT' })
-    expect(updated.structuredContent!.document).toMatchObject({ subject: 'Heizungstausch', status: 'SENT', version: 2 })
+    // update: needs version; agents may only edit drafts, keep status DRAFT and never change numbers
+    const updated = await call(client, 'update_document', { id: offer.id, version: 1, subject: 'Heizungstausch', status: 'DRAFT' })
+    expect(updated.structuredContent!.document).toMatchObject({ subject: 'Heizungstausch', status: 'DRAFT', version: 2 })
     const stale = await call(client, 'update_document', { id: offer.id, version: 1, subject: 'x' })
     expect(stale.isError).toBe(true)
     expect(textOf(stale)).toMatch(/version_conflict.*inzwischen geändert/)
-    const paid = await call(client, 'update_document', { id: offer.id, version: 2, status: 'PAID' })
-    expect(paid.isError).toBe(true)
-    expect(textOf(paid)).toContain('status')
+    for (const status of ['SENT', 'PAID']) {
+      const denied = await call(client, 'update_document', { id: offer.id, version: 2, status })
+      expect(denied.isError).toBe(true)
+      expect(textOf(denied)).toContain('status')
+    }
+    // `number` is not part of the tool schema: it is ignored, the number stays.
     const numbered = await call(client, 'update_document', { id: offer.id, version: 2, number: '2027-005' })
-    expect(numbered.structuredContent!.checks).toEqual([expect.objectContaining({ code: 'GAP', severity: 'info' })])
-    expect(textOf(numbered)).toContain('Prüfungen:\n- Hinweis: Die Nummer erzeugt eine Lücke')
+    expect(numbered.structuredContent!.document).toMatchObject({ number: '2027-001', version: 3 })
 
     // duplicate
     const copy = await call(client, 'duplicate_document', { id: offer.id, date: '2027-03-20' })
     expect(copy.structuredContent!.document).toMatchObject({ status: 'DRAFT', type: 'OFFER', date: '2027-03-20' })
-    expect(copy.structuredContent!.document.number).not.toBe('2027-005')
+    expect(copy.structuredContent!.document.number).not.toBe('2027-001')
 
     // convert with alternative selection: invoice draft without number
     const converted = await call(client, 'convert_offer_to_invoice', { id: offer.id, selection: { p21: 'p21a', p31: null }, date: '2027-05-02' })
@@ -174,9 +176,10 @@ describe('tools', () => {
     const { invoice, offer: invoicedOffer } = converted.structuredContent!
     expect(invoice).toMatchObject({ type: 'INVOICE', status: 'DRAFT', number: null, sourceDocumentId: offer.id, customerId })
     expect(invoicedOffer).toMatchObject({ status: 'INVOICED' })
-    // > 10.000 € brutto to a business without UID → warning in the result (and in the text for the agent)
-    expect(converted.structuredContent!.checks.map((c: { code: string }) => c.code)).toEqual(['RECIPIENT_UID_MISSING'])
-    expect(textOf(converted)).toContain('Prüfungen:\n- Warnung: Bei Rechnungen über 10.000 €')
+    // > 10.000 € brutto to a business without UID → error in the result (and in the text for the agent); the chosen
+    // alternative makes the invoice more expensive than the offer → over-billing warning
+    expect(converted.structuredContent!.checks.map((c: { code: string }) => c.code)).toEqual(['RECIPIENT_UID_MISSING', 'OFFER_OVERBILLED'])
+    expect(textOf(converted)).toContain('Prüfungen:\n- Fehler: Bei Rechnungen über 10.000 €')
     expect(invoice.items.every((i: { type: string; alternatives?: unknown[] }) => i.type === 'GROUP' || i.alternatives!.length === 0)).toBe(true)
     // the offer is invoiced now: agents can't change it any more, but can create further (partial) invoices
     const locked = await call(client, 'update_document', { id: offer.id, version: invoicedOffer.version, subject: 'nein' })
@@ -191,13 +194,20 @@ describe('tools', () => {
     // checks + export: the invoice gets its number at export
     const checked = await call(client, 'check_document', { id: invoice.id })
     expect(checked.structuredContent).toEqual({
-      checks: [expect.objectContaining({ code: 'RECIPIENT_UID_MISSING', severity: 'warning' })],
-      exportable: true,
+      checks: [expect.objectContaining({ code: 'RECIPIENT_UID_MISSING', severity: 'error' }), expect.objectContaining({ code: 'OFFER_OVERBILLED' })],
+      exportable: false,
     })
-    expect(textOf(checked)).toContain('Export möglich')
-    const exported = await call(client, 'export_document', { id: invoice.id, version: 1 })
+    expect(textOf(checked)).toContain('Export nicht möglich')
+    const withUid = await call(client, 'update_document', { id: invoice.id, version: 1, customer: { ...invoice.customer, uid: 'ATU12345678' } })
+    expect(withUid.structuredContent!.checks.map((c: { code: string }) => c.code)).toEqual(['OFFER_OVERBILLED'])
+    // Agents may not export unless an admin allows it.
+    const notAllowed = await call(client, 'export_document', { id: invoice.id, version: 2 })
+    expect(notAllowed.isError).toBe(true)
+    expect(textOf(notAllowed)).toMatch(/forbidden.*agentsMayExport/)
+    await updateAppSettings(t.ctx, { agentsMayExport: true })
+    const exported = await call(client, 'export_document', { id: invoice.id, version: 2 })
     expect(exported.isError).toBeFalsy()
-    expect(exported.structuredContent!.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 2 })
+    expect(exported.structuredContent!.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 4 })
     expect(exported.structuredContent!.pdf).toMatchObject({ filename: 'Rechnung_2027-001.pdf', downloadPath: `/api/documents/${invoice.id}/pdf` })
     const exportedPdf = exported.content.find((c) => c.type === 'resource')!.resource
     expect(Buffer.from(exportedPdf.blob, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
@@ -211,10 +221,19 @@ describe('tools', () => {
     expect(textOf(blocked)).toContain('SERVICE_PERIOD_MISSING')
     expect((await call(client, 'check_document', { id: emptyInvoice.structuredContent!.document.id })).structuredContent!.exportable).toBe(false)
 
-    // pdf preview: embedded resource, rendered by the (mocked) pdf service
+    // exported: agents can't change it any more
+    const afterExport = await call(client, 'update_document', { id: invoice.id, version: 4, subject: 'nachträglich' })
+    expect(afterExport.isError).toBe(true)
+    expect(textOf(afterExport)).toMatch(/forbidden.*exportiert/)
+
+    // pdf: stored PDF of the export, or a preview of the current state
+    const requestsBefore = pdfRequests.length
     const pdf = await call(client, 'get_document_pdf', { id: invoice.id })
     expect(pdf.isError).toBeFalsy()
-    expect(pdf.structuredContent).toMatchObject({ filename: 'Rechnung_2027-001.pdf', mimeType: 'application/pdf', sizeBytes: PDF_BYTES.length })
+    expect(pdf.structuredContent).toMatchObject({ filename: 'Rechnung_2027-001.pdf', mimeType: 'application/pdf', sizeBytes: PDF_BYTES.length, source: 'stored' })
+    expect(pdfRequests.length).toBe(requestsBefore) // not rendered again
+    const preview = await call(client, 'get_document_pdf', { id: invoice.id, preview: true })
+    expect(preview.structuredContent).toMatchObject({ source: 'preview' })
     const resource = pdf.content.find((c) => c.type === 'resource')!.resource
     expect(resource.mimeType).toBe('application/pdf')
     expect(Buffer.from(resource.blob, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
@@ -238,6 +257,26 @@ describe('tools', () => {
     })
     expect(totals.structuredContent!.totals).toEqual({ positionsSumCents: 11_700, discountCents: 585, netCents: 11_115, vatCents: 2_223, grossCents: 13_338 })
     expect((await call(client, 'search_documents', {})).structuredContent!.total).toBe(before)
+    await updateAppSettings(t.ctx, { agentsMayExport: false })
+    await client.close()
+  })
+
+  it('checks the agent rules on the locked row (document exported meanwhile)', async () => {
+    const client = await connect({ authorization: `Bearer ${token}` })
+    const created = await call(client, 'create_document', {
+      type: 'INVOICE',
+      date: '2027-08-01',
+      customer: { name: 'Max', address: 'Weg 1\n4020 Linz' },
+      servicePeriod: { kind: 'DATE', date: '2027-07-30' },
+      items: [{ type: 'POSITION', title: 'Service', quantity: 1, unit: 'FLAT_RATE', unitPriceCents: 9000 }],
+    })
+    const doc = created.structuredContent!.document
+    expect(doc).toMatchObject({ status: 'DRAFT', number: null })
+    // A person exports it after the agent read it; the agent's update (even with the current version) is refused.
+    const exported = await exportDocument(t.ctx, doc.id)
+    const late = await call(client, 'update_document', { id: doc.id, version: exported.document.version, subject: 'x' })
+    expect(late.isError).toBe(true)
+    expect(textOf(late)).toContain('forbidden')
     await client.close()
   })
 

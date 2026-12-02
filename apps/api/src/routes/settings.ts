@@ -1,8 +1,15 @@
 import { createRoute } from '@hono/zod-openapi'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { requireSession } from '../middleware/require-session.ts'
-import { CompanySettingsSchema, NumberRangesOutSchema, NumberRangesUpdateSchema } from '../services/schemas.ts'
-import { getNumberRanges, requireCompanySettings, updateCompanySettings, updateNumberRanges } from '../services/settings.ts'
+import { AppSettingsSchema, AppSettingsUpdateSchema, CompanySettingsSchema, NumberRangesOutSchema, NumberRangesUpdateSchema } from '../services/schemas.ts'
+import {
+  getAppSettings,
+  getNumberRanges,
+  requireCompanySettings,
+  updateAppSettings,
+  updateCompanySettings,
+  updateNumberRanges,
+} from '../services/settings.ts'
 import type { AppEnv } from '../types.ts'
 import { errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
@@ -25,7 +32,7 @@ const putCompanyRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Firmendaten speichern',
+  summary: 'Firmendaten speichern (Administratoren)',
   request: { body: jsonBody(CompanySettingsSchema) },
   responses: { 200: jsonContent(CompanySettingsSchema, 'Gespeichert'), ...errorResponses(422) },
 })
@@ -46,9 +53,30 @@ const putRangesRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Nummernkreise ändern (Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; `assignOn`: create | export)',
+  summary: 'Nummernkreise ändern (Administratoren; Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; `assignOn`: create | export)',
   request: { body: jsonBody(NumberRangesUpdateSchema) },
   responses: { 200: jsonContent(NumberRangesOutSchema, 'Gespeichert'), ...errorResponses(422) },
+})
+
+const getAppRoute = createRoute({
+  method: 'get',
+  path: '/api/settings/app',
+  tags,
+  security,
+  middleware,
+  summary: 'App-Einstellungen (z. B. ob Agents exportieren dürfen)',
+  responses: { 200: jsonContent(AppSettingsSchema, 'App-Einstellungen') },
+})
+
+const putAppRoute = createRoute({
+  method: 'put',
+  path: '/api/settings/app',
+  tags,
+  security,
+  middleware,
+  summary: 'App-Einstellungen ändern (Administratoren), z. B. `agentsMayExport`',
+  request: { body: jsonBody(AppSettingsUpdateSchema) },
+  responses: { 200: jsonContent(AppSettingsSchema, 'Gespeichert'), ...errorResponses(422) },
 })
 
 export function registerSettings(app: OpenAPIHono<AppEnv>) {
@@ -56,4 +84,6 @@ export function registerSettings(app: OpenAPIHono<AppEnv>) {
   app.openapi(putCompanyRoute, async (c) => c.json(await updateCompanySettings(serviceContext(c), c.req.valid('json')), 200))
   app.openapi(getRangesRoute, async (c) => c.json(await getNumberRanges(serviceContext(c)), 200))
   app.openapi(putRangesRoute, async (c) => c.json(await updateNumberRanges(serviceContext(c), c.req.valid('json')), 200))
+  app.openapi(getAppRoute, async (c) => c.json(await getAppSettings(serviceContext(c)), 200))
+  app.openapi(putAppRoute, async (c) => c.json(await updateAppSettings(serviceContext(c), c.req.valid('json')), 200))
 }

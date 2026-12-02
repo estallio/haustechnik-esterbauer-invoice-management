@@ -7,6 +7,7 @@ import type { Db } from '../src/db/client.ts'
 import { migrationsFolder } from '../src/db/migrate.ts'
 import { schema } from '../src/db/client.ts'
 import type { PdfServiceConfig, ServiceContext } from '../src/services/context.ts'
+import { RenderLimiter } from '../src/services/limiter.ts'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
 
@@ -14,7 +15,15 @@ export const TEST_ORIGIN = 'http://localhost:5173'
 export const fakePdfFetch = (async () =>
   new Response(new TextEncoder().encode('%PDF-1.7\n%fake\n'), { headers: { 'content-type': 'application/pdf' } })) as unknown as typeof fetch
 
-export async function createTestApp(overrides: { signUpEnabled?: boolean; pdfFetch?: typeof fetch } = {}) {
+export async function createTestApp(
+  overrides: {
+    signUpEnabled?: boolean
+    pdfFetch?: typeof fetch
+    pdfTimeoutMs?: number
+    limiter?: RenderLimiter
+    bodyLimits?: { default?: number; import?: number }
+  } = {},
+) {
   const client = new PGlite()
   const pgDb = drizzle(client, { schema })
   await migrate(pgDb, { migrationsFolder })
@@ -26,8 +35,13 @@ export async function createTestApp(overrides: { signUpEnabled?: boolean; pdfFet
     WEB_ORIGIN: [TEST_ORIGIN],
     AUTH_SIGN_UP_ENABLED: overrides.signUpEnabled ?? true,
   })
-  const pdf: PdfServiceConfig = { url: 'http://pdf.test', fetch: overrides.pdfFetch ?? fakePdfFetch }
-  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf })
+  const pdf: PdfServiceConfig = {
+    url: 'http://pdf.test',
+    fetch: overrides.pdfFetch ?? fakePdfFetch,
+    limiter: overrides.limiter ?? new RenderLimiter({ concurrency: 4, maxQueue: 32 }),
+    ...(overrides.pdfTimeoutMs ? { timeoutMs: overrides.pdfTimeoutMs } : {}),
+  }
+  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf, ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}) })
   /** Service context without user (services can be called directly in tests), with the (fake) PDF service. */
   const ctx: ServiceContext = { db, userId: null, pdf }
   return { app, db, auth, ctx, close: () => client.close() }
@@ -47,9 +61,12 @@ export const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-/** Signs up + in a test user and returns the Cookie header. */
-export async function signIn(app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }) {
-  const creds = { email: 'test@example.com', password: 'correct-horse-battery', name: 'Test' }
+/**
+ * Signs up + in a test user and returns the Cookie header. The first user of an app becomes admin; with
+ * `signUpEnabled: true` (default in tests) further users get the role `user`.
+ */
+export async function signIn(app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, email = 'test@example.com') {
+  const creds = { email, password: 'correct-horse-battery', name: 'Test' }
   await app.request('/api/auth/sign-up/email', json(creds))
   const res = await app.request('/api/auth/sign-in/email', json({ email: creds.email, password: creds.password }))
   return cookieHeader(res)

@@ -3,12 +3,13 @@ import { CompanySchema, DEFAULT_NUMBER_ASSIGNMENT, DEFAULT_NUMBER_RANGES, DOCUME
 import type { Company, NumberAssignment, NumberRangeType, NumberRanges } from '@hte/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { companySettings, numberRanges } from '../db/schema/index.ts'
+import { appSettings, companySettings, numberRanges } from '../db/schema/index.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, parseOrThrow } from './errors.ts'
-import { NumberRangesUpdateSchema } from './schemas.ts'
-import type { NumberRangesUpdate } from './schemas.ts'
+import { requireAdmin } from './permissions.ts'
+import { AppSettingsUpdateSchema, NumberRangesUpdateSchema } from './schemas.ts'
+import type { AppSettings, AppSettingsUpdate, NumberRangesUpdate } from './schemas.ts'
 
 // ---------- Company ----------
 
@@ -30,7 +31,9 @@ export async function requireCompanySettings(ctx: Pick<ServiceContext, 'db'>): P
   return company
 }
 
+/** Saves the company data (admins only). */
 export async function updateCompanySettings(ctx: ServiceContext, input: unknown): Promise<Company> {
+  requireAdmin(ctx, 'Firmendaten ändern')
   const company = parseOrThrow(CompanySchema, input, 'Firmendaten')
   const updatedAt = nowOf(ctx)
   await ctx.db
@@ -78,9 +81,10 @@ export async function getNumberPattern(db: Db, type: NumberRangeType): Promise<s
 
 /**
  * Changes pattern and/or assignment time (`assignOn`) of the given types (patterns validated: placeholders
- * `{YYYY}`, `{YY}`, `{SEQ}`, `{SEQ:n}`). Existing numbers stay as they are.
+ * `{YYYY}`, `{YY}`, `{SEQ}`, `{SEQ:n}`). Existing numbers stay as they are. Admins only.
  */
 export async function updateNumberRanges(ctx: ServiceContext, input: NumberRangesUpdate): Promise<NumberRanges> {
+  requireAdmin(ctx, 'Nummernkreise ändern')
   const update = parseOrThrow(NumberRangesUpdateSchema, input, 'Nummernkreis')
   const updatedAt = nowOf(ctx)
   await ctx.db.transaction(async (tx) => {
@@ -99,4 +103,26 @@ export async function updateNumberRanges(ctx: ServiceContext, input: NumberRange
     }
   })
   return getNumberRanges(ctx)
+}
+
+// ---------- App settings ----------
+
+const DEFAULT_APP_SETTINGS: AppSettings = { agentsMayExport: false }
+
+export async function getAppSettings(ctx: Pick<ServiceContext, 'db'>): Promise<AppSettings> {
+  const [row] = await ctx.db.select().from(appSettings).where(eq(appSettings.id, 1))
+  return row ? { agentsMayExport: row.agentsMayExport } : { ...DEFAULT_APP_SETTINGS }
+}
+
+/** Changes app settings (admins only), e.g. `agentsMayExport`. */
+export async function updateAppSettings(ctx: ServiceContext, input: AppSettingsUpdate): Promise<AppSettings> {
+  requireAdmin(ctx, 'App-Einstellungen ändern')
+  const update = parseOrThrow(AppSettingsUpdateSchema, input, 'App-Einstellungen')
+  const next = { ...(await getAppSettings(ctx)), ...Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined)) }
+  const updatedAt = nowOf(ctx)
+  await ctx.db
+    .insert(appSettings)
+    .values({ id: 1, agentsMayExport: next.agentsMayExport, updatedAt })
+    .onConflictDoUpdate({ target: appSettings.id, set: { agentsMayExport: next.agentsMayExport, updatedAt } })
+  return next
 }

@@ -3,6 +3,14 @@
 import type { Check } from '@hte/shared'
 
 export type ServiceErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'busy'
+  /** Deleting/renumbering an exported invoice without `confirm: true` (checks explain why). */
+  | 'confirmation_required'
+  /** Invoice status SENT/PAID/CANCELLED before the export (check `STATUS_REQUIRES_EXPORT`). */
+  | 'status_requires_export'
   | 'not_found'
   | 'validation_error'
   | 'number_conflict'
@@ -41,20 +49,32 @@ export class ServiceError extends Error {
 
 export const notFound = (message: string) => new ServiceError('not_found', message)
 
-export function httpStatusOf(code: ServiceErrorCode): 404 | 409 | 422 | 502 {
+export type ErrorStatus = 401 | 403 | 404 | 409 | 422 | 429 | 502 | 503
+
+export function httpStatusOf(code: ServiceErrorCode): ErrorStatus {
   switch (code) {
+    case 'unauthorized':
+      return 401
+    case 'forbidden':
+      return 403
     case 'not_found':
       return 404
     case 'number_conflict':
     case 'version_conflict':
     case 'conflict':
+    case 'confirmation_required':
       return 409
     case 'validation_error':
     case 'company_not_configured':
     case 'export_blocked':
+    case 'status_requires_export':
       return 422
+    case 'rate_limited':
+      return 429
     case 'pdf_service_error':
       return 502
+    case 'busy':
+      return 503
   }
 }
 

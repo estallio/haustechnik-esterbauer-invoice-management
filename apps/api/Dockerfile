@@ -26,4 +26,5 @@ WORKDIR /repo/apps/api
 USER node
 EXPOSE 3000
 # Migrations are applied by src/index.ts on startup (RUN_MIGRATIONS=true).
-CMD ["pnpm", "start"]
+# node directly (not pnpm) so SIGTERM reaches the app (graceful shutdown); compose adds tini (`init: true`).
+CMD ["node", "--import", "tsx", "src/index.ts"]

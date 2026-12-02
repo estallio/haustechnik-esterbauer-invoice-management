@@ -20,9 +20,29 @@ export const IsoDateTimeSchema = z.iso.datetime({ offset: true })
 /** Betrag in Cent (Ganzzahl, darf negativ sein, z. B. Gutschrift/Abzug). */
 export const CentsSchema = z.int()
 
-/** Menge mit höchstens 3 Nachkommastellen (darf negativ sein). */
+/**
+ * Obergrenzen der Eingaben (Beträge bleiben damit weit unter `Number.MAX_SAFE_INTEGER` und passen in `bigint`-
+ * Spalten). Größere Werte sind Tippfehler und werden als Eingabefehler (422) gemeldet, nicht gespeichert.
+ */
+export const MAX_QUANTITY = 1_000_000
+/** Höchster Einzelpreis: 10 Mio. € (in Cent). */
+export const MAX_UNIT_PRICE_CENTS = 1_000_000_000
+/** Rabatte: Betrag höchstens 999,99 % (Werte außerhalb 0–100 meldet die Prüfung `DISCOUNT_OUT_OF_RANGE`). */
+export const MAX_DISCOUNT_PERCENT = 999.99
+/** Höchste Belegsumme (netto/brutto): 10 Mrd. € (in Cent) – prüft die API nach der Berechnung. */
+export const MAX_DOCUMENT_TOTAL_CENTS = 1_000_000_000_000
+
+/** Einzelpreis in Cent (darf negativ sein), Betrag höchstens `MAX_UNIT_PRICE_CENTS`. */
+export const UnitPriceCentsSchema = z
+  .int()
+  .min(-MAX_UNIT_PRICE_CENTS, { message: 'Einzelpreis: höchstens 10.000.000,00 € (Betrag)' })
+  .max(MAX_UNIT_PRICE_CENTS, { message: 'Einzelpreis: höchstens 10.000.000,00 € (Betrag)' })
+
+/** Menge mit höchstens 3 Nachkommastellen (darf negativ sein), Betrag höchstens `MAX_QUANTITY`. */
 export const QuantitySchema = z
   .number()
+  .min(-MAX_QUANTITY, { message: 'Menge: höchstens 1.000.000 (Betrag)' })
+  .max(MAX_QUANTITY, { message: 'Menge: höchstens 1.000.000 (Betrag)' })
   .refine((value) => hasMaxDecimals(value, 3), { message: 'Menge: höchstens 3 Nachkommastellen' })
   .overwrite((value) => roundTo(value, 3)) // Gleitkommarauschen entfernen (0.1 + 0.2 → 0.3)
 
@@ -35,11 +55,14 @@ export const PercentSchema = z
   .overwrite((value) => roundTo(value, 2))
 
 /**
- * Rabatt in Prozent mit höchstens 2 Nachkommastellen. Bewusst ohne Bereichsgrenze (Grundsatz „frei bearbeitbar“):
- * Werte unter 0 oder über 100 meldet die Prüfung `DISCOUNT_OUT_OF_RANGE` (siehe `checks.ts`).
+ * Rabatt in Prozent mit höchstens 2 Nachkommastellen. Bewusst ohne Bereichsgrenze 0–100 (Grundsatz „frei
+ * bearbeitbar“): Werte unter 0 oder über 100 meldet die Prüfung `DISCOUNT_OUT_OF_RANGE` (siehe `checks.ts`). Nur
+ * Beträge über 999,99 % sind Eingabefehler (passen nicht in die Datenbank).
  */
 export const DiscountPercentSchema = z
   .number()
+  .min(-MAX_DISCOUNT_PERCENT, { message: 'Rabatt: höchstens 999,99 % (Betrag)' })
+  .max(MAX_DISCOUNT_PERCENT, { message: 'Rabatt: höchstens 999,99 % (Betrag)' })
   .refine((value) => hasMaxDecimals(value, 2), { message: 'Rabatt: höchstens 2 Nachkommastellen' })
   .overwrite((value) => roundTo(value, 2))
 
@@ -67,7 +90,7 @@ export const AlternativeSchema = z.object({
   text: z.string().default(''),
   quantity: QuantitySchema,
   unit: UnitSchema,
-  unitPriceCents: CentsSchema,
+  unitPriceCents: UnitPriceCentsSchema,
   /** Rabatt in Prozent auf diese Zeile. */
   discountPercent: DiscountPercentSchema.default(0),
 })
@@ -160,6 +183,12 @@ const DocumentBaseSchema = z.object({
   vatRate: PercentSchema.default(20),
   /** Rabatt auf die Summe der Positionen (vor USt.) in Prozent. */
   discountPercent: DiscountPercentSchema.default(0),
+  /**
+   * Übergang der Steuerschuld (Reverse Charge, § 19 Abs. 1a UStG – Bauleistungen an Unternehmer): Die USt. ist 0
+   * (der Empfänger schuldet sie), die UID des Empfängers ist Pflicht, das PDF druckt
+   * „Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG“. `vatRate` bleibt gespeichert, zählt aber nicht.
+   */
+  reverseCharge: z.boolean().default(false),
   items: DocumentItemsSchema.default([]),
   /** Herkunft, z. B. das Angebot, aus dem eine Rechnung erzeugt wurde. */
   sourceDocumentId: IdSchema.nullable().default(null),

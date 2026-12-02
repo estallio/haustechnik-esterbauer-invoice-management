@@ -36,6 +36,20 @@
       "when": 1796209875040,
       "tag": "0004_export_numbering",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796211578605,
+      "tag": "0005_security_numbers_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796211582036,
+      "tag": "0006_audit_append_only",
+      "breakpoints": true
     }
   ]
 }

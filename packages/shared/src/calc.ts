@@ -4,7 +4,7 @@
 //   Summe:    Summe der Zeilen (nur Positionen, keine Alternativen)
 //   Rabatt:   Summe × Belegrabatt %, gerundet
 //   Netto:    Summe − Rabatt
-//   USt.:     Netto × USt.-Satz %, gerundet
+//   USt.:     Netto × USt.-Satz %, gerundet (0 bei Übergang der Steuerschuld, `reverseCharge`)
 //   Brutto:   Netto + USt.
 // Das entspricht der Rechnung im Typst-Template `apps/pdf/templates/invoice-v2.typ`.
 import { percentOf, percentToBasisPoints, quantityToMilli, roundDiv } from './money.ts'
@@ -99,6 +99,13 @@ export interface CalculableDocument {
   items: readonly DocumentItem[]
   vatRate: number
   discountPercent?: number
+  /** Übergang der Steuerschuld (§ 19 Abs. 1a UStG): USt. 0, unabhängig von `vatRate`. */
+  reverseCharge?: boolean
+}
+
+/** Wirksamer USt.-Satz: 0 bei Übergang der Steuerschuld, sonst `vatRate`. */
+export function effectiveVatRate(document: Pick<CalculableDocument, 'vatRate' | 'reverseCharge'>): number {
+  return document.reverseCharge ? 0 : document.vatRate
 }
 
 /** Alle Summen eines Belegs. */
@@ -139,7 +146,7 @@ export function calculateDocumentTotals(document: CalculableDocument): DocumentT
   const positionsSumCents = positions.reduce((sum, position) => sum + position.lineTotalCents, 0)
   const documentDiscountCents = calculateDocumentDiscount(positionsSumCents, document.discountPercent ?? 0)
   const netCents = positionsSumCents - documentDiscountCents
-  const vatCents = calculateVat(netCents, document.vatRate)
+  const vatCents = calculateVat(netCents, effectiveVatRate(document))
   return {
     positions,
     groups,

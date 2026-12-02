@@ -4,7 +4,16 @@ import { z } from 'zod'
 import { formatDate, isoDateInTimeZone, parseDate } from './dates.ts'
 import { DEFAULT_INVOICE_FOOTER_TEXT, DEFAULT_OFFER_FOOTER_TEXT, DEFAULT_OFFER_HEADER_TEXT, createEmptyDocument } from './defaults.ts'
 import { alternativeLetter, derivePositionNumbers, positionLabel } from './positionNumbers.ts'
-import { DiscountPercentSchema, DocumentItemsSchema, DocumentSchema, PercentSchema, QuantitySchema, ServicePeriodSchema, statusLabel } from './schemas.ts'
+import {
+  DiscountPercentSchema,
+  DocumentItemsSchema,
+  DocumentSchema,
+  PercentSchema,
+  QuantitySchema,
+  ServicePeriodSchema,
+  UnitPriceCentsSchema,
+  statusLabel,
+} from './schemas.ts'
 import { unitText } from './units.ts'
 
 const position = (id: string) => ({ id, type: 'POSITION' as const, title: id, quantity: 1, unit: 'PIECES' as const, unitPriceCents: 100 })
@@ -29,6 +38,25 @@ describe('Positionsnummern', () => {
 })
 
 describe('Schemas', () => {
+  it('begrenzt Menge, Einzelpreis und Rabatt (Eingabefehler statt Überlauf)', () => {
+    expect(QuantitySchema.safeParse(1_000_000).success).toBe(true)
+    expect(QuantitySchema.safeParse(-1_000_000).success).toBe(true)
+    expect(QuantitySchema.safeParse(1_000_000.001).success).toBe(false)
+    expect(QuantitySchema.safeParse(1e20).success).toBe(false)
+    expect(UnitPriceCentsSchema.safeParse(1_000_000_000).success).toBe(true)
+    expect(UnitPriceCentsSchema.safeParse(1_000_000_001).success).toBe(false)
+    expect(UnitPriceCentsSchema.safeParse(-1_000_000_001).success).toBe(false)
+    expect(DiscountPercentSchema.safeParse(999.99).success).toBe(true)
+    expect(DiscountPercentSchema.safeParse(150).success).toBe(true) // außerhalb 0–100: nur Prüfung
+    expect(DiscountPercentSchema.safeParse(1000).success).toBe(false)
+  })
+
+  it('hat „Übergang der Steuerschuld“ standardmäßig aus', () => {
+    const document = createEmptyDocument('INVOICE', { now: '2027-03-12T08:00:00.000Z' })
+    expect(document.reverseCharge).toBe(false)
+    expect(DocumentSchema.parse({ ...document, reverseCharge: true }).reverseCharge).toBe(true)
+  })
+
   it('lässt Positionen vor der ersten Gruppe zu (Gruppenregel ist eine Prüfung, kein Schemafehler)', () => {
     expect(DocumentItemsSchema.safeParse([position('a'), position('b')]).success).toBe(true)
     expect(DocumentItemsSchema.safeParse([group('g'), position('a')]).success).toBe(true)

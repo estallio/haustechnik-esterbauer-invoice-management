@@ -19,20 +19,27 @@ export const ErrorSchema = z
   .meta({ id: 'Error' })
 
 const errorDescriptions = {
-  401: 'Nicht angemeldet',
+  401: 'Nicht angemeldet (`unauthorized`)',
+  403: 'Keine Berechtigung (`forbidden`: nur Administratoren bzw. für Agents nicht erlaubt)',
   404: 'Nicht gefunden',
-  409: 'Konflikt (Nummer vergeben, Version veraltet)',
-  422: 'Ungültige Eingabe bzw. Export durch Prüfungen blockiert (`export_blocked` mit `checks`)',
+  409: 'Konflikt (Nummer vergeben, Version veraltet, `confirmation_required` mit `checks`)',
+  413: 'Anfrage zu groß (`payload_too_large`)',
+  422: 'Ungültige Eingabe, Status erst nach Export (`status_requires_export`) bzw. Export durch Prüfungen blockiert (`export_blocked` mit `checks`)',
+  429: 'Zu viele Anfragen (API-Schlüssel)',
   502: 'PDF-Dienst fehlgeschlagen',
+  503: 'PDF-Dienst ausgelastet (`busy`)',
 } as const
 
-/** OpenAPI error responses (all share `ErrorSchema`). 401 is always included. */
-export function errorResponses<const S extends (404 | 409 | 422 | 502)[]>(...statuses: S) {
-  const out: Record<number, { description: string; content: { 'application/json': { schema: typeof ErrorSchema } } }> = {}
-  for (const status of [401, ...statuses] as (keyof typeof errorDescriptions)[]) {
+type ErrorStatusCode = keyof typeof errorDescriptions
+type ErrorResponse = { description: string; content: { 'application/json': { schema: typeof ErrorSchema } } }
+
+/** OpenAPI error responses (all share `ErrorSchema`). 401, 403, 413 and 429 are always included. */
+export function errorResponses<const S extends Exclude<ErrorStatusCode, 401 | 403 | 413 | 429>[]>(...statuses: S) {
+  const out: Record<number, ErrorResponse> = {}
+  for (const status of [401, 403, 413, 429, ...statuses] as ErrorStatusCode[]) {
     out[status] = { description: errorDescriptions[status], content: { 'application/json': { schema: ErrorSchema } } }
   }
-  return out as { [K in 401 | S[number]]: { description: string; content: { 'application/json': { schema: typeof ErrorSchema } } } }
+  return out as { [K in 401 | 403 | 413 | 429 | S[number]]: ErrorResponse }
 }
 
 export const jsonContent = <T>(schema: T, description: string) => ({
@@ -52,10 +59,19 @@ export const IdParamSchema = z.object({
 /** `true`/`false` query flag. */
 export const BooleanQuery = z.enum(['true', 'false']).optional()
 
-export const security = [{ cookieAuth: [] }]
+export const security: Record<string, string[]>[] = [{ cookieAuth: [] }, { apiKey: [] }]
 
-/** Service context for the signed-in user of this request. */
-export function serviceContext(c: Context<AppEnv>): ServiceContext {
+/**
+ * Service context for the signed-in user of this request. Sessions act as `user`, API keys as `agent`;
+ * `{ agent: true }` forces agent restrictions (MCP tools).
+ */
+export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } = {}): ServiceContext {
   const pdf = c.get('pdf')
-  return { db: c.get('db'), userId: c.get('user').id, ...(pdf ? { pdf } : {}) }
+  const actor = c.get('actor')
+  return {
+    db: c.get('db'),
+    userId: c.get('user').id,
+    actor: options.agent ? { ...actor, kind: 'agent' } : actor,
+    ...(pdf ? { pdf } : {}),
+  }
 }

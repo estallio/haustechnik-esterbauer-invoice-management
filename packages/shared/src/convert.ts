@@ -87,6 +87,7 @@ export function convertOfferToInvoice(
     footerText: options.footerText ?? DEFAULT_INVOICE_FOOTER_TEXT,
     vatRate: offer.vatRate,
     discountPercent: offer.discountPercent,
+    reverseCharge: offer.reverseCharge,
     items,
     sourceDocumentId: offer.id,
     createdAt: now,

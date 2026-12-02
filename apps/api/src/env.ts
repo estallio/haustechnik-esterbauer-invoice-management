@@ -4,34 +4,98 @@ const boolish = z
   .enum(['true', 'false', '1', '0'])
   .transform((v) => v === 'true' || v === '1')
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  DATABASE_URL: z.string().min(1).regex(/^postgres(ql)?:\/\//, 'must be a postgres:// URL'),
-  /** Secret for signing/encrypting sessions & tokens (>= 32 chars). `openssl rand -base64 32` */
-  BETTER_AUTH_SECRET: z.string().min(32, 'must be at least 32 characters'),
-  /** Public base URL of the API (as seen by the browser), e.g. https://app.example.com */
-  BETTER_AUTH_URL: z.url(),
-  /** Origin(s) of the web app, comma-separated. Used for CORS and Better Auth trusted origins. */
-  WEB_ORIGIN: z
-    .string()
-    .default('http://localhost:5173')
-    .transform((v) =>
-      v
-        .split(',')
-        .map((s) => s.trim().replace(/\/$/, ''))
-        .filter(Boolean),
-    )
-    .pipe(z.array(z.url()).min(1)),
-  /** Apply SQL migrations on startup. */
-  RUN_MIGRATIONS: boolish.default(true),
-  /** Base URL of the PDF render service (apps/pdf). */
-  PDF_SERVICE_URL: z.url().default('http://localhost:3001'),
-  /** Allow public e-mail/password sign-up. Set to false once the first admin exists. */
-  AUTH_SIGN_UP_ENABLED: boolish.default(true),
-})
+/** Marker of the placeholder values in `.env.example`; rejected in production. */
+const PLACEHOLDER = /change-?me/i
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    /**
+     * Full connection URL. Special characters in user/password must be percent-encoded – or leave it empty and set
+     * `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME` (encoded automatically;
+     * docker-compose.yml does this).
+     */
+    DATABASE_URL: z
+      .string()
+      .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// URL')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    DATABASE_HOST: z.string().min(1).optional(),
+    DATABASE_PORT: z.coerce.number().int().min(1).max(65535).default(5432),
+    DATABASE_USER: z.string().min(1).optional(),
+    DATABASE_PASSWORD: z.string().optional(),
+    DATABASE_NAME: z.string().min(1).optional(),
+    /** Secret for signing/encrypting sessions & tokens (>= 32 chars). `openssl rand -base64 32` */
+    BETTER_AUTH_SECRET: z.string().min(32, 'must be at least 32 characters'),
+    /** Public base URL of the API (as seen by the browser), e.g. https://app.example.com */
+    BETTER_AUTH_URL: z.url(),
+    /** Origin(s) of the web app, comma-separated. Used for CORS and Better Auth trusted origins. */
+    WEB_ORIGIN: z
+      .string()
+      .default('http://localhost:5173')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((s) => s.trim().replace(/\/$/, ''))
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.url()).min(1)),
+    /** Apply SQL migrations on startup. */
+    RUN_MIGRATIONS: boolish.default(true),
+    /** Base URL of the PDF render service (apps/pdf). */
+    PDF_SERVICE_URL: z.url().default('http://localhost:3001'),
+    /** Timeout of one PDF render in ms (export and preview). */
+    PDF_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(20_000),
+    /** PDF renders (export/preview) running at the same time; more are queued briefly, then answered with 503. */
+    PDF_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+    /**
+     * Public e-mail/password sign-up. Default `false`: only the very first account can sign up (it becomes admin);
+     * further accounts are created with `pnpm --filter @hte/api user:create`.
+     */
+    AUTH_SIGN_UP_ENABLED: boolish.default(false),
+  })
+  .superRefine((env, ctx) => {
+    const hasUrl = env.DATABASE_URL !== undefined
+    const hasParts = env.DATABASE_HOST !== undefined && env.DATABASE_USER !== undefined && env.DATABASE_NAME !== undefined
+    if (!hasUrl && !hasParts) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DATABASE_URL'],
+        message: 'set DATABASE_URL or DATABASE_HOST + DATABASE_USER + DATABASE_PASSWORD + DATABASE_NAME',
+      })
+    }
+    if (env.NODE_ENV !== 'production') return
+    if (PLACEHOLDER.test(env.BETTER_AUTH_SECRET)) {
+      ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_SECRET'], message: 'placeholder from .env.example – set a random secret (openssl rand -base64 32)' })
+    }
+    const password = hasUrl ? passwordOfUrl(env.DATABASE_URL!) : env.DATABASE_PASSWORD
+    if (password !== undefined && PLACEHOLDER.test(password)) {
+      ctx.addIssue({ code: 'custom', path: ['DATABASE_PASSWORD'], message: 'placeholder password from .env.example – set POSTGRES_PASSWORD' })
+    }
+  })
+  .transform(({ DATABASE_URL, DATABASE_HOST, DATABASE_PORT, DATABASE_USER, DATABASE_PASSWORD, DATABASE_NAME, ...rest }) => ({
+    ...rest,
+    DATABASE_URL:
+      DATABASE_URL ??
+      databaseUrl({ host: DATABASE_HOST!, port: DATABASE_PORT, user: DATABASE_USER!, password: DATABASE_PASSWORD ?? '', database: DATABASE_NAME! }),
+  }))
 
 export type Env = z.infer<typeof envSchema>
+
+function passwordOfUrl(url: string): string | undefined {
+  try {
+    return decodeURIComponent(new URL(url).password)
+  } catch {
+    return undefined
+  }
+}
+
+/** postgres:// URL with percent-encoded credentials (passwords may contain `@`, `/`, `#`, `%`, …). */
+export function databaseUrl(parts: { host: string; port: number; user: string; password: string; database: string }): string {
+  const auth = `${encodeURIComponent(parts.user)}${parts.password ? `:${encodeURIComponent(parts.password)}` : ''}`
+  return `postgres://${auth}@${parts.host}:${parts.port}/${encodeURIComponent(parts.database)}`
+}
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const parsed = envSchema.safeParse(source)

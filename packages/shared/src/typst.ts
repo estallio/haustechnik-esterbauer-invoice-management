@@ -1,12 +1,18 @@
 // Daten für das PDF-Template `apps/pdf/templates/invoice-v2.typ` (Format wie `sample-v2.json`
-// bzw. `company.example.json`). Das Template rechnet selbst; hier werden nur Rohdaten geliefert.
+// bzw. `company.example.json`). Alle gedruckten Beträge kommen fertig gerechnet als ganzzahlige Cent aus
+// `calculateDocumentTotals` (einzige Rechenquelle); das Template formatiert nur und summiert für den Seitenübertrag
+// die bereits gerundeten Zeilenbeträge in Cent (ganzzahlig, exakt).
 import { z } from 'zod'
 
+import { calculateDocumentTotals } from './calc.ts'
+import type { AlternativeTotals, LineAmounts } from './calc.ts'
 import { formatDate } from './dates.ts'
 import { centsToEuros } from './money.ts'
 import { derivePositionNumbers } from './positionNumbers.ts'
 import { DocumentTypeSchema, UnitSchema } from './schemas.ts'
 import type { Alternative, Document, ServicePeriod } from './schemas.ts'
+
+const Cents = z.int()
 
 /** Firmendaten für Kopf und Fußzeile des PDFs (`--input company=…`). */
 export const CompanySchema = z.object({
@@ -25,17 +31,35 @@ export const CompanySchema = z.object({
 })
 export type Company = z.infer<typeof CompanySchema>
 
-export const TypstAlternativeSchema = z.object({
+/** Zeile (Position oder Alternative). Gedruckt werden nur die Cent-Felder; `price` ist der Einzelpreis in Euro (informativ). */
+export const TypstLineSchema = z.object({
   id: z.string(),
   title: z.string(),
-  /** Einzelpreis in Euro */
+  /** Einzelpreis in Euro (informativ, vom Template nicht verwendet; gedruckt wird `priceCents`). */
   price: z.number(),
+  /** Einzelpreis in Cent */
+  priceCents: Cents,
   /** Menge */
   amount: z.number(),
   unit: UnitSchema,
   /** Rabatt in Prozent; fehlt bei 0. */
   discount: z.number().optional(),
   text: z.string(),
+  /** Einzelpreis × Menge ohne Rabatt, gerundet („statt …“). */
+  listTotalCents: Cents,
+  /** Rabattbetrag der Zeile (`listTotalCents − lineTotalCents`). */
+  discountCents: Cents,
+  /** Gesamtpreis der Zeile nach Rabatt. */
+  lineTotalCents: Cents,
+})
+
+export const TypstAlternativeSchema = TypstLineSchema.extend({
+  /**
+   * Mehr- (positiv) bzw. Minderpreis (negativ) gegenüber der rabattierten Position. `toTypstData` setzt ihn immer;
+   * optional nur, damit Positionen weiterhin als `TypstAlternative` (gemeinsamer Zeilentyp) verwendbar bleiben
+   * (`__fixtures__/sample.ts`). Fehlt er, bricht das Template mit einem Fehler ab (statt falsch zu drucken).
+   */
+  differenceCents: Cents.optional(),
 })
 export type TypstAlternative = z.infer<typeof TypstAlternativeSchema>
 
@@ -45,10 +69,12 @@ export const TypstGroupSchema = z.object({
   /** „1.“ */
   pos: z.string(),
   title: z.string(),
+  /** Summe der Positionen dieser Gruppe (nach Positionsrabatt, vor Belegrabatt). */
+  subtotalCents: Cents,
 })
 export type TypstGroup = z.infer<typeof TypstGroupSchema>
 
-export const TypstPositionSchema = TypstAlternativeSchema.extend({
+export const TypstPositionSchema = TypstLineSchema.extend({
   type: z.literal('POSITION'),
   /** „1.“ bzw. „1.1“ */
   pos: z.string(),
@@ -70,7 +96,7 @@ export const TypstDocumentDataSchema = z.object({
   customer: z.object({
     name: z.string(),
     address: z.string(),
-    /** UID des Empfängers – vom Template derzeit noch nicht angezeigt. */
+    /** UID des Empfängers (nur Unternehmen), wird unter der Anschrift gedruckt. */
     uid: z.string().optional(),
   }),
   /** Betreff; fehlt, wenn leer. */
@@ -79,9 +105,21 @@ export const TypstDocumentDataSchema = z.object({
   headerText: z.string(),
   /** USt.-Satz in Prozent */
   tax: z.number(),
+  /** Übergang der Steuerschuld (§ 19 Abs. 1a UStG); fehlt, wenn nicht gesetzt. */
+  reverseCharge: z.literal(true).optional(),
   /** Belegrabatt in Prozent; fehlt bei 0. */
   discount: z.number().optional(),
   positions: z.array(z.discriminatedUnion('type', [TypstGroupSchema, TypstPositionSchema])),
+  /** Belegsummen aus `calculateDocumentTotals`, in Cent. */
+  totals: z.object({
+    /** Summe aller Positionen (nach Positionsrabatten). */
+    positionsSumCents: Cents,
+    /** Belegrabatt (positiver Betrag, wird abgezogen). */
+    documentDiscountCents: Cents,
+    netCents: Cents,
+    vatCents: Cents,
+    grossCents: Cents,
+  }),
   footerText: z.string(),
 })
 export type TypstDocumentData = z.infer<typeof TypstDocumentDataSchema>
@@ -105,26 +143,44 @@ export function formatServicePeriod(period: ServicePeriod): string {
   }
 }
 
-function toTypstLine(line: Alternative): TypstAlternative {
+export type TypstLine = z.infer<typeof TypstLineSchema>
+
+function toTypstLine(line: Alternative, amounts: LineAmounts): TypstLine {
   return {
     id: line.id,
     title: line.title,
     price: centsToEuros(line.unitPriceCents),
+    priceCents: line.unitPriceCents,
     amount: line.quantity,
     unit: line.unit,
     ...(line.discountPercent !== 0 ? { discount: line.discountPercent } : {}),
     text: line.text,
+    listTotalCents: amounts.listTotalCents,
+    discountCents: amounts.discountCents,
+    lineTotalCents: amounts.lineTotalCents,
   }
+}
+
+function toTypstAlternative(line: Alternative, amounts: AlternativeTotals | undefined): TypstAlternative {
+  if (!amounts) throw new Error(`Keine Beträge für Alternative ${line.id}`)
+  return { ...toTypstLine(line, amounts), differenceCents: amounts.differenceCents }
 }
 
 /**
  * Baut die Eingaben für das Typst-Template. Optionale Felder (Gültig bis, Kundennummer, Leistungszeitraum, Betreff,
  * Rabatte = 0) werden weggelassen, wie in den Beispieldaten. Die UID des Empfängers wird als
  * `customer.uid` mitgegeben, falls vorhanden (vom Template derzeit noch nicht angezeigt).
+ *
+ * Alle Beträge (Zeilen, Alternativen-Differenzen, Gruppensummen, Belegsummen) stammen aus
+ * `calculateDocumentTotals` und werden als ganzzahlige Cent übergeben – das Template rechnet nicht selbst.
  */
 export function toTypstData(document: Document, company: Company): TypstInput {
   const numbers = derivePositionNumbers(document.items)
+  const totals = calculateDocumentTotals(document)
   const { customer } = document
+  // Zuordnung über die Reihenfolge, nicht über die ID (Altdaten können doppelte IDs enthalten).
+  let positionIndex = 0
+  let groupIndex = 0
   const data: TypstDocumentData = {
     type: document.type,
     documentId: document.number ?? '',
@@ -141,13 +197,33 @@ export function toTypstData(document: Document, company: Company): TypstInput {
     headline: document.headline,
     headerText: document.headerText,
     tax: document.vatRate,
+    ...(document.reverseCharge ? { reverseCharge: true as const } : {}),
     ...(document.discountPercent !== 0 ? { discount: document.discountPercent } : {}),
     positions: document.items.map((item): TypstGroup | TypstPosition => {
       const pos = numbers.get(item.id) ?? ''
-      if (item.type === 'GROUP') return { id: item.id, type: 'GROUP', pos, title: item.title }
-      const { id, ...line } = toTypstLine(item)
-      return { id, type: 'POSITION', pos, ...line, alternatives: item.alternatives.map(toTypstLine) }
+      if (item.type === 'GROUP') {
+        const group = totals.groups[groupIndex++]
+        if (!group) throw new Error(`Keine Summe für Gruppe ${item.id}`)
+        return { id: item.id, type: 'GROUP', pos, title: item.title, subtotalCents: group.subtotalCents }
+      }
+      const amounts = totals.positions[positionIndex++]
+      if (!amounts) throw new Error(`Keine Beträge für Position ${item.id}`)
+      const { id, ...line } = toTypstLine(item, amounts)
+      return {
+        id,
+        type: 'POSITION',
+        pos,
+        ...line,
+        alternatives: item.alternatives.map((alternative, index) => toTypstAlternative(alternative, amounts.alternatives[index])),
+      }
     }),
+    totals: {
+      positionsSumCents: totals.positionsSumCents,
+      documentDiscountCents: totals.documentDiscountCents,
+      netCents: totals.netCents,
+      vatCents: totals.vatCents,
+      grossCents: totals.grossCents,
+    },
     footerText: document.footerText,
   }
   return { data, company: CompanySchema.parse(company) }

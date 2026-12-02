@@ -4,6 +4,8 @@ import company from '../../pdf/templates/company.example.json' with { type: 'jso
 import { legacyDexieExport, legacyRxdbDump } from '../../../packages/shared/src/__fixtures__/legacyDocuments.ts'
 import { createCustomer, createDocument, deleteCustomer, getDocument, listDocuments, toDomainDocument, updateCustomer, updateNumberRanges } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
+import { eq } from 'drizzle-orm'
+import { issuedNumbers } from '../src/db/schema/index.ts'
 import { api, createTestApp, signIn } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
@@ -24,7 +26,7 @@ describe('auth required', () => {
     for (const [method, path] of routes) {
       const res = await t.app.request(path, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? null : '{}' })
       expect(res.status, `${method} ${path}`).toBe(401)
-      expect(await res.json()).toMatchObject({ error: 'http_error', message: 'Nicht angemeldet' })
+      expect(await res.json()).toEqual({ error: 'unauthorized', message: 'Nicht angemeldet' })
     }
   })
 
@@ -49,8 +51,9 @@ describe('auth required', () => {
         '/api/import/legacy',
       ]),
     )
-    expect(doc.paths['/api/documents']?.post?.security).toEqual([{ cookieAuth: [] }])
+    expect(doc.paths['/api/documents']?.post?.security).toEqual([{ cookieAuth: [] }, { apiKey: [] }])
     expect(doc.components.securitySchemes.cookieAuth).toBeDefined()
+    expect(doc.components.securitySchemes.apiKey).toMatchObject({ type: 'apiKey', in: 'header', name: 'x-api-key' })
     expect(Object.keys(doc.components.schemas)).toEqual(
       expect.arrayContaining(['Document', 'DocumentCreateInput', 'DocumentResult', 'Check', 'ExportResult', 'OfferInvoicing', 'Customer', 'Error']),
     )
@@ -232,6 +235,13 @@ describe('legacy import', () => {
     ])
     const imported = await getDocument(t.ctx, 'OFFER-old0')
     expect(imported).toMatchObject({ number: '2020-001', date: '2020-09-13', vatRate: 20, totals: { netCents: 120_000, grossCents: 144_000 } })
+    // Numbered legacy documents were issued in the old app: exported, number consumed.
+    expect(imported.exportedAt).not.toBeNull()
+    expect(await t.db.select().from(issuedNumbers).where(eq(issuedNumbers.documentId, 'OFFER-old0'))).toEqual([
+      expect.objectContaining({ type: 'OFFER', number: '2020-001' }),
+    ])
+    // Without its number (conflict) the legacy invoice can't stay „Wartet auf Zahlung“: draft again.
+    expect(await getDocument(t.ctx, 'INVOICE-abc123')).toMatchObject({ number: null, status: 'DRAFT', exportedAt: null })
     const again = await importLegacyDocuments(t.ctx, { dump: legacyRxdbDump })
     expect(again.imported).toEqual([])
     expect(again.skipped.map((s) => s.reason)).toEqual([expect.stringContaining('bereits vorhanden'), expect.stringContaining('bereits vorhanden')])

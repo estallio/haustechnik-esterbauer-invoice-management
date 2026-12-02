@@ -4,32 +4,45 @@
 //
 // Principle „frei bearbeitbar + Prüfungen“: saving only fails for structurally invalid input, a number taken by
 // another document (409) or a stale version (409). Everything else is reported as checks in the result.
+// Hard rules (legal state of invoices): invoice status SENT/PAID/CANCELLED only after the export (422), deleting or
+// renumbering an exported invoice only with `confirm: true` by an admin (409 otherwise; audit log), exported numbers
+// are never reissued (`issued_numbers`). Agents (MCP/API keys) only work on drafts (see `permissions.ts`).
 import {
   DOCUMENT_TYPE_LABELS,
   DocumentItemsSchema,
   DocumentSchema,
+  INVOICE_STATUSES_REQUIRING_EXPORT,
+  MAX_DOCUMENT_TOTAL_CENTS,
   calculateDocumentTotals,
   checkDocumentDeletion,
   convertOfferToInvoice,
   createEmptyDocument,
+  exportedInvoiceChangeCheck,
+  formatMoney,
   hasErrors,
   isoDateInTimeZone,
+  offerOverbillingCheck,
   randomId,
   runChecks,
   statusLabel,
+  statusRequiresExportCheck,
 } from '@hte/shared'
+import type { CalculableDocument, InvoiceStatus } from '@hte/shared'
 import type { Check, CustomerSnapshot, Document, DocumentItem, DocumentType, Invoice, Offer } from '@hte/shared'
 import { and, asc, count, desc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { documents } from '../db/schema/index.ts'
+import { appendAudit } from './audit.ts'
 import type { ServiceContext } from './context.ts'
-import { nowOf } from './context.ts'
+import { actorOf, nowOf } from './context.ts'
 import { assertCustomerExists, customerSnapshot } from './customers.ts'
 import { ServiceError, notFound, parseOrThrow } from './errors.ts'
-import { releaseReservation, reserveManualNumber, reserveNextNumber, usedNumbers } from './numbers.ts'
+import { recordIssuedNumber, releaseReservation, reserveManualNumber, reserveNextNumber, usedNumbers } from './numbers.ts'
+import { forbidAgent, forbidden, isAgent, requireAdmin } from './permissions.ts'
 import {
   ConvertInputSchema,
+  DeleteOptionsSchema,
   DocumentCreateInputSchema,
   DocumentListFilterSchema,
   DocumentUpdateInputSchema,
@@ -40,6 +53,7 @@ import { getCompanySettings, getNumberRange } from './settings.ts'
 import type {
   ConvertInput,
   DocumentChecksResult,
+  DeleteOptions,
   DocumentCreateInput,
   DocumentDeleteResult,
   DocumentListFilter,
@@ -86,6 +100,7 @@ export function toStored(row: DocumentRow): StoredDocument {
     footerText: row.footerText,
     vatRate: row.vatRate,
     discountPercent: row.discountPercent,
+    reverseCharge: row.reverseCharge,
     items: row.items,
     sourceDocumentId: row.sourceDocumentId,
     createdAt: iso(row.createdAt),
@@ -133,9 +148,26 @@ export function toDomainDocument(stored: StoredDocument): Document {
   return document as Document
 }
 
+/**
+ * Totals of a document; amounts beyond `MAX_DOCUMENT_TOTAL_CENTS` (10 Mrd. €) are input errors (422) – they would
+ * overflow the database columns.
+ */
+export function boundedTotals(document: CalculableDocument) {
+  const totals = calculateDocumentTotals(document)
+  const largest = Math.max(Math.abs(totals.positionsSumCents), Math.abs(totals.netCents), Math.abs(totals.grossCents))
+  if (!Number.isSafeInteger(largest) || largest > MAX_DOCUMENT_TOTAL_CENTS) {
+    throw new ServiceError(
+      'validation_error',
+      `Die Belegsumme ist zu groß (höchstens ${formatMoney(MAX_DOCUMENT_TOTAL_CENTS)}) – bitte Mengen und Preise prüfen.`,
+      { issues: [{ path: ['items'], message: 'Belegsumme zu groß' }] },
+    )
+  }
+  return totals
+}
+
 /** Column values for a validated document, incl. recomputed totals. */
 export function documentRowValues(document: Document) {
-  const totals = calculateDocumentTotals(document)
+  const totals = boundedTotals(document)
   return {
     type: document.type,
     number: document.number,
@@ -149,6 +181,7 @@ export function documentRowValues(document: Document) {
     footerText: document.footerText,
     vatRate: document.vatRate,
     discountPercent: document.discountPercent,
+    reverseCharge: document.reverseCharge,
     servicePeriod: document.servicePeriod,
     validUntil: document.type === 'OFFER' ? document.validUntil : null,
     items: document.items,
@@ -200,6 +233,8 @@ function defined<T extends object>(value: T): Partial<T> {
 /** The number of this document was just set/changed/removed: previous number (for the change hints). */
 export interface NumberChange {
   previousNumber: string | null
+  /** The previous number was exported and stays consumed (`NUMBER_RETIRED` instead of „wird frei“). */
+  previousNumberRetired?: boolean
 }
 
 /**
@@ -210,10 +245,27 @@ export async function documentChecks(db: Db, stored: StoredDocument, options: { 
   const company = await getCompanySettings({ db })
   const { pattern } = await getNumberRange(db, stored.type)
   const used = await usedNumbers(db, stored.type, stored.id)
-  return runChecks(toDomainDocument(stored), {
+  const checks = runChecks(toDomainDocument(stored), {
     company,
     numbers: { pattern, usedNumbers: used, ...(options.numberChange ? { change: options.numberChange } : {}) },
   })
+  const overbilled = await overbillingCheck(db, stored)
+  return overbilled ? [...checks, overbilled] : checks
+}
+
+/**
+ * Partial invoices: warning `OFFER_OVERBILLED` on an offer and on its invoices if the (non-cancelled) invoices
+ * together exceed the offer total.
+ */
+async function overbillingCheck(db: Db, stored: StoredDocument): Promise<Check | null> {
+  let offer: StoredDocument | undefined = stored.type === 'OFFER' ? stored : undefined
+  if (!offer && stored.sourceDocumentId) {
+    const [row] = await db.select().from(documents).where(eq(documents.id, stored.sourceDocumentId))
+    if (row?.type === 'OFFER') offer = toStored(row)
+  }
+  if (!offer) return null
+  const invoicing = await offerInvoicing(db, offer)
+  return offerOverbillingCheck({ offerNumber: offer.number, offerGrossCents: offer.totals.grossCents, invoicedGrossCents: invoicing.invoicedGrossCents })
 }
 
 /** Invoices created from an offer and the amount invoiced (cancelled invoices don't count). */
@@ -309,7 +361,15 @@ export async function listDocuments(ctx: Pick<ServiceContext, 'db'>, filter: Doc
         ilike(documents.headline, pattern),
         sql`${documents.customer}->>'name' ilike ${pattern}`,
         sql`${documents.customer}->>'address' ilike ${pattern}`,
-        sql`${documents.items}::text ilike ${pattern}`,
+        // Only titles and texts of positions/groups and alternatives – never JSON keys or other values.
+        sql`exists (
+          select 1 from jsonb_array_elements(${documents.items}) as item
+          where item->>'title' ilike ${pattern} or item->>'text' ilike ${pattern}
+            or exists (
+              select 1 from jsonb_array_elements(coalesce(item->'alternatives', '[]'::jsonb)) as alternative
+              where alternative->>'title' ilike ${pattern} or alternative->>'text' ilike ${pattern}
+            )
+        )`,
       )!,
     )
   }
@@ -395,6 +455,11 @@ async function resolveCustomer(
  */
 export async function createDocument(ctx: ServiceContext, input: DocumentCreateInput): Promise<DocumentResult> {
   const data = parseOrThrow(DocumentCreateInputSchema, input, 'Beleg')
+  if (isAgent(ctx)) {
+    if (data.status !== undefined && data.status !== 'DRAFT') throw forbidden('Agents legen nur Entwürfe an (Status DRAFT).')
+    if (data.number !== undefined) throw forbidden('Agents dürfen keine Nummern setzen – Nummern vergibt das System.')
+  }
+  if (data.type === 'INVOICE' && data.status) assertInvoiceStatusAllowed(data.status, null)
   return ctx.db.transaction(async (tx) => {
     const now = iso(nowOf(ctx))
     const empty = createEmptyDocument(data.type, { now, ...(data.date ? { date: data.date } : {}) })
@@ -429,6 +494,36 @@ export function assertVersion(row: DocumentRow, expected: number | undefined): v
   if (expected !== undefined && row.version !== expected) throw versionConflict(row, expected)
 }
 
+/** Invoices: SENT/PAID/CANCELLED only after the export (legal state) – otherwise 422 with `STATUS_REQUIRES_EXPORT`. */
+function assertInvoiceStatusAllowed(status: InvoiceStatus, exportedAt: Date | null): void {
+  if (exportedAt === null && INVOICE_STATUSES_REQUIRING_EXPORT.includes(status)) {
+    const check = statusRequiresExportCheck(status)
+    throw new ServiceError('status_requires_export', check.message, { checks: [check], details: { status } })
+  }
+}
+
+/** Agents: only drafts that were never exported; no number changes; status only DRAFT. Checked on the locked row. */
+function assertAgentMayEdit(ctx: ServiceContext, row: DocumentRow, data: { number?: unknown; status?: unknown }): void {
+  if (!isAgent(ctx)) return
+  if (row.status !== 'DRAFT' || row.exportedAt !== null) {
+    const label = statusLabel({ type: row.type, status: row.status } as Pick<Offer, 'type' | 'status'>)
+    throw forbidden(
+      `Der Beleg ist „${label}“${row.exportedAt ? ' und wurde bereits exportiert' : ''} – Agents dürfen nur nie exportierte Entwürfe ändern. Bitte in der App ändern.`,
+      { status: row.status, exported: row.exportedAt !== null },
+    )
+  }
+  if (data.number !== undefined) throw forbidden('Agents dürfen Nummern nicht ändern – Nummern vergibt das System.')
+  if (data.status !== undefined && data.status !== 'DRAFT') throw forbidden('Agents dürfen den Status nur auf DRAFT (In Arbeit) setzen.')
+}
+
+/** Exported invoice: deleting/renumbering needs `confirm: true` (409 with the check otherwise) and an admin. */
+function assertExportedInvoiceChange(ctx: ServiceContext, row: DocumentRow, action: 'delete' | 'renumber', confirm: boolean | undefined): void {
+  if (row.type !== 'INVOICE' || row.exportedAt === null) return
+  const check = exportedInvoiceChangeCheck(action, row.number)
+  if (!confirm) throw new ServiceError('confirmation_required', check.message, { checks: [check], details: { documentId: row.id } })
+  requireAdmin(ctx, action === 'delete' ? 'Exportierte Rechnungen löschen' : 'Exportierte Rechnungen umnummerieren')
+}
+
 /**
  * Changes a document (only the provided fields; `items` replaces all items). Requires the current
  * `version`. A changed number is reserved (moving the reservation atomically; taken → `number_conflict`),
@@ -439,10 +534,13 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id, { forUpdate: true })
     assertVersion(row, data.version)
+    assertAgentMayEdit(ctx, row, data)
     const current = toDomainDocument(toStored(row))
     if (current.type === 'INVOICE' && data.validUntil) {
       throw new ServiceError('validation_error', '„Gültig bis“ gibt es nur bei Angeboten.')
     }
+    const numberChanges = data.number !== undefined && data.number !== row.number
+    if (numberChanges) assertExportedInvoiceChange(ctx, row, 'renumber', data.confirm)
 
     const customerIdChanged = data.customerId !== undefined && data.customerId !== row.customerId
     const customer = await resolveCustomer(
@@ -450,7 +548,7 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
       data.customerId,
       data.customer ?? (customerIdChanged ? undefined : current.customer),
     )
-    const { version: _version, number, customerId, items, validUntil, ...fields } = data
+    const { version: _version, confirm: _confirm, reason, number, customerId, items, validUntil, ...fields } = data
     const now = iso(nowOf(ctx))
     const document = validateDocument({
       ...current,
@@ -460,14 +558,28 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
       ...(items ? { items: withItemIds(items) } : {}),
       updatedAt: now,
     })
+    if (document.type === 'INVOICE' && document.status !== row.status) assertInvoiceStatusAllowed(document.status, row.exportedAt)
 
     let numberChange: NumberChange | undefined
     let nextNumber = row.number
-    if (number !== undefined && number !== row.number) {
+    if (numberChanges && number !== undefined) {
       if (number === null) await releaseReservation(tx, id)
       else await reserveManualNumber(tx, { type: document.type, documentId: id, number })
-      numberChange = { previousNumber: row.number }
+      const exported = row.exportedAt !== null
+      numberChange = { previousNumber: row.number, previousNumberRetired: exported && row.number !== null }
       nextNumber = number
+      if (exported) {
+        // The old number stays consumed (recorded at export); the new one is issued as well.
+        if (number !== null) await recordIssuedNumber(tx, document.type, number, id)
+        await appendAudit(tx, ctx, {
+          action: 'renumber',
+          documentId: id,
+          documentType: document.type,
+          number,
+          previousNumber: row.number,
+          reason: reason ?? null,
+        })
+      }
     }
 
     const [updated] = await tx
@@ -485,18 +597,35 @@ export async function updateDocument(ctx: ServiceContext, id: string, input: Doc
 }
 
 /**
- * Deletes a document permanently (no trash, no restore). Its number reservation goes with it. Deleting a
- * numbered (e.g. exported) invoice is allowed; the result reports the freed number (`NUMBER_FREED`, e.g.
- * „Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“). Invoices created from a deleted offer keep
- * existing (their `sourceDocumentId` becomes `null`). `version` is optional; if given, it must match.
+ * Deletes a document permanently (no trash, no restore). Its number reservation goes with it: a number that was
+ * never exported is freed (`NUMBER_FREED`, e.g. „Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“); the
+ * number of an exported document stays consumed (`NUMBER_RETIRED`). Deleting an **exported invoice** requires
+ * `confirm: true` and an admin (409 `confirmation_required` with the check otherwise) and is logged in the audit log
+ * with a snapshot of the document. Agents may not delete. Invoices created from a deleted offer keep existing (their
+ * `sourceDocumentId` becomes `null`). `version` is optional; if given, it must match.
  */
-export async function deleteDocument(ctx: ServiceContext, id: string, options: { version?: number } = {}): Promise<DocumentDeleteResult> {
+export async function deleteDocument(ctx: ServiceContext, id: string, input: DeleteOptions = {}): Promise<DocumentDeleteResult> {
+  const options = parseOrThrow(DeleteOptionsSchema, input, 'Löschen')
+  forbidAgent(ctx, 'Löschen')
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id, { forUpdate: true })
     assertVersion(row, options.version)
+    assertExportedInvoiceChange(ctx, row, 'delete', options.confirm)
     const stored = toStored(row)
     const { pattern } = await getNumberRange(tx, stored.type)
     const checks = checkDocumentDeletion(stored, { pattern, usedNumbers: await usedNumbers(tx, stored.type, id) })
+    if (row.exportedAt !== null) {
+      if (row.number) await recordIssuedNumber(tx, stored.type, row.number, id)
+      await appendAudit(tx, ctx, {
+        action: 'delete',
+        documentId: id,
+        documentType: stored.type,
+        number: row.number,
+        reason: options.reason ?? null,
+        // Snapshot for retention (BAO): the document as it was when it was deleted.
+        details: { document: stored, role: actorOf(ctx).role },
+      })
+    }
     await tx.delete(documents).where(eq(documents.id, id))
     return { document: stored, checks }
   })
@@ -583,7 +712,7 @@ export function documentTitle(document: Pick<Document, 'type' | 'number'>): stri
 export function calculateTotalsPreview(input: TotalsPreviewInput): TotalsPreview {
   const data = parseOrThrow(TotalsPreviewInputSchema, input, 'Positionen')
   const items = parseOrThrow(DocumentItemsSchema, withItemIds(data.items), 'Positionen')
-  const result = calculateDocumentTotals({ items, vatRate: data.vatRate, discountPercent: data.discountPercent })
+  const result = boundedTotals({ items, vatRate: data.vatRate, discountPercent: data.discountPercent, reverseCharge: data.reverseCharge })
   return {
     totals: {
       positionsSumCents: result.positionsSumCents,

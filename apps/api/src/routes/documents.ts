@@ -27,7 +27,7 @@ import {
   updateDocument,
 } from '../services/documents.ts'
 import { exportDocument, pdfDownloadPath } from '../services/export.ts'
-import { renderDocumentPdf } from '../services/pdf.ts'
+import { getDocumentPdf } from '../services/pdf.ts'
 import type { AppEnv } from '../types.ts'
 import { BooleanQuery, IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
@@ -42,7 +42,7 @@ const ListQuerySchema = z.object({
   customerName: z.string().optional().openapi({ description: 'Kundenname enthält' }),
   subject: z.string().optional().openapi({ description: 'Betreff enthält' }),
   projectName: z.string().optional().openapi({ description: 'Projektbezeichnung enthält' }),
-  q: z.string().optional().openapi({ description: 'Freitext (alle Wörter): Nummer, Kunde, Betreff, Projekt, Überschrift, Positionen' }),
+  q: z.string().optional().openapi({ description: 'Freitext (alle Wörter): Nummer, Kunde, Betreff, Projekt, Überschrift, Titel/Texte der Positionen' }),
   dateFrom: IsoDateSchema.optional(),
   dateTo: IsoDateSchema.optional(),
   netMinCents: z.coerce.number().int().optional().openapi({ description: 'Netto ab (Cent)' }),
@@ -91,6 +91,11 @@ const updateRoute = createRoute({
   security,
   middleware,
   summary: 'Beleg ändern (nur übergebene Felder; `version` erforderlich)',
+  description:
+    'Rechnungen: Status `SENT`/`PAID`/`CANCELLED` erst nach dem Export (sonst 422 `status_requires_export`). Eine exportierte ' +
+    'Rechnung umnummerieren nur mit `confirm: true` (Administratoren; sonst 409 `confirmation_required` mit `checks`); die ' +
+    'bisherige Nummer bleibt gesperrt, die Änderung wird protokolliert (`reason`). API-Schlüssel (Agents): nur nie exportierte ' +
+    'Entwürfe, keine Nummern, Status nur `DRAFT` (403).',
   request: { params: IdParamSchema, body: jsonBody(DocumentUpdateInputSchema) },
   responses: { 200: jsonContent(DocumentResultSchema, 'Geändert, mit Prüfungen'), ...errorResponses(404, 409, 422) },
 })
@@ -101,10 +106,18 @@ const deleteRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg endgültig löschen (Nummer wird frei; Hinweis bei Lücke im Nummernkreis)',
+  summary: 'Beleg endgültig löschen (nicht exportierte Nummer wird frei; exportierte Nummern bleiben gesperrt)',
+  description:
+    'Exportierte Rechnungen nur mit `confirm=true` (Administratoren; sonst 409 `confirmation_required` mit `checks` – ' +
+    'empfohlen ist Stornieren + Gutschrift). Gelöscht wird endgültig; das Protokoll (audit log) behält eine Kopie. ' +
+    'Agents (API-Schlüssel) dürfen nicht löschen (403).',
   request: {
     params: IdParamSchema,
-    query: z.object({ version: z.coerce.number().int().positive().optional() }),
+    query: z.object({
+      version: z.coerce.number().int().positive().optional(),
+      confirm: BooleanQuery.openapi({ description: 'Löschen einer exportierten Rechnung bestätigen' }),
+      reason: z.string().max(500).optional().openapi({ description: 'Begründung (Protokoll)' }),
+    }),
   },
   responses: { 200: jsonContent(DocumentDeleteResultSchema, 'Gelöscht, mit Prüfungen'), ...errorResponses(404, 409) },
 })
@@ -139,10 +152,12 @@ const exportRoute = createRoute({
   middleware,
   summary: 'Beleg exportieren/abschließen: Nummer vergeben (falls keine), Status „Beim Kunden“ bzw. „Wartet auf Zahlung“, PDF',
   description:
-    'Prüfungen mit Schweregrad `error` verhindern den Export (422 `export_blocked` mit `checks`). Schlägt die PDF-Erstellung ' +
-    'fehl, wird nichts geändert (keine Nummer verbraucht). Das PDF kommt Base64-kodiert in `pdf.base64`.',
+    'Prüfungen mit Schweregrad `error` verhindern den Export (422 `export_blocked` mit `checks`). Rechnungsdatum vor heute → ' +
+    'Exportdatum (Hinweis `DATE_SET_TO_EXPORT_DATE`). Schlägt die PDF-Erstellung fehl (Zeitlimit 20 s), wird nichts geändert ' +
+    '(keine Nummer verbraucht). Das PDF wird gespeichert (`GET …/pdf`) und kommt Base64-kodiert in `pdf.base64`; die Nummer ' +
+    'bleibt danach dauerhaft vergeben. 503 `busy`, wenn der PDF-Dienst ausgelastet ist. Agents nur mit `agentsMayExport`.',
   request: { params: IdParamSchema, body: jsonBody(ExportInputSchema, false) },
-  responses: { 200: jsonContent(ExportResultSchema, 'Exportiert, mit PDF'), ...errorResponses(404, 409, 422, 502) },
+  responses: { 200: jsonContent(ExportResultSchema, 'Exportiert, mit PDF'), ...errorResponses(404, 409, 422, 502, 503) },
 })
 
 const checksRoute = createRoute({
@@ -162,14 +177,21 @@ const pdfRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'PDF des Belegs (Typst; Vorschau des aktuellen Stands, ändert nichts)',
-  request: { params: IdParamSchema, query: z.object({ download: BooleanQuery }) },
+  summary: 'PDF des Belegs: exportiert → gespeichertes PDF des letzten Exports, sonst bzw. mit `preview=true` Vorschau des aktuellen Stands',
+  description: 'Header `X-Pdf-Source`: `stored` (gespeichertes Export-PDF) oder `preview` (neu erzeugt). Ändert nichts.',
+  request: {
+    params: IdParamSchema,
+    query: z.object({
+      download: BooleanQuery,
+      preview: BooleanQuery.openapi({ description: 'Aktuellen Stand neu erzeugen statt des gespeicherten Export-PDFs' }),
+    }),
+  },
   responses: {
     200: {
       description: 'PDF',
       content: { 'application/pdf': { schema: z.string().openapi({ type: 'string', format: 'binary' }) } },
     },
-    ...errorResponses(404, 422, 502),
+    ...errorResponses(404, 422, 502, 503),
   },
 })
 
@@ -193,8 +215,12 @@ export function registerDocuments(app: OpenAPIHono<AppEnv>) {
   })
 
   app.openapi(deleteRoute, async (c) => {
-    const { version } = c.req.valid('query')
-    const result = await deleteDocument(serviceContext(c), c.req.valid('param').id, version === undefined ? {} : { version })
+    const { version, confirm, reason } = c.req.valid('query')
+    const result = await deleteDocument(serviceContext(c), c.req.valid('param').id, {
+      ...(version === undefined ? {} : { version }),
+      ...(confirm === undefined ? {} : { confirm: confirm === 'true' }),
+      ...(reason === undefined ? {} : { reason }),
+    })
     return c.json(result, 200)
   })
 
@@ -230,11 +256,13 @@ export function registerDocuments(app: OpenAPIHono<AppEnv>) {
   app.openapi(checksRoute, async (c) => c.json(await getDocumentChecks(serviceContext(c), c.req.valid('param').id), 200))
 
   app.openapi(pdfRoute, async (c) => {
-    const { pdf, filename } = await renderDocumentPdf(serviceContext(c), c.req.valid('param').id)
-    const disposition = c.req.valid('query').download === 'true' ? 'attachment' : 'inline'
+    const query = c.req.valid('query')
+    const { pdf, filename, source } = await getDocumentPdf(serviceContext(c), c.req.valid('param').id, { preview: query.preview === 'true' })
+    const disposition = query.download === 'true' ? 'attachment' : 'inline'
     return c.body(pdf, 200, {
       'Content-Type': 'application/pdf',
       'Content-Length': String(pdf.length),
+      'X-Pdf-Source': source,
       'Content-Disposition': `${disposition}; filename="${filename.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       'Cache-Control': 'no-store',
     })

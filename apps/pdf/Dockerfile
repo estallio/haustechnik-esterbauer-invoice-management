@@ -45,4 +45,5 @@ ENV NODE_ENV=production \
 WORKDIR /repo/apps/pdf
 USER node
 EXPOSE 3001
-CMD ["pnpm", "start"]
+# node directly (not pnpm as PID 1) so SIGTERM reaches the service; compose adds tini (`init: true`).
+CMD ["node", "--import", "tsx", "src/index.ts"]

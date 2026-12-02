@@ -1,5 +1,6 @@
-// MCP endpoint (Streamable HTTP, stateless): POST/GET/DELETE /mcp. Requires a Better Auth session
-// (cookie, or `Authorization: Bearer <session token>` via the bearer plugin).
+// MCP endpoint (Streamable HTTP, stateless): POST/GET/DELETE /mcp. Requires an API key (`x-api-key` or
+// `Authorization: Bearer hte_…`) or a Better Auth session. MCP tools always act as agent (drafts only, see
+// `services/permissions.ts`), whatever the sign-in.
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { createMcpServer } from '../mcp/server.ts'
@@ -18,7 +19,7 @@ export function registerMcp(app: OpenAPIHono<AppEnv>) {
         { Allow: 'POST' },
       )
     }
-    const server = createMcpServer(serviceContext(c))
+    const server = createMcpServer(serviceContext(c, { agent: true }))
     // Stateless: no session id; JSON responses instead of SSE for POST.
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     await server.connect(transport)

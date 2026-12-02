@@ -18,7 +18,8 @@
       "id": "g1",
       "type": "GROUP",
       "pos": "1.",
-      "title": "Demontage und Entsorgung"
+      "title": "Demontage und Entsorgung",
+      "subtotalCents": 61500
     },
     {
       "id": "p11",
@@ -26,9 +27,13 @@
       "pos": "1.1",
       "title": "Demontage Gas-Kombitherme inkl. Abgasleitung",
       "price": 380,
+      "priceCents": 38000,
       "amount": 1,
       "unit": "FLAT_RATE",
       "text": "Gasleitung fachgerecht absperren und verplomben\nAltgerät zur Entsorgung abtransportieren",
+      "listTotalCents": 38000,
+      "discountCents": 0,
+      "lineTotalCents": 38000,
       "alternatives": []
     },
     {
@@ -37,9 +42,13 @@
       "pos": "1.2",
       "title": "Entsorgung Altgerät und Kleinmaterial",
       "price": 145,
+      "priceCents": 14500,
       "amount": 1,
       "unit": "FLAT_RATE",
       "text": "",
+      "listTotalCents": 14500,
+      "discountCents": 0,
+      "lineTotalCents": 14500,
       "alternatives": []
     },
     {
@@ -48,16 +57,21 @@
       "pos": "1.3",
       "title": "Abmeldung Gaszähler beim Netzbetreiber",
       "price": 90,
+      "priceCents": 9000,
       "amount": 1,
       "unit": "FLAT_RATE",
       "text": "",
+      "listTotalCents": 9000,
+      "discountCents": 0,
+      "lineTotalCents": 9000,
       "alternatives": []
     },
     {
       "id": "g2",
       "type": "GROUP",
       "pos": "2.",
-      "title": "Wärmepumpe"
+      "title": "Wärmepumpe",
+      "subtotalCents": 1351600
     },
     {
       "id": "p21",
@@ -65,26 +79,40 @@
       "pos": "2.1",
       "title": "Luft/Wasser-Wärmepumpe 8 kW, Monoblock",
       "price": 9840,
+      "priceCents": 984000,
       "amount": 1,
       "unit": "PIECES",
       "discount": 10,
       "text": "Heizleistung 8 kW bei A2/W35, COP 4,6\nKältemittel R290, Schallleistung 52 dB(A)\ninkl. Konsole und Kondensatablauf",
+      "listTotalCents": 984000,
+      "discountCents": 98400,
+      "lineTotalCents": 885600,
       "alternatives": [
         {
           "id": "p21a",
           "title": "Luft/Wasser-Wärmepumpe 10 kW, Split",
           "price": 11250,
+          "priceCents": 1125000,
           "amount": 1,
           "unit": "PIECES",
-          "text": "Leistungsreserve für den geplanten Dachausbau"
+          "text": "Leistungsreserve für den geplanten Dachausbau",
+          "listTotalCents": 1125000,
+          "discountCents": 0,
+          "lineTotalCents": 1125000,
+          "differenceCents": 239400
         },
         {
           "id": "p21b",
           "title": "Sole/Wasser-Wärmepumpe 8 kW inkl. Tiefenbohrung",
           "price": 24900,
+          "priceCents": 2490000,
           "amount": 1,
           "unit": "FLAT_RATE",
-          "text": "Bohrtiefe ca. 120 m, wasserrechtliche Bewilligung erforderlich"
+          "text": "Bohrtiefe ca. 120 m, wasserrechtliche Bewilligung erforderlich",
+          "listTotalCents": 2490000,
+          "discountCents": 0,
+          "lineTotalCents": 2490000,
+          "differenceCents": 1604400
         }
       ]
     },
@@ -94,9 +122,13 @@
       "pos": "2.2",
       "title": "Hydraulikmodul mit Pufferspeicher 100 l",
       "price": 2310,
+      "priceCents": 231000,
       "amount": 1,
       "unit": "PIECES",
       "text": "",
+      "listTotalCents": 231000,
+      "discountCents": 0,
+      "lineTotalCents": 231000,
       "alternatives": []
     },
     {
@@ -105,9 +137,13 @@
       "pos": "2.3",
       "title": "Montage und Inbetriebnahme Wärmepumpe",
       "price": 78,
+      "priceCents": 7800,
       "amount": 16,
       "unit": "HOURS",
       "text": "",
+      "listTotalCents": 124800,
+      "discountCents": 0,
+      "lineTotalCents": 124800,
       "alternatives": []
     },
     {
@@ -116,9 +152,13 @@
       "pos": "2.4",
       "title": "Hydraulische Verbindungsleitung, gedämmt",
       "price": 38.5,
+      "priceCents": 3850,
       "amount": 12,
       "unit": "METERS",
       "text": "",
+      "listTotalCents": 46200,
+      "discountCents": 0,
+      "lineTotalCents": 46200,
       "alternatives": []
     },
     {
@@ -127,16 +167,21 @@
       "pos": "2.5",
       "title": "Elektroanschluss Wärmepumpe",
       "price": 640,
+      "priceCents": 64000,
       "amount": 1,
       "unit": "FLAT_RATE",
       "text": "Eigener Stromkreis mit FI-Schutzschalter\nAusführung durch konzessionierten Elektro-Partner",
+      "listTotalCents": 64000,
+      "discountCents": 0,
+      "lineTotalCents": 64000,
       "alternatives": []
     },
     {
       "id": "g3",
       "type": "GROUP",
       "pos": "3.",
-      "title": "Warmwasser"
+      "title": "Warmwasser",
+      "subtotalCents": 347900
     },
     {
       "id": "p31",
@@ -144,17 +189,26 @@
       "pos": "3.1",
       "title": "Warmwasser-Wärmepumpenspeicher 250 l",
       "price": 2980,
+      "priceCents": 298000,
       "amount": 1,
       "unit": "PIECES",
       "text": "emailliert, mit Magnesium-Schutzanode",
+      "listTotalCents": 298000,
+      "discountCents": 0,
+      "lineTotalCents": 298000,
       "alternatives": [
         {
           "id": "p31a",
           "title": "Frischwasserstation mit Pufferspeicher 500 l",
           "price": 4120,
+          "priceCents": 412000,
           "amount": 1,
           "unit": "SET",
-          "text": "hygienische Warmwasserbereitung im Durchlaufprinzip\nkein Legionellen-Schaltprogramm erforderlich"
+          "text": "hygienische Warmwasserbereitung im Durchlaufprinzip\nkein Legionellen-Schaltprogramm erforderlich",
+          "listTotalCents": 412000,
+          "discountCents": 0,
+          "lineTotalCents": 412000,
+          "differenceCents": 114000
         }
       ]
     },
@@ -164,9 +218,13 @@
       "pos": "3.2",
       "title": "Zirkulationspumpe mit Zeitschaltuhr",
       "price": 285,
+      "priceCents": 28500,
       "amount": 1,
       "unit": "PIECES",
       "text": "",
+      "listTotalCents": 28500,
+      "discountCents": 0,
+      "lineTotalCents": 28500,
       "alternatives": []
     },
     {
@@ -175,16 +233,21 @@
       "pos": "3.3",
       "title": "Sicherheitsgruppe und Ausdehnungsgefäß 18 l",
       "price": 214,
+      "priceCents": 21400,
       "amount": 1,
       "unit": "SET",
       "text": "",
+      "listTotalCents": 21400,
+      "discountCents": 0,
+      "lineTotalCents": 21400,
       "alternatives": []
     },
     {
       "id": "g4",
       "type": "GROUP",
       "pos": "4.",
-      "title": "Bad und Sanitär"
+      "title": "Bad und Sanitär",
+      "subtotalCents": 592500
     },
     {
       "id": "p41",
@@ -192,10 +255,14 @@
       "pos": "4.1",
       "title": "Bodengleiche Dusche 90 × 120 cm mit Duschrinne",
       "price": 1180,
+      "priceCents": 118000,
       "amount": 1,
       "unit": "PIECES",
       "discount": 5,
       "text": "Verbundabdichtung im gesamten Duschbereich\nDuschrinne 80 cm, Edelstahl gebürstet",
+      "listTotalCents": 118000,
+      "discountCents": 5900,
+      "lineTotalCents": 112100,
       "alternatives": []
     },
     {
@@ -204,9 +271,13 @@
       "pos": "4.2",
       "title": "Wand-WC spülrandlos mit Vorwandelement",
       "price": 865,
+      "priceCents": 86500,
       "amount": 1,
       "unit": "SET",
       "text": "",
+      "listTotalCents": 86500,
+      "discountCents": 0,
+      "lineTotalCents": 86500,
       "alternatives": []
     },
     {
@@ -215,17 +286,26 @@
       "pos": "4.3",
       "title": "Waschtisch 80 cm mit Unterschrank",
       "price": 1240,
+      "priceCents": 124000,
       "amount": 1,
       "unit": "PIECES",
       "text": "",
+      "listTotalCents": 124000,
+      "discountCents": 0,
+      "lineTotalCents": 124000,
       "alternatives": [
         {
           "id": "p43a",
           "title": "Doppelwaschtisch 120 cm mit Unterschrank",
           "price": 1890,
+          "priceCents": 189000,
           "amount": 1,
           "unit": "PIECES",
-          "text": "zwei Einhebelmischer, Ablaufgarnituren inklusive"
+          "text": "zwei Einhebelmischer, Ablaufgarnituren inklusive",
+          "listTotalCents": 189000,
+          "discountCents": 0,
+          "lineTotalCents": 189000,
+          "differenceCents": 65000
         }
       ]
     },
@@ -235,11 +315,15 @@
       "pos": "4.4",
       "title": "Thermostat-Brausegarnitur Unterputz",
       "price": 720,
+      "priceCents": 72000,
       "amount": 2,
       "unit": "SET",
+      "discount": 10,
       "text": "",
-      "alternatives": [],
-      "discount": 10
+      "listTotalCents": 144000,
+      "discountCents": 14400,
+      "lineTotalCents": 129600,
+      "alternatives": []
     },
     {
       "id": "p45",
@@ -247,9 +331,13 @@
       "pos": "4.5",
       "title": "Handtuch-Heizkörper elektrisch 50 × 120 cm",
       "price": 395,
+      "priceCents": 39500,
       "amount": 1,
       "unit": "PIECES",
       "text": "",
+      "listTotalCents": 39500,
+      "discountCents": 0,
+      "lineTotalCents": 39500,
       "alternatives": []
     },
     {
@@ -258,16 +346,21 @@
       "pos": "4.6",
       "title": "Montage Sanitärobjekte",
       "price": 72,
+      "priceCents": 7200,
       "amount": 14,
       "unit": "HOURS",
       "text": "",
+      "listTotalCents": 100800,
+      "discountCents": 0,
+      "lineTotalCents": 100800,
       "alternatives": []
     },
     {
       "id": "g5",
       "type": "GROUP",
       "pos": "5.",
-      "title": "Regie und Nebenleistungen"
+      "title": "Regie und Nebenleistungen",
+      "subtotalCents": 82400
     },
     {
       "id": "p51",
@@ -275,9 +368,13 @@
       "pos": "5.1",
       "title": "Anfahrt und Baustelleneinrichtung",
       "price": 45,
+      "priceCents": 4500,
       "amount": 6,
       "unit": "UNIT",
       "text": "je Arbeitstag eine Anfahrt",
+      "listTotalCents": 27000,
+      "discountCents": 0,
+      "lineTotalCents": 27000,
       "alternatives": []
     },
     {
@@ -286,9 +383,13 @@
       "pos": "5.2",
       "title": "Hydraulischer Abgleich und Einregulierung",
       "price": 78,
+      "priceCents": 7800,
       "amount": 3,
       "unit": "HOURS",
       "text": "inkl. Protokoll für den Förderantrag",
+      "listTotalCents": 23400,
+      "discountCents": 0,
+      "lineTotalCents": 23400,
       "alternatives": []
     },
     {
@@ -297,11 +398,22 @@
       "pos": "5.3",
       "title": "Kleinmaterial, Dicht- und Befestigungsmittel",
       "price": 320,
+      "priceCents": 32000,
       "amount": 1,
       "unit": "FLAT_RATE",
       "text": "",
+      "listTotalCents": 32000,
+      "discountCents": 0,
+      "lineTotalCents": 32000,
       "alternatives": []
     }
   ],
+  "totals": {
+    "positionsSumCents": 2435900,
+    "documentDiscountCents": 121795,
+    "netCents": 2314105,
+    "vatCents": 462821,
+    "grossCents": 2776926
+  },
   "footerText": "Das Angebot ist gültig bis 30.04.2027. Zahlungsbedingungen: 30 % bei Auftragserteilung, Rest nach Fertigstellung, zahlbar innerhalb von 14 Tagen ohne Abzug. Wir freuen uns auf Ihren Auftrag.\n\nMit freundlichen Grüßen\nFirma Muster"
 }

@@ -3,7 +3,16 @@ import { describe, expect, it } from 'vitest'
 import company from '../../../apps/pdf/templates/company.example.json' with { type: 'json' }
 import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: 'json' }
 import { documentFromSample } from './__fixtures__/sample.ts'
-import { checkDocumentDeletion, freedNumberCheck, hasErrors, runChecks } from './checks.ts'
+import {
+  checkDocumentDeletion,
+  exportDateCheck,
+  exportedInvoiceChangeCheck,
+  freedNumberCheck,
+  hasErrors,
+  offerOverbillingCheck,
+  runChecks,
+  statusRequiresExportCheck,
+} from './checks.ts'
 import type { Check, CheckContext } from './checks.ts'
 import { createEmptyDocument } from './defaults.ts'
 import { DocumentSchema } from './schemas.ts'
@@ -45,18 +54,19 @@ describe('runChecks', () => {
   })
 
   it('meldet fehlenden Kundennamen als Fehler, fehlende Anschrift je nach Betrag', () => {
+    // 120 € brutto: Kleinbetragsrechnung (§ 11 Abs. 6 UStG) → Name und Anschrift nur Warnungen
     const checks = runChecks(invoice({ customer: { name: ' ', address: '' } }))
     expect(find(checks, 'CUSTOMER_NAME_MISSING')).toEqual({
       code: 'CUSTOMER_NAME_MISSING',
-      severity: 'error',
-      message: 'Der Name des Kunden fehlt.',
+      severity: 'warning',
+      message: 'Der Name des Kunden fehlt (bei Kleinbetragsrechnungen bis 400 € brutto keine Pflichtangabe).',
       path: ['customer', 'name'],
     })
-    // 120 € brutto: Kleinbetragsrechnung → nur Warnung
     expect(find(checks, 'CUSTOMER_ADDRESS_MISSING')?.severity).toBe('warning')
     // über 400 € brutto: Pflichtangabe → Fehler
-    const big = runChecks(invoice({ customer: { name: 'X', address: '' }, items: [position('a', 40_000)] }))
+    const big = runChecks(invoice({ customer: { name: '', address: '' }, items: [position('a', 40_000)] }))
     expect(find(big, 'CUSTOMER_ADDRESS_MISSING')?.severity).toBe('error')
+    expect(find(big, 'CUSTOMER_NAME_MISSING')).toMatchObject({ severity: 'error', message: 'Der Name des Kunden fehlt.' })
     const offer = runChecks(DocumentSchema.parse({ ...invoice(), type: 'OFFER', customer: { name: 'X', address: '' }, items: [position('a', 90_000)] }))
     expect(find(offer, 'CUSTOMER_ADDRESS_MISSING')?.severity).toBe('warning')
   })
@@ -147,7 +157,10 @@ describe('runChecks', () => {
   it('meldet fehlende Firmendaten bzw. fehlende Absender-UID als Fehler', () => {
     expect(find(runChecks(invoice(), { company: null }), 'COMPANY_MISSING')?.severity).toBe('error')
     expect(codes(runChecks(invoice()))).not.toContain('COMPANY_MISSING') // nicht geprüft
-    expect(find(runChecks(invoice(), { company: { ...company, uid: '' } }), 'COMPANY_UID_MISSING')?.severity).toBe('error')
+    // 120 € brutto: Kleinbetragsrechnung → UID des Absenders nur Warnung; darüber Fehler
+    expect(find(runChecks(invoice(), { company: { ...company, uid: '' } }), 'COMPANY_UID_MISSING')?.severity).toBe('warning')
+    const big = invoice({ items: [position('a', 40_000)] })
+    expect(find(runChecks(big, { company: { ...company, uid: '' } }), 'COMPANY_UID_MISSING')?.severity).toBe('error')
     const offer = DocumentSchema.parse({ ...invoice(), type: 'OFFER' })
     expect(runChecks(offer, { company: { ...company, uid: '' } })).toEqual([])
   })
@@ -204,15 +217,21 @@ describe('runChecks', () => {
 describe('checkDocumentDeletion / freedNumberCheck', () => {
   const used = ['2027-016', '2027-017', '2027-019']
 
-  it('warnt beim Löschen einer exportierten Rechnung vor der Lücke', () => {
+  it('meldet beim Löschen einer exportierten Rechnung, dass die Nummer gesperrt bleibt', () => {
     const exported = invoice({ number: '2027-018', exportedAt: now })
     expect(checkDocumentDeletion(exported, { pattern: P, usedNumbers: used })).toEqual([
       {
-        code: 'NUMBER_FREED',
-        severity: 'warning',
-        message: 'Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis. Der Beleg wurde bereits exportiert.',
+        code: 'NUMBER_RETIRED',
+        severity: 'info',
+        message: 'Rechnungsnummer 2027-018 wurde bereits exportiert und bleibt gesperrt – sie wird nicht erneut vergeben.',
         path: ['number'],
       },
+    ])
+  })
+
+  it('warnt beim Löschen einer nicht exportierten Rechnung mit Nummer vor der Lücke', () => {
+    expect(checkDocumentDeletion(invoice({ number: '2027-018' }), { pattern: P, usedNumbers: used })).toEqual([
+      { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.', path: ['number'] },
     ])
   })
 
@@ -225,5 +244,100 @@ describe('checkDocumentDeletion / freedNumberCheck', () => {
     expect(freedNumberCheck({ type: 'INVOICE', number: 'Sonder-1', pattern: P, usedNumbers: used }).message).toBe(
       'Rechnungsnummer Sonder-1 wird frei.',
     )
+  })
+})
+
+describe('Schwellen, Übergang der Steuerschuld, USt. 0', () => {
+  const business = { name: 'Bau GmbH', address: 'Industriestraße 1\n4020 Linz', isBusiness: true }
+  /** 20 % USt.: netto 833.333 → brutto 10.000,00 €; netto 833.334 → brutto 10.000,01 €. */
+  const grossInvoice = (netCents: number, overrides: Partial<DocumentInput> = {}) =>
+    invoice({ customer: business, items: [position('a', netCents)], ...overrides })
+
+  it('UID des Empfängers: ab 10.000,01 € brutto an Unternehmen ein Fehler, bei 10.000,00 € nicht', () => {
+    expect(codes(runChecks(grossInvoice(833_333), { company }))).toEqual([])
+    const over = runChecks(grossInvoice(833_334), { company })
+    expect(over).toEqual([
+      {
+        code: 'RECIPIENT_UID_MISSING',
+        severity: 'error',
+        message: 'Bei Rechnungen über 10.000 € brutto an Unternehmen ist die UID des Empfängers anzugeben.',
+        path: ['customer', 'uid'],
+      },
+    ])
+    expect(hasErrors(over)).toBe(true)
+    expect(runChecks(grossInvoice(833_334, { customer: { ...business, uid: 'ATU12345678' } }), { company })).toEqual([])
+    // Privatkunde: keine UID nötig
+    expect(runChecks(grossInvoice(833_334, { customer: { ...business, isBusiness: false } }), { company })).toEqual([])
+  })
+
+  it('Kleinbetragsrechnung: bis 400,00 € brutto Name/Anschrift/Absender-UID nur Warnungen, ab 400,01 € Fehler', () => {
+    const noCustomer = { name: '', address: '' }
+    const small = runChecks(invoice({ customer: noCustomer, items: [position('a', 33_333)] }), { company: { ...company, uid: '' } })
+    expect(small.map((c) => [c.code, c.severity])).toEqual([
+      ['CUSTOMER_NAME_MISSING', 'warning'],
+      ['CUSTOMER_ADDRESS_MISSING', 'warning'],
+      ['COMPANY_UID_MISSING', 'warning'],
+    ])
+    expect(hasErrors(small)).toBe(false)
+    const over = runChecks(invoice({ customer: noCustomer, items: [position('a', 33_334)] }), { company: { ...company, uid: '' } })
+    expect(over.map((c) => [c.code, c.severity])).toEqual([
+      ['CUSTOMER_NAME_MISSING', 'error'],
+      ['CUSTOMER_ADDRESS_MISSING', 'error'],
+      ['COMPANY_UID_MISSING', 'error'],
+    ])
+    // Angebote: Name bleibt immer ein Fehler
+    const offer = DocumentSchema.parse({ ...invoice({ customer: noCustomer }), type: 'OFFER' })
+    expect(find(runChecks(offer), 'CUSTOMER_NAME_MISSING')?.severity).toBe('error')
+  })
+
+  it('Übergang der Steuerschuld: USt. 0, UID des Empfängers Pflicht (Fehler), keine Kleinbetragsregel', () => {
+    const rc = grossInvoice(10_000, { reverseCharge: true })
+    const checks = runChecks(rc, { company: { ...company, uid: '' } })
+    expect(checks.map((c) => [c.code, c.severity])).toEqual([
+      ['REVERSE_CHARGE_UID_MISSING', 'error'],
+      ['COMPANY_UID_MISSING', 'error'],
+    ])
+    expect(runChecks(grossInvoice(10_000, { reverseCharge: true, customer: { ...business, uid: 'ATU12345678' } }), { company })).toEqual([])
+    // Angebot: nur Warnung
+    const offer = DocumentSchema.parse({ ...rc, type: 'OFFER' })
+    expect(find(runChecks(offer), 'REVERSE_CHARGE_UID_MISSING')?.severity).toBe('warning')
+    // Über 10.000 €: nur ein UID-Befund
+    expect(codes(runChecks(grossInvoice(2_000_000, { reverseCharge: true }), { company }))).toEqual(['REVERSE_CHARGE_UID_MISSING'])
+  })
+
+  it('warnt bei 0 % USt. ohne Übergang der Steuerschuld', () => {
+    expect(find(runChecks(invoice({ vatRate: 0 }), { company }), 'VAT_ZERO')).toMatchObject({ severity: 'warning', path: ['vatRate'] })
+    expect(codes(runChecks(invoice({ vatRate: 0, reverseCharge: true, customer: { ...business, uid: 'ATU1' } }), { company }))).toEqual([])
+  })
+})
+
+describe('Prüfungen der API', () => {
+  it('Status nach Export, exportierte Rechnungen ändern, Exportdatum, Überverrechnung', () => {
+    expect(statusRequiresExportCheck('PAID')).toMatchObject({ code: 'STATUS_REQUIRES_EXPORT', severity: 'error', message: expect.stringContaining('„Bezahlt“') })
+    expect(exportedInvoiceChangeCheck('delete', '2027-018')).toMatchObject({
+      code: 'EXPORTED_INVOICE_DELETE',
+      severity: 'error',
+      message: expect.stringContaining('stornieren'),
+    })
+    expect(exportedInvoiceChangeCheck('renumber', '2027-018')).toMatchObject({ code: 'EXPORTED_INVOICE_RENUMBER', path: ['number'] })
+    expect(exportDateCheck('2027-03-01', '2027-03-12')).toMatchObject({
+      code: 'DATE_SET_TO_EXPORT_DATE',
+      severity: 'info',
+      message: 'Das Rechnungsdatum wurde beim Export vom 01.03.2027 auf den 12.03.2027 (Ausstellungsdatum) gesetzt.',
+    })
+    expect(offerOverbillingCheck({ offerNumber: '2027-001', offerGrossCents: 10_000, invoicedGrossCents: 10_000 })).toBeNull()
+    expect(offerOverbillingCheck({ offerNumber: '2027-001', offerGrossCents: 10_000, invoicedGrossCents: 10_001 })).toMatchObject({
+      code: 'OFFER_OVERBILLED',
+      severity: 'warning',
+      message: expect.stringContaining('Angebot 2027-001'),
+    })
+  })
+
+  it('meldet bei Umnummerierung einer exportierten Nummer „bleibt gesperrt“ statt „wird frei“', () => {
+    const used = [{ number: '2027-001' }, { number: '2027-005' }]
+    const checks = runChecks(invoice({ number: '2027-006' }), {
+      numbers: { pattern: P, usedNumbers: used, change: { previousNumber: '2027-002', previousNumberRetired: true } },
+    })
+    expect(codes(checks)).toEqual(['NUMBER_RETIRED'])
   })
 })

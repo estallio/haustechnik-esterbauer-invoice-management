@@ -32,6 +32,7 @@ describe('toTypstData', () => {
       headerText: '',
       tax: 20,
       positions: [],
+      totals: { positionsSumCents: 0, documentDiscountCents: 0, netCents: 0, vatCents: 0, grossCents: 0 },
       footerText: draft.footerText,
     })
   })
@@ -69,5 +70,19 @@ describe('toTypstData', () => {
   it('lehnt unvollständige Firmendaten ab', () => {
     const { uid: _uid, ...incomplete } = company
     expect(() => toTypstData(documentFromSample(sampleV2), incomplete as typeof company)).toThrow()
+  })
+})
+
+describe('toTypstData – Übergang der Steuerschuld', () => {
+  it('übergibt reverseCharge und USt. 0 aus der Berechnung', () => {
+    const doc = { ...documentFromSample(sampleNoGroups), reverseCharge: true }
+    const { data } = toTypstData(doc, company)
+    expect(data.reverseCharge).toBe(true)
+    expect(data.totals.vatCents).toBe(0)
+    expect(data.totals.grossCents).toBe(data.totals.netCents)
+  })
+
+  it('lässt reverseCharge weg, wenn nicht gesetzt', () => {
+    expect('reverseCharge' in toTypstData(documentFromSample(sampleNoGroups), company).data).toBe(false)
   })
 })

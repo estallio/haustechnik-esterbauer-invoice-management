@@ -20,8 +20,13 @@ Design-Entwürfe (privat, claude.ai):
 - Variabler USt.-Satz (Standard 20 %).
 - Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
   **Leistungsdatum/-zeitraum**, UID des Absenders. **UID des Empfängers** (ohne „UID:“-Präfix unter der Anschrift) nur bei Unternehmen (Kunde als Unternehmen
-  markiert), Pflicht ab 10.000 € brutto – die App warnt, wenn sie fehlt. Kundennummer ist keine Pflichtangabe
+  markiert), Pflicht ab 10.000 € brutto – fehlt sie, ist das ein Fehler (blockiert den Export). Kundennummer ist keine Pflichtangabe
   (wird nur gedruckt, wenn vorhanden).
+- **Reverse Charge** (Übergang der Steuerschuld, § 19 Abs. 1a UStG, Bauleistungen an Unternehmen): Kennzeichen am
+  Beleg → USt. 0, UID des Empfängers Pflicht, Hinweis im PDF.
+- **Exportierte Rechnungen**: Nummer bleibt dauerhaft verbraucht (nie neu vergeben); Umnummerieren/Löschen nur durch
+  Admins mit ausdrücklicher Bestätigung, protokolliert; empfohlen wird Storno/Gutschrift. Das exportierte PDF wird
+  gespeichert. Status „Versendet/Bezahlt“ erst nach Export.
 - **Betreff** optional, wird im PDF als „Betreff: …“ gedruckt, wenn gesetzt.
 - **Projektbezeichnung** optional, nur intern für den Installateur (Suche/Liste), nicht im PDF.
 - Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
@@ -84,7 +89,9 @@ Design-Entwürfe (privat, claude.ai):
 
 ## 7. Plattform & Betrieb
 
-- Login mit **Better Auth** (Passkey, 2FA), Benutzerverwaltung, API-Schlüssel für MCP.
+- Login mit **Better Auth**: nur der erste Benutzer registriert sich selbst (Admin), weitere per Befehl
+  (`pnpm --filter @hte/api user:create`); Rollen Admin/Benutzer. **API-Schlüssel für Agents** (MCP/REST) mit
+  eingeschränkten Rechten: nur nie exportierte Entwürfe bearbeiten, keine Nummern, Export nur wenn erlaubt.
 - Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Worker, Backup.
 - Daten zentral am Server; Synchronisation zwischen Browser und Desktop-App über die API; optional Offline-Cache.
 - Regelmäßige Backups. Import des alten JSON-Exports (Electron-App v1.x) ist vorbereitet, aber vorerst zurückgestellt.

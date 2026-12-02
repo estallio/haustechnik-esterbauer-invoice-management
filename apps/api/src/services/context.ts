@@ -1,10 +1,27 @@
 import type { Db } from '../db/client.ts'
+import type { UserRole } from '../db/schema/index.ts'
+import type { RenderLimiter } from './limiter.ts'
 
-/** Everything a service needs. REST routes and (later) MCP tools build one per request/call. */
+/**
+ * Who performs an action:
+ * - `user`: a person signed in with a session (cookie / bearer session token),
+ * - `agent`: MCP tools (always) and REST requests with an API key – may only work on drafts (see `permissions.ts`),
+ * - `system`: internal calls (CLI, tests) – no restrictions.
+ */
+export interface Actor {
+  kind: 'user' | 'agent' | 'system'
+  role: UserRole
+}
+
+export const SYSTEM_ACTOR: Actor = { kind: 'system', role: 'admin' }
+
+/** Everything a service needs. REST routes and MCP tools build one per request/call. */
 export interface ServiceContext {
   db: Db
-  /** Signed-in user (stored as `created_by`); `null` for system tasks. */
+  /** Signed-in user (stored as `created_by`, audit log); `null` for system tasks. */
   userId: string | null
+  /** Acting user/agent; missing = `SYSTEM_ACTOR` (internal calls). */
+  actor?: Actor
   /** Clock, injectable for tests. Default: `new Date()`. */
   now?: () => Date
   /** PDF render service (apps/pdf). */
@@ -16,11 +33,15 @@ export interface PdfServiceConfig {
   url: string
   /** Injectable for tests. Default: global `fetch`. */
   fetch?: typeof fetch
-  /** Request timeout in ms (default 60 s). */
+  /** Timeout of one render in ms (default 20 s). */
   timeoutMs?: number
+  /** Bounds concurrent renders (default: a shared limiter with 4 slots). */
+  limiter?: RenderLimiter
 }
 
 export const nowOf = (ctx: ServiceContext): Date => (ctx.now ? ctx.now() : new Date())
+
+export const actorOf = (ctx: Pick<ServiceContext, 'actor'>): Actor => ctx.actor ?? SYSTEM_ACTOR
 
 /** Database handle inside or outside a transaction. */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0] | Db

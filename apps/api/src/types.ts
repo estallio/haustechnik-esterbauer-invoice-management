@@ -1,15 +1,25 @@
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
-import type { PdfServiceConfig } from './services/context.ts'
+import type { UserRole } from './db/schema/index.ts'
+import type { Actor, PdfServiceConfig } from './services/context.ts'
 
-export type SessionData = Auth['$Infer']['Session']
+/** Signed-in user of a request (session or API key). */
+export interface RequestUser {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+}
 
 export type AppEnv = {
   Variables: {
     db: Db
     auth: Auth
     pdf: PdfServiceConfig | undefined
-    user: SessionData['user']
-    session: SessionData['session']
+    user: RequestUser
+    /** `user` for sessions, `agent` for API keys (MCP sets `agent` itself). */
+    actor: Actor
+    /** How the request authenticated. */
+    authMethod: 'session' | 'api_key'
   }
 }

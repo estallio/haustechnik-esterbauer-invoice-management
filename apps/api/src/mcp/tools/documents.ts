@@ -1,20 +1,20 @@
-// Tools for offers and invoices. Agents only create drafts and may only set the status DRAFT or SENT.
+// Tools for offers and invoices. MCP tools always act as agent (see `services/permissions.ts`): create drafts, edit
+// only drafts that were never exported (no number changes, status only DRAFT), export only if `agentsMayExport`.
+// The services enforce this inside their transactions; the tool schemas just don't offer the rest.
 import { DocumentTypeSchema, formatMoney } from '@hte/shared'
 import { z } from 'zod'
-import { ServiceError } from '../../services/errors.ts'
 import {
   calculateTotalsPreview,
   convertOffer,
   createDocument,
   duplicateDocument,
-  getDocument,
   getDocumentChecks,
   getDocumentResult,
   listDocuments,
   updateDocument,
 } from '../../services/documents.ts'
 import { exportDocument, pdfDownloadPath } from '../../services/export.ts'
-import { renderDocumentPdf } from '../../services/pdf.ts'
+import { getDocumentPdf } from '../../services/pdf.ts'
 import type { RenderedPdf } from '../../services/pdf.ts'
 import {
   ConvertInputSchema,
@@ -38,9 +38,6 @@ import { checksText, documentLine, documentText, invoicingText } from './format.
 
 const idField = z.string().min(1).describe('ID des Belegs (aus search_documents)')
 
-/** Statuses an agent may set; everything else (accepted, paid, cancelled, …) is done by people in the app. */
-const AGENT_STATUSES = ['DRAFT', 'SENT'] as const
-
 const ListInput = DocumentListFilterSchema
 
 /** Text of a document result: document line, invoices of an offer, checks. */
@@ -63,10 +60,9 @@ const CreateInput = OfferCreateInputSchema.omit({ type: true, status: true, numb
   type: DocumentTypeSchema.describe('OFFER = Angebot, INVOICE = Rechnung'),
 })
 
-const UpdateInput = DocumentUpdateInputSchema.omit({ status: true, number: true }).extend({
+const UpdateInput = DocumentUpdateInputSchema.omit({ status: true, number: true, confirm: true, reason: true }).extend({
   id: idField,
-  status: z.enum(AGENT_STATUSES).optional().describe('Nur DRAFT (In Arbeit) oder SENT (Beim Kunden / Wartet auf Zahlung)'),
-  number: z.string().trim().min(1).optional().describe('Nummer manuell setzen; die Antwort enthält Hinweise (Lücke, Reihenfolge, Jahr, Format)'),
+  status: z.literal('DRAFT').optional().describe('Nur DRAFT (In Arbeit) – andere Status setzen Menschen in der App'),
 })
 
 export const documentTools: ToolModule = (server, ctx) => {
@@ -137,20 +133,13 @@ export const documentTools: ToolModule = (server, ctx) => {
       title: 'Beleg ändern',
       description:
         'Ändert nur die übergebenen Felder eines Belegs (`items` ersetzt alle Positionen). `version` ist erforderlich (aus get_document); ' +
-        'bei Versionskonflikt den Beleg neu laden. Der Status darf nur auf DRAFT oder SENT gesetzt werden, und nur Belege mit diesem Status ' +
-        'sind änderbar. Prüfungen (geänderte Nummer, Pflichtangaben, …) stehen in `checks`.',
+        'bei Versionskonflikt den Beleg neu laden. Nur Entwürfe (DRAFT), die nie exportiert wurden, sind änderbar; Nummern und Status ' +
+        'ändern Menschen in der App. Prüfungen (Pflichtangaben, …) stehen in `checks`.',
       input: UpdateInput,
       output: DocumentResultSchema,
     },
     async ({ id, ...changes }) => {
-      const current = await getDocument(ctx, id)
-      if (!(AGENT_STATUSES as readonly string[]).includes(current.status)) {
-        throw new ServiceError(
-          'conflict',
-          `Der Beleg ist „${current.statusLabel}“ und kann per Agent nicht mehr geändert werden. Bitte in der App ändern.`,
-          { details: { status: current.status } },
-        )
-      }
+      // Agent rules (draft, never exported, no number, status DRAFT) are checked by the service on the locked row.
       const result = await updateDocument(ctx, id, changes as DocumentUpdateInput)
       return { data: result, text: resultText('Beleg geändert: ', result) }
     },
@@ -227,7 +216,8 @@ export const documentTools: ToolModule = (server, ctx) => {
         'Schließt einen Beleg ab: vergibt die nächste Nummer aus dem Nummernkreis (falls noch keine gesetzt ist – bei Rechnungen der Normalfall), ' +
         'setzt den Status von DRAFT auf SENT („Beim Kunden“ bzw. „Wartet auf Zahlung“), speichert den Exportzeitpunkt und erzeugt das PDF ' +
         '(eingebettete Ressource, Base64). Prüfungen mit Schweregrad error verhindern den Export (Tool-Fehler mit der Liste). ' +
-        'Nur aufrufen, wenn der Benutzer den Beleg wirklich abschließen will – die Rechnungsnummer ist danach vergeben.',
+        'Nur aufrufen, wenn der Benutzer den Beleg wirklich abschließen will – die Rechnungsnummer ist danach dauerhaft vergeben. ' +
+        'Für Agents nur erlaubt, wenn ein Administrator „agentsMayExport“ aktiviert hat (sonst Fehler `forbidden`).',
       input: ExportInputSchema.extend({ id: idField }),
       output: DocumentResultSchema.extend({ pdf: PdfInfoSchema }),
     },
@@ -254,8 +244,8 @@ export const documentTools: ToolModule = (server, ctx) => {
       output: TotalsPreviewSchema,
       readOnly: true,
     },
-    ({ items, vatRate, discountPercent }) => {
-      const result = calculateTotalsPreview({ items, vatRate, discountPercent })
+    ({ items, vatRate, discountPercent, reverseCharge }) => {
+      const result = calculateTotalsPreview({ items, vatRate, discountPercent, reverseCharge })
       const t = result.totals
       return {
         data: result,
@@ -270,18 +260,23 @@ export const documentTools: ToolModule = (server, ctx) => {
       name: 'get_document_pdf',
       title: 'PDF eines Belegs',
       description:
-        'Erzeugt eine PDF-VORSCHAU des aktuellen Stands (gleiches Layout wie in der App; Entwürfe ohne Nummer). Ändert nichts – ' +
-        'zum Abschließen export_document verwenden. Das PDF kommt als eingebettete Ressource (Base64, application/pdf); ' +
-        '`downloadPath` ist der REST-Pfad für einen direkten Download mit derselben Anmeldung.',
-      input: z.object({ id: idField }),
-      output: PdfInfoSchema.extend({ uri: z.string() }),
+        'Liefert das PDF eines Belegs: bei exportierten Belegen das gespeicherte PDF des letzten Exports (so wie ausgestellt), sonst ' +
+        '– oder mit `preview: true` – eine VORSCHAU des aktuellen Stands (Entwürfe ohne Nummer). Ändert nichts; zum Abschließen ' +
+        'export_document verwenden. Das PDF kommt als eingebettete Ressource (Base64, application/pdf); `downloadPath` ist der ' +
+        'REST-Pfad für einen direkten Download mit derselben Anmeldung.',
+      input: z.object({
+        id: idField,
+        preview: z.boolean().default(false).describe('true = aktuellen Stand neu erzeugen statt des gespeicherten Export-PDFs'),
+      }),
+      output: PdfInfoSchema.extend({ uri: z.string(), source: z.enum(['stored', 'preview']) }),
       readOnly: true,
     },
-    async ({ id }) => {
-      const out = pdfOutput(id, await renderDocumentPdf(ctx, id))
+    async ({ id, preview }) => {
+      const pdf = await getDocumentPdf(ctx, id, { preview })
+      const out = pdfOutput(id, pdf)
       return {
-        data: { ...out.info, uri: out.uri },
-        text: `PDF erstellt: ${out.info.filename} (${Math.ceil(out.info.sizeBytes / 1024)} KB).`,
+        data: { ...out.info, uri: out.uri, source: pdf.source },
+        text: `${pdf.source === 'stored' ? 'Gespeichertes Export-PDF' : 'PDF-Vorschau erstellt'}: ${out.info.filename} (${Math.ceil(out.info.sizeBytes / 1024)} KB).`,
         extra: out.extra,
       }
     },

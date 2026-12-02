@@ -6,13 +6,15 @@
   "description": "REST-API + MCP-Server (Hono), Better Auth, PostgreSQL/Drizzle",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
-    "start": "tsx src/index.ts",
+    "start": "node --import tsx src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "user:create": "node --env-file-if-exists=../../.env --import tsx src/cli/user-create.ts"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.29",
     "@hono/node-server": "^2.1.11",
     "@hono/zod-openapi": "^1.6.3",
     "@hte/shared": "workspace:*",

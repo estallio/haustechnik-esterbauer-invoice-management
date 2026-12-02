@@ -16,7 +16,8 @@ pnpm --filter @hte/shared typecheck
   (`type: 'INVOICE'`). Felder: `id`, `number` (`null` bei Entwürfen), `date`, `servicePeriod`, `validUntil` (nur
   Angebote), `customer`, `subject` (Betreff; im PDF, wenn gesetzt), `projectName` (interne Projektbezeichnung, nur
   Suche/Listen, nicht im PDF), `headline`, `headerText`, `footerText`,
-  `vatRate` (Standard 20), `discountPercent` (Belegrabatt, Standard 0), `items`, `status`, `sourceDocumentId`
+  `vatRate` (Standard 20), `discountPercent` (Belegrabatt, Standard 0), `reverseCharge` (Übergang der
+  Steuerschuld, § 19 Abs. 1a UStG – Bauleistungen an Unternehmer; Standard `false`), `items`, `status`, `sourceDocumentId`
   (z. B. Angebot einer Rechnung), `createdAt`, `updatedAt`, `exportedAt` (erster Export, vom System gesetzt).
   Löschen ist endgültig – es gibt kein `deletedAt`.
 - **Status**: Angebot `DRAFT | SENT | ACCEPTED | REJECTED | INVOICED`, Rechnung `DRAFT | SENT | PAID | CANCELLED`.
@@ -36,8 +37,9 @@ pnpm --filter @hte/shared typecheck
   inkl. Einzahl (`unitText('HOURS', 1)` → „Stunde“).
 - **Formate**: Kalenderdaten `YYYY-MM-DD`, Zeitstempel ISO 8601 mit Zeitzone. Beträge **in Cent** (Ganzzahl,
   darf negativ sein), Mengen Dezimalzahl mit max. 3, Prozentsätze 0–100 mit max. 2 Nachkommastellen.
-  Rabatte (`DiscountPercentSchema`) haben keine Bereichsgrenze – Werte außerhalb 0–100 meldet die Prüfung
-  `DISCOUNT_OUT_OF_RANGE`. Die Schemas enthalten keine Transforms und lassen sich mit `z.toJSONSchema` für
+  Rabatte (`DiscountPercentSchema`) dürfen außerhalb 0–100 liegen – das meldet die Prüfung `DISCOUNT_OUT_OF_RANGE`.
+  Obergrenzen gegen Überläufe (Eingabefehler): Menge ±`MAX_QUANTITY` (1.000.000), Einzelpreis ±`MAX_UNIT_PRICE_CENTS`
+  (10 Mio. €), Rabatt ±999,99 %; die API prüft zusätzlich die Belegsumme (`MAX_DOCUMENT_TOTAL_CENTS`, 10 Mrd. €). Die Schemas enthalten keine Transforms und lassen sich mit `z.toJSONSchema` für
   OpenAPI/MCP ausgeben.
 - **Neue Belege** (`createEmptyDocument`): Überschrift = Belegart, Standard-Fußtext, 20 % USt.; Angebote mit der
   Standard-Einleitung `DEFAULT_OFFER_HEADER_TEXT` (frei änderbar).
@@ -53,7 +55,7 @@ Exakt mit Ganzzahlen (BigInt) gerechnet, kaufmännisch gerundet (ab ,5 auf, nega
 | Positionssumme  | Summe aller Zeilen (ohne Alternativen)                        |
 | Belegrabatt     | Positionssumme × Rabatt %, gerundet                           |
 | Netto           | Positionssumme − Belegrabatt                                  |
-| USt.            | Netto × USt.-Satz %, gerundet                                 |
+| USt.            | Netto × USt.-Satz %, gerundet; **0 bei `reverseCharge`** (`effectiveVatRate`) |
 | Brutto          | Netto + USt.                                                  |
 | Alternative     | Mehr-/Minderpreis = Zeile der Alternative − rabattierte Zeile der Position |
 
@@ -110,24 +112,44 @@ nie an Prüfungen; `hasErrors(checks)` = Export nicht möglich. `context`: `comp
 
 | Code                                         | Schweregrad                                              |
 | -------------------------------------------- | -------------------------------------------------------- |
-| `CUSTOMER_NAME_MISSING`                      | Fehler                                                   |
+| `CUSTOMER_NAME_MISSING`                      | Fehler; Warnung bei Kleinbetragsrechnungen (≤ 400 € brutto) |
 | `CUSTOMER_ADDRESS_MISSING`                   | Fehler bei Rechnungen über 400 € brutto, sonst Warnung   |
-| `RECIPIENT_UID_MISSING`                      | Warnung (Rechnung > 10.000 € brutto an Unternehmen)      |
+| `RECIPIENT_UID_MISSING`                      | Fehler (Rechnung > 10.000,00 € brutto an Unternehmen)    |
+| `REVERSE_CHARGE_UID_MISSING`                 | Fehler bei Rechnungen, Warnung bei Angeboten (`reverseCharge` ohne UID des Empfängers) |
+| `VAT_ZERO`                                   | Warnung (0 % USt. ohne Übergang der Steuerschuld)        |
 | `SERVICE_PERIOD_MISSING`                     | Fehler (nur Rechnungen)                                  |
 | `NO_POSITIONS`                               | Fehler                                                   |
 | `GROUP_NOT_FIRST`                            | Warnung                                                  |
 | `EMPTY_GROUP`, `TOTAL_ZERO`                  | Hinweis                                                  |
 | `TOTAL_NEGATIVE`, `ALTERNATIVES_ON_INVOICE`  | Warnung                                                  |
 | `DISCOUNT_OUT_OF_RANGE` / `DISCOUNT_FULL`    | Fehler (< 0 oder > 100 %) / Warnung (100 %)              |
-| `COMPANY_MISSING`, `COMPANY_UID_MISSING`     | Fehler (Firmendaten fehlen / UID des Absenders bei Rechnungen) |
+| `COMPANY_MISSING`, `COMPANY_UID_MISSING`     | Fehler (Firmendaten fehlen / UID des Absenders bei Rechnungen; UID bei Kleinbetragsrechnungen nur Warnung) |
 | Nummer (`checkNumberChange`)                 | `DUPLICATE`/`EMPTY` Fehler, sonst Warnung (Rechnung) bzw. Hinweis (Angebot) |
 | `NUMBER_FREED`                               | Warnung (Rechnung) bzw. Hinweis (Angebot)                |
+| `NUMBER_RETIRED`                             | Hinweis: exportierte Nummer bleibt gesperrt (Löschen/Umnummerieren) |
 
-Ohne `change` wird die gespeicherte Nummer geprüft (ohne `OUT_OF_SEQUENCE`/`PREVIOUS_NUMBER_FREED`).
+Schwellen: **Kleinbetragsrechnung** (§ 11 Abs. 6 UStG) bis einschließlich 400,00 € brutto (`SMALL_INVOICE_THRESHOLD_CENTS`;
+nicht bei Übergang der Steuerschuld): Name/Anschrift des Empfängers und UID des Absenders sind dann nur Warnungen.
+**UID des Empfängers** ab 10.000,01 € brutto (`RECIPIENT_UID_THRESHOLD_CENTS`, exklusiv) bei Unternehmen. Beträge
+jeweils als Betrag (auch für Gutschriften).
+
+Ohne `change` wird die gespeicherte Nummer geprüft (ohne `OUT_OF_SEQUENCE`/`PREVIOUS_NUMBER_FREED`); mit
+`change.previousNumberRetired` (exportierte Nummer) kommt `NUMBER_RETIRED` statt „wird frei“.
 `checkDocumentDeletion(document, { pattern, usedNumbers })` meldet beim Löschen die frei werdende Nummer, z. B.
-„Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.“
+„Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.“, bei exportierten Belegen `NUMBER_RETIRED`.
+
+Prüfungen, die die API außerhalb von `runChecks` erzeugt (Funktionen hier, damit Texte und Codes an einer Stelle
+liegen): `statusRequiresExportCheck` (`STATUS_REQUIRES_EXPORT`, Fehler: Rechnungsstatus `SENT`/`PAID`/`CANCELLED`
+erst nach dem Export), `exportedInvoiceChangeCheck` (`EXPORTED_INVOICE_DELETE`/`EXPORTED_INVOICE_RENUMBER`, Fehler
+ohne Bestätigung; Empfehlung Storno + Gutschrift), `exportDateCheck` (`DATE_SET_TO_EXPORT_DATE`, Hinweis),
+`offerOverbillingCheck` (`OFFER_OVERBILLED`, Warnung: Rechnungen aus einem Angebot übersteigen dessen Summe).
 
 ## PDF (`typst.ts`)
+
+> **TODO (Übergang der Steuerschuld):** `reverseCharge` wird noch nicht gedruckt. `toTypstData` muss den Hinweis
+> „Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG“ (und USt. 0 / `effectiveVatRate`) übergeben, das Template
+> `apps/pdf/templates/invoice-v2.typ` ihn unter dem Summenblock ausgeben. Die Summen kommen bereits mit USt. 0 aus
+> `calculateDocumentTotals`. Siehe TODO in `checks.ts`.
 
 `toTypstData(document, company)` liefert `{ data, company }` – genau die beiden Eingaben des Templates
 `apps/pdf/templates/invoice-v2.typ` (Format wie `sample-v2.json` / `company.example.json`; auch der Request-Body

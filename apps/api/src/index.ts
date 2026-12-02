@@ -4,6 +4,7 @@ import { createAuth } from './auth.ts'
 import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { loadEnv } from './env.ts'
+import { RenderLimiter } from './services/limiter.ts'
 
 const env = loadEnv()
 
@@ -14,14 +15,41 @@ if (env.RUN_MIGRATIONS) {
 
 const { db, close } = createDb(env.DATABASE_URL)
 const auth = createAuth(db, env)
-const app = createApp({ db, auth, webOrigins: env.WEB_ORIGIN, pdf: { url: env.PDF_SERVICE_URL } })
+const app = createApp({
+  db,
+  auth,
+  webOrigins: env.WEB_ORIGIN,
+  pdf: {
+    url: env.PDF_SERVICE_URL,
+    timeoutMs: env.PDF_TIMEOUT_MS,
+    limiter: new RenderLimiter({ concurrency: env.PDF_CONCURRENCY }),
+  },
+})
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`API listening on http://localhost:${info.port}`)
 })
 
-const shutdown = () => {
-  server.close(() => void close().finally(() => process.exit(0)))
+/** Longest wait for running requests (e.g. an export with PDF render) before exiting anyway. */
+const SHUTDOWN_GRACE_MS = 25_000
+let shuttingDown = false
+
+function shutdown(signal: string) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`${signal} received, shutting down (waiting for running requests)…`)
+  const force = setTimeout(() => {
+    console.error('Shutdown timed out, exiting.')
+    process.exit(1)
+  }, SHUTDOWN_GRACE_MS)
+  force.unref()
+  // Stop accepting connections, let running requests finish, close idle keep-alive sockets.
+  server.close((error) => {
+    void close()
+      .catch((closeError: unknown) => console.error('Closing the database failed', closeError))
+      .finally(() => process.exit(error ? 1 : 0))
+  })
+  if ('closeIdleConnections' in server) server.closeIdleConnections()
 }
-process.on('SIGTERM', shutdown)
-process.on('SIGINT', shutdown)
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))

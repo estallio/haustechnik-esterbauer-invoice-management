@@ -10,6 +10,7 @@ import { customers } from '../db/schema/index.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
+import { forbidAgent } from './permissions.ts'
 import { nextCustomerNumber } from './numbers.ts'
 import { CustomerInputSchema, CustomerListFilterSchema, CustomerUpdateInputSchema } from './schemas.ts'
 import type { Customer, CustomerInput, CustomerListFilter, CustomerUpdateInput } from './schemas.ts'
@@ -149,6 +150,7 @@ export async function updateCustomer(ctx: ServiceContext, id: string, input: Cus
 
 /** Deletes a customer permanently and returns its last state. Documents keep their customer snapshot. */
 export async function deleteCustomer(ctx: ServiceContext, id: string): Promise<Customer> {
+  forbidAgent(ctx, 'Kunden löschen')
   const [row] = await ctx.db.delete(customers).where(eq(customers.id, id)).returning()
   if (!row) throw notFound(`Kunde ${id} nicht gefunden.`)
   return toCustomer(row)

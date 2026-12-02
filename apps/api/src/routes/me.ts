@@ -4,7 +4,14 @@ import { requireSession } from '../middleware/require-session.ts'
 import type { AppEnv } from '../types.ts'
 
 const MeSchema = z
-  .object({ id: z.string(), email: z.string(), name: z.string() })
+  .object({
+    id: z.string(),
+    email: z.string(),
+    name: z.string(),
+    role: z.enum(['admin', 'user']),
+    /** `session` (cookie/bearer session token) or `api_key` (acts as agent). */
+    authMethod: z.enum(['session', 'api_key']),
+  })
   .openapi('Me')
 
 export const meRoute = createRoute({
@@ -15,13 +22,13 @@ export const meRoute = createRoute({
   middleware: [requireSession] as const,
   responses: {
     200: { description: 'The signed-in user', content: { 'application/json': { schema: MeSchema } } },
-    401: { description: 'Not signed in' },
+    401: { description: 'Not signed in (`{ error: "unauthorized", message }`)' },
   },
 })
 
 export function registerMe(app: OpenAPIHono<AppEnv>) {
   app.openapi(meRoute, (c) => {
-    const { id, email, name } = c.get('user')
-    return c.json({ id, email, name }, 200)
+    const { id, email, name, role } = c.get('user')
+    return c.json({ id, email, name, role, authMethod: c.get('authMethod') }, 200)
   })
 }

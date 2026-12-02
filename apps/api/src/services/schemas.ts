@@ -65,6 +65,8 @@ const documentInputFields = {
   vatRate: PercentSchema.optional(),
   /** Document discount in percent (out of 0–100 is saved, but reported by the checks). */
   discountPercent: DiscountPercentSchema.optional(),
+  /** Übergang der Steuerschuld (§ 19 Abs. 1a UStG, Bauleistungen an Unternehmer): VAT 0, recipient UID required. */
+  reverseCharge: z.boolean().optional(),
   servicePeriod: ServicePeriodSchema.nullable().optional(),
   items: ItemsInputSchema.optional(),
 }
@@ -83,12 +85,22 @@ export const InvoiceCreateInputSchema = z.object({
 export const DocumentCreateInputSchema = z.discriminatedUnion('type', [OfferCreateInputSchema, InvoiceCreateInputSchema]).meta({ id: 'DocumentCreateInput' })
 export type DocumentCreateInput = z.input<typeof DocumentCreateInputSchema>
 
+/** Reason for deleting/renumbering an exported invoice (stored in the audit log). */
+export const ReasonSchema = z.string().trim().max(500)
+
 export const DocumentUpdateInputSchema = z.object({
   /** Version the change is based on (optimistic locking). */
   version: z.int().positive(),
   status: AnyStatusSchema.optional(),
   validUntil: IsoDateSchema.nullable().optional(),
   ...documentInputFields,
+  /**
+   * Required to renumber an **exported invoice** (admins only; the old number stays consumed, logged in the audit
+   * log). Without it: 409 `confirmation_required` with the check `EXPORTED_INVOICE_RENUMBER`.
+   */
+  confirm: z.boolean().optional(),
+  /** Optional reason for the audit log (renumbering an exported document). */
+  reason: ReasonSchema.optional(),
 }).meta({ id: 'DocumentUpdateInput' })
 export type DocumentUpdateInput = z.input<typeof DocumentUpdateInputSchema>
 
@@ -97,6 +109,8 @@ export const TotalsPreviewInputSchema = z.object({
   items: ItemsInputSchema,
   vatRate: PercentSchema.default(20),
   discountPercent: DiscountPercentSchema.default(0),
+  /** Übergang der Steuerschuld: VAT 0. */
+  reverseCharge: z.boolean().default(false),
 }).meta({ id: 'TotalsPreviewInput' })
 export type TotalsPreviewInput = z.input<typeof TotalsPreviewInputSchema>
 
@@ -216,10 +230,23 @@ export type DocumentChecksResult = z.infer<typeof DocumentChecksResultSchema>
 export const DocumentDeleteResultSchema = z.object({
   /** The document as it was before it was deleted (permanently). */
   document: StoredDocumentSchema,
-  /** E.g. `NUMBER_FREED`: „Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“. */
+  /**
+   * E.g. `NUMBER_FREED` („Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis“) or, for exported documents,
+   * `NUMBER_RETIRED` (the number stays consumed).
+   */
   checks: z.array(DocumentCheckSchema),
 }).meta({ id: 'DocumentDeleteResult' })
 export type DocumentDeleteResult = z.infer<typeof DocumentDeleteResultSchema>
+
+export const DeleteOptionsSchema = z.object({
+  /** Expected version (optional optimistic check). */
+  version: z.int().positive().optional(),
+  /** Required to delete an **exported invoice** (admins only; logged in the audit log, the number stays consumed). */
+  confirm: z.boolean().optional(),
+  /** Optional reason for the audit log. */
+  reason: ReasonSchema.optional(),
+})
+export type DeleteOptions = z.input<typeof DeleteOptionsSchema>
 
 export const ExportInputSchema = z.object({
   /** Expected version (optional optimistic check). */
@@ -231,7 +258,7 @@ export const PdfInfoSchema = z.object({
   filename: z.string(),
   mimeType: z.literal('application/pdf'),
   sizeBytes: z.int(),
-  /** REST path to render the PDF again (same sign-in). */
+  /** REST path of the PDF (exported documents: the stored PDF of the last export; same sign-in). */
   downloadPath: z.string(),
 })
 export type PdfInfo = z.infer<typeof PdfInfoSchema>
@@ -253,7 +280,7 @@ export const DocumentListFilterSchema = z.object({
   subject: z.string().optional(),
   /** Project name contains. */
   projectName: z.string().optional(),
-  /** Free text: every word must occur in number, customer, subject, project name, headline or positions. */
+  /** Free text: every word must occur in number, customer name/address, subject, project name, headline or the titles/texts of positions and alternatives (not in JSON keys). */
   q: z.string().optional(),
   dateFrom: IsoDateSchema.optional(),
   dateTo: IsoDateSchema.optional(),
@@ -298,6 +325,14 @@ export const ConvertResultSchema = z.object({
   /** All invoices of the offer incl. the new one, amount invoiced vs. offer total. */
   invoicing: OfferInvoicingSchema,
 }).meta({ id: 'ConvertResult' })
+
+export const AppSettingsSchema = z.object({
+  /** Agents (MCP, API keys) may export documents, i.e. assign invoice numbers. Default: false. */
+  agentsMayExport: z.boolean(),
+}).meta({ id: 'AppSettings' })
+export type AppSettings = z.infer<typeof AppSettingsSchema>
+export const AppSettingsUpdateSchema = AppSettingsSchema.partial().meta({ id: 'AppSettingsUpdate' })
+export type AppSettingsUpdate = z.input<typeof AppSettingsUpdateSchema>
 
 // ---------- Customers ----------
 

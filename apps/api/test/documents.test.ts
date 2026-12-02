@@ -1,9 +1,9 @@
 import { DEFAULT_INVOICE_HEADER_TEXT, DEFAULT_OFFER_HEADER_TEXT, calculateDocumentTotals, convertOfferToInvoice } from '@hte/shared'
 import type { Check } from '@hte/shared'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
-import { documentNumbers, documents } from '../src/db/schema/index.ts'
+import { auditLog, documentExports, documentNumbers, documents, issuedNumbers } from '../src/db/schema/index.ts'
 import {
   ServiceError,
   convertOffer,
@@ -81,17 +81,27 @@ describe('numbers: offers on create, invoices at export', () => {
   it('exports: assigns the next number, sets SENT and the export time, returns the PDF', async () => {
     const { document } = await createDocument(t.ctx, invoice())
     const exported = await exportDocument(t.ctx, document.id, { version: 1 })
-    expect(exported.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 2 })
+    // Version: +1 for the number (committed before rendering), +1 for the export itself.
+    expect(exported.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 3 })
     expect(exported.document.exportedAt).not.toBeNull()
     expect(exported.checks).toEqual([])
     expect(exported.pdf.filename).toBe('Rechnung_2027-001.pdf')
     expect(new TextDecoder().decode(exported.pdf.pdf.subarray(0, 5))).toBe('%PDF-')
     expect(await reservations(t, document.id)).toEqual(['2027-001'])
 
-    // Re-export: same number, nothing changes (first export time stays).
+    // Re-export: same number, nothing changes (first export time stays), the new PDF is stored.
     const again = await exportDocument(t.ctx, document.id)
-    expect(again.document).toMatchObject({ number: '2027-001', version: 2, exportedAt: exported.document.exportedAt })
+    expect(again.document).toMatchObject({ number: '2027-001', version: 3, exportedAt: exported.document.exportedAt })
     await expectServiceError(exportDocument(t.ctx, document.id, { version: 1 }), 'version_conflict')
+    expect(await t.db.select().from(issuedNumbers).where(eq(issuedNumbers.documentId, document.id))).toEqual([
+      expect.objectContaining({ type: 'INVOICE', number: '2027-001' }),
+    ])
+    const log = await t.db.select().from(auditLog).where(eq(auditLog.documentId, document.id))
+    expect(log.map((entry) => [entry.action, entry.number, entry.details?.firstExport])).toEqual([
+      ['export', '2027-001', true],
+      ['export', '2027-001', false],
+    ])
+    expect(await t.db.select({ id: documentExports.id }).from(documentExports).where(eq(documentExports.documentId, document.id))).toHaveLength(2)
   })
 
   it('assigns unique, gapless numbers for concurrent exports (also of the same document)', async () => {
@@ -119,13 +129,23 @@ describe('numbers: offers on create, invoices at export', () => {
     // The next export continues after it.
     const next = await createDocument(t.ctx, invoice({ date: '2027-03-06' }))
     expect((await exportDocument(t.ctx, next.document.id)).document.number).toBe('2027-011')
-    // Renumber an exported invoice afterwards: allowed, the old number is freed (hint).
-    const renumbered = await updateDocument(t.ctx, next.document.id, { version: 2, number: '2027-002' })
+    // Renumber an exported invoice afterwards: only with confirmation (error check otherwise); the old number stays consumed.
+    const unconfirmed = await expectServiceError(updateDocument(t.ctx, next.document.id, { version: 3, number: '2027-002' }), 'confirmation_required')
+    expect(codes(unconfirmed.checks ?? [])).toEqual(['EXPORTED_INVOICE_RENUMBER'])
+    expect(unconfirmed.checks?.[0]).toMatchObject({ severity: 'error', message: expect.stringContaining('stornieren') })
+    const renumbered = await updateDocument(t.ctx, next.document.id, { version: 3, number: '2027-002', confirm: true, reason: 'Tippfehler' })
     expect(renumbered.document.number).toBe('2027-002')
-    expect(codes(renumbered.checks)).toEqual(['OUT_OF_SEQUENCE'])
+    expect(codes(renumbered.checks)).toEqual(['NUMBER_RETIRED', 'OUT_OF_SEQUENCE'])
     expect(await reservations(t, next.document.id)).toEqual(['2027-002'])
     // Stored number without change: no change-hints.
     expect((await getDocumentResult(t.ctx, next.document.id)).checks).toEqual([])
+    // 2027-011 is never reissued: the next export continues with 2027-012; nobody else may take 2027-011.
+    const after = await createDocument(t.ctx, invoice({ date: '2027-03-07' }))
+    expect((await exportDocument(t.ctx, after.document.id)).document.number).toBe('2027-012')
+    const taken = await expectServiceError(createDocument(t.ctx, invoice({ number: '2027-011' })), 'number_conflict')
+    expect(taken.message).toContain('nicht erneut vergeben')
+    const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, next.document.id), eq(auditLog.action, 'renumber')))
+    expect(entry).toMatchObject({ number: '2027-002', previousNumber: '2027-011', reason: 'Tippfehler', actor: 'system' })
   })
 
   it('rejects a number taken by another document (409 via REST), also at create', async () => {
@@ -140,17 +160,22 @@ describe('numbers: offers on create, invoices at export', () => {
     expect(offer.document.number).toBe('2027-010')
   })
 
-  it('removing a number frees it with a hint', async () => {
-    const doc = await createDocument(t.ctx, invoice({ date: '2031-02-01' }))
-    await exportDocument(t.ctx, doc.document.id) // 2031-001
+  it('removing a number of a draft frees it; the number of an exported invoice stays consumed', async () => {
+    const doc = await createDocument(t.ctx, invoice({ date: '2031-02-01', number: '2031-001' }))
     const second = await createDocument(t.ctx, invoice({ date: '2031-02-02' }))
     await exportDocument(t.ctx, second.document.id) // 2031-002
-    const cleared = await updateDocument(t.ctx, doc.document.id, { version: 2, number: null })
+    const cleared = await updateDocument(t.ctx, doc.document.id, { version: 1, number: null })
     expect(cleared.document.number).toBeNull()
     expect(cleared.checks).toEqual([
       { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2031-001 wird frei – Lücke im Nummernkreis.', path: ['number'] },
     ])
     expect(await reservations(t, doc.document.id)).toEqual([])
+
+    // Exported: removing the number needs confirmation; the number is retired, not freed.
+    const removed = await updateDocument(t.ctx, second.document.id, { version: 3, number: null, confirm: true })
+    expect(codes(removed.checks)).toEqual(['NUMBER_RETIRED'])
+    const third = await createDocument(t.ctx, invoice({ date: '2031-02-03' }))
+    expect((await exportDocument(t.ctx, third.document.id)).document.number).toBe('2031-003')
   })
 
   it('follows the per-type setting assignOn', async () => {
@@ -250,46 +275,74 @@ describe('delete (permanent)', () => {
     expect(await t.db.select().from(documents).where(eq(documents.id, draft.document.id))).toEqual([])
     await expectServiceError(deleteDocument(t.ctx, draft.document.id), 'not_found')
 
-    // The highest number is assigned again after deleting its invoice.
+    // The highest number of a never exported draft is assigned again after deleting it.
+    const numbered = await createDocument(t.ctx, invoice({ number: '2027-001' }))
+    const freed = await deleteDocument(t.ctx, numbered.document.id)
+    expect(freed.checks).toEqual([
+      { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2027-001 wird frei und als nächste Nummer erneut vergeben.', path: ['number'] },
+    ])
+
+    // Exported invoice: deleting needs confirmation; its number stays consumed (tombstone) and is never reissued.
     const first = await createDocument(t.ctx, invoice())
     await exportDocument(t.ctx, first.document.id) // 2027-001
-    const removed = await deleteDocument(t.ctx, first.document.id)
+    const unconfirmed = await expectServiceError(deleteDocument(t.ctx, first.document.id), 'confirmation_required')
+    expect(unconfirmed.checks).toEqual([expect.objectContaining({ code: 'EXPORTED_INVOICE_DELETE', severity: 'error' })])
+    const removed = await deleteDocument(t.ctx, first.document.id, { confirm: true, reason: 'Doppelt erfasst' })
     expect(removed.checks).toEqual([
       {
-        code: 'NUMBER_FREED',
-        severity: 'warning',
-        message: 'Rechnungsnummer 2027-001 wird frei und als nächste Nummer erneut vergeben. Der Beleg wurde bereits exportiert.',
+        code: 'NUMBER_RETIRED',
+        severity: 'info',
+        message: 'Rechnungsnummer 2027-001 wurde bereits exportiert und bleibt gesperrt – sie wird nicht erneut vergeben.',
         path: ['number'],
       },
     ])
     expect(await reservations(t, first.document.id)).toEqual([])
+    expect(await t.db.select().from(issuedNumbers).where(eq(issuedNumbers.number, '2027-001'))).toEqual([
+      expect.objectContaining({ type: 'INVOICE', documentId: null }),
+    ])
     const again = await createDocument(t.ctx, invoice())
-    expect((await exportDocument(t.ctx, again.document.id)).document.number).toBe('2027-001')
+    expect((await exportDocument(t.ctx, again.document.id)).document.number).toBe('2027-002')
+    await expectServiceError(updateDocument(t.ctx, again.document.id, { version: 3, number: '2027-001', confirm: true }), 'number_conflict')
+    // Audit log keeps a snapshot of the deleted invoice; it is append-only.
+    const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, first.document.id), eq(auditLog.action, 'delete')))
+    expect(entry).toMatchObject({ number: '2027-001', reason: 'Doppelt erfasst', documentType: 'INVOICE' })
+    expect((entry?.details as { document: { id: string } }).document.id).toBe(first.document.id)
+    await expect(t.db.update(auditLog).set({ reason: 'x' }).where(eq(auditLog.id, entry!.id))).rejects.toThrow()
+    await expect(t.db.delete(auditLog)).rejects.toThrow()
   })
 
-  it('warns about the gap when deleting an exported invoice (REST)', async () => {
+  it('deletes an exported invoice via REST only with confirm=true and as admin', async () => {
     const a = await createDocument(t.ctx, invoice({ date: '2027-03-02' }))
     const b = await createDocument(t.ctx, invoice({ date: '2027-03-03' }))
-    await exportDocument(t.ctx, a.document.id) // 2027-002
-    await exportDocument(t.ctx, b.document.id) // 2027-003
-    const call = api(t.app, await signIn(t.app))
+    await exportDocument(t.ctx, a.document.id) // 2027-003
+    await exportDocument(t.ctx, b.document.id) // 2027-004
+    const call = api(t.app, await signIn(t.app)) // first user: admin
     const stale = await call('DELETE', `/api/documents/${a.document.id}?version=1`)
     expect(stale.status).toBe(409)
-    const res = await call('DELETE', `/api/documents/${a.document.id}?version=2`)
+    const unconfirmed = await call('DELETE', `/api/documents/${a.document.id}?version=3`)
+    expect(unconfirmed.status).toBe(409)
+    expect(await unconfirmed.json()).toMatchObject({
+      error: 'confirmation_required',
+      checks: [{ code: 'EXPORTED_INVOICE_DELETE', severity: 'error', message: expect.stringContaining('Gutschrift') }],
+    })
+    // A user without admin role may not, even with confirmation.
+    const plain = api(t.app, await signIn(t.app, 'user@example.com'))
+    const denied = await plain('DELETE', `/api/documents/${a.document.id}?version=3&confirm=true`)
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toMatchObject({ error: 'forbidden' })
+
+    const res = await call('DELETE', `/api/documents/${a.document.id}?version=3&confirm=true&reason=${encodeURIComponent('Kunde storniert')}`)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({
-      document: { id: a.document.id, number: '2027-002' },
-      checks: [
-        {
-          code: 'NUMBER_FREED',
-          severity: 'warning',
-          message: 'Rechnungsnummer 2027-002 wird frei – Lücke im Nummernkreis. Der Beleg wurde bereits exportiert.',
-        },
-      ],
+      document: { id: a.document.id, number: '2027-003' },
+      checks: [{ code: 'NUMBER_RETIRED', severity: 'info' }],
     })
     expect((await call('GET', `/api/documents/${a.document.id}`)).status).toBe(404)
-    // The gap shows up as hint on the next invoice.
-    expect(codes((await getDocumentResult(t.ctx, b.document.id)).checks)).toEqual(['GAP'])
+    // No gap hint: the consumed number still counts.
+    expect(codes((await getDocumentResult(t.ctx, b.document.id)).checks)).toEqual([])
+    // Drafts may be deleted by every user without confirmation.
+    const draft = await createDocument(t.ctx, invoice())
+    expect((await plain('DELETE', `/api/documents/${draft.document.id}`)).status).toBe(200)
   })
 
   it('keeps invoices of a deleted offer (source link cleared)', async () => {
@@ -406,7 +459,7 @@ describe('updates, totals, checks, locking', () => {
     expect(big.checks).toEqual([
       {
         code: 'RECIPIENT_UID_MISSING',
-        severity: 'warning',
+        severity: 'error',
         message: 'Bei Rechnungen über 10.000 € brutto an Unternehmen ist die UID des Empfängers anzugeben.',
         path: ['customer', 'uid'],
       },
@@ -455,7 +508,8 @@ describe('convert offer → invoice (partial invoices)', () => {
     expect(inv.totals.grossCents).toBe(expected.grossCents)
     expect(inv.totals.grossCents).not.toBe(sampleTotals.grossCents)
     expect(result.offer).toMatchObject({ status: 'INVOICED', statusLabel: 'Verrechnet', version: 2 })
-    expect(codes(result.checks)).toEqual(['COMPANY_MISSING']) // service period „KW 16–18/2027“ taken from the offer
+    // Service period „KW 16–18/2027“ taken from the offer; the chosen alternatives cost more than the offer total.
+    expect(codes(result.checks)).toEqual(['COMPANY_MISSING', 'OFFER_OVERBILLED'])
     await expectServiceError(convertOffer(t.ctx, inv.id), 'validation_error')
   })
 
@@ -476,11 +530,23 @@ describe('convert offer → invoice (partial invoices)', () => {
       remainingGrossCents: -firstGross,
     })
 
-    // Cancelled invoices don't count.
-    await updateDocument(t.ctx, second.invoice.id, { version: 1, status: 'CANCELLED' })
+    // Over-billing: both invoices together exceed the offer total → warning on the offer and its invoices.
+    const overbilled = await getDocumentResult(t.ctx, offer.id)
+    expect(overbilled.checks.find((check) => check.code === 'OFFER_OVERBILLED')).toMatchObject({
+      severity: 'warning',
+      message: expect.stringContaining(`Die Rechnungen aus Angebot ${offer.number} ergeben`),
+    })
+    expect(codes((await getDocumentResult(t.ctx, first.invoice.id)).checks)).toContain('OFFER_OVERBILLED')
+
+    // Cancelled invoices don't count (cancelling requires the export).
+    await expectServiceError(updateDocument(t.ctx, second.invoice.id, { version: 1, status: 'CANCELLED' }), 'status_requires_export')
+    await updateCompanySettings(t.ctx, company)
+    const exported = await exportDocument(t.ctx, second.invoice.id)
+    await updateDocument(t.ctx, second.invoice.id, { version: exported.document.version, status: 'CANCELLED' })
     const result = await getDocumentResult(t.ctx, offer.id)
     expect(result.invoicing).toMatchObject({ invoicedGrossCents: firstGross, remainingGrossCents: sampleTotals.grossCents - firstGross })
     expect(result.invoicing?.invoices.map((i) => i.statusLabel)).toEqual(['In Arbeit', 'Storniert'])
+    expect(codes(result.checks)).not.toContain('OFFER_OVERBILLED')
   })
 
   it('uses the default invoice intro unless the offer has its own header text', async () => {

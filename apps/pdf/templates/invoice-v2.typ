@@ -4,13 +4,16 @@
 //     --input data=sample-v2.json --input company=company.example.json \
 //     invoice-v2.typ ../out/rechnung-v2.pdf
 //
-// Data: same shape as sample.json. Optional extensions (all may be missing):
-//   document: discount (percent, default 0), validUntil, customerId, servicePeriod, subject (optional)
-//   customer: uid (optional, nur Unternehmen)
-//   position / alternative: discount (percent, default 0)
-// Amounts are rounded to the cent per position; the document discount is
-// applied to the sum of all (already discounted) positions, before VAT.
-// Alternatives are shown but never counted.
+// Data: produced by `toTypstData` in packages/shared/src/typst.ts (schema `TypstDocumentDataSchema`).
+// All money is precomputed by the shared calculation (`calculateDocumentTotals`) and passed as integer cents:
+//   document:    totals.{positionsSumCents, documentDiscountCents, netCents, vatCents, grossCents}
+//   group:       subtotalCents
+//   position:    priceCents, listTotalCents, discountCents, lineTotalCents
+//   alternative: same as position, plus differenceCents (vs. the discounted position)
+// The template does no arithmetic on money; it only formats cents. The single exception is the page
+// carry-over ("Übertrag"), which sums the already rounded lineTotalCents as integers (exact).
+// Optional fields: document discount/validUntil/customerId/servicePeriod/subject, customer.uid,
+// position/alternative discount (percent, shown as label only). Alternatives are shown but never counted.
 //
 // Measures come from the design boards (CSS px * 0.75 = pt).
 
@@ -42,12 +45,14 @@
   }
   out
 }
-#let money(x, sign: false) = {
-  let cents = int(calc.round(calc.abs(x) * 100))
-  let euros = str(calc.quo(cents, 100))
-  let rest = str(calc.rem(cents, 100))
+// integer cents -> "1.234,56 €" (integer arithmetic only)
+#let money(cents, sign: false) = {
+  assert(type(cents) == int, message: "money: expected integer cents, got " + repr(cents))
+  let abs = calc.abs(cents)
+  let euros = str(calc.quo(abs, 100))
+  let rest = str(calc.rem(abs, 100))
   if rest.len() < 2 { rest = "0" + rest }
-  let prefix = if x < 0 { "−" } else if sign { "+" } else { "" }
+  let prefix = if cents < 0 { "−" } else if sign { "+" } else { "" }
   prefix + group-thousands(euros) + "," + rest + "\u{a0}€"
 }
 #let number(x) = {
@@ -70,18 +75,11 @@
   items.slice(0, -1).join(", ") + " und " + items.last()
 }
 
-// ---------- calculation ----------
-#let round2(x) = calc.round(x, digits: 2)
+// ---------- amounts (precomputed in cents by @hte/shared, see header) ----------
 #let pct(p) = p.at("discount", default: 0)
-#let list-total(p) = round2(p.price * p.amount)
-#let line-total(p) = round2(p.price * p.amount * (1 - pct(p) / 100))
 #let positions = doc.positions.filter(p => p.type == "POSITION")
 #let doc-discount = doc.at("discount", default: 0)
-#let positions-sum = positions.map(line-total).sum(default: 0)
-#let discount-amount = round2(positions-sum * doc-discount / 100)
-#let net = round2(positions-sum - discount-amount)
-#let tax = round2(net * doc.tax / 100)
-#let gross = round2(net + tax)
+#let totals = doc.totals
 
 #let is-offer = doc.type == "OFFER"
 #let type-label = if is-offer { "Angebot" } else { "Rechnung" }
@@ -229,11 +227,11 @@
 #let price-cells(p) = {
   let d = pct(p)
   if d == 0 {
-    (num(money(p.price)), num(money(line-total(p))))
+    (num(money(p.priceCents)), num(money(p.lineTotalCents)))
   } else {
     (
-      num[#money(p.price) \ #text(size: 8.25pt, weight: 600, fill: accent-dark)[−#number(d) % Rabatt]],
-      num[#strong(money(line-total(p))) \ #small[statt #money(list-total(p))]],
+      num[#money(p.priceCents) \ #text(size: 8.25pt, weight: 600, fill: accent-dark)[−#number(d) % Rabatt]],
+      num[#strong(money(p.lineTotalCents)) \ #small[statt #money(p.listTotalCents)]],
     )
   }
 }
@@ -242,7 +240,7 @@
 #let alt-row(..cells, y: 2.25pt) = grid(columns: cols.slice(1), inset: (x: inset-x, y: y), ..cells)
 
 #let alternative-box(a, parent, letter) = {
-  let diff = line-total(a) - line-total(parent)
+  let diff = a.differenceCents
   v(2.25pt)
   pad(left: cols.at(0), block(width: 100%, radius: radius, fill: white,
     stroke: (paint: dash, thickness: 0.75pt, dash: "dashed"), inset: (y: 1.5pt), {
@@ -267,7 +265,7 @@
   )
   let alts = p.at("alternatives", default: ())
   for (i, a) in alts.enumerate() { alternative-box(a, p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ".at(i)) }
-  [#metadata(line-total(p)) <run>]
+  [#metadata(p.lineTotalCents) <run>]
   if line-after { inset-line() }
 }
 
@@ -296,7 +294,6 @@
 #let rows = ()
 #for g in groups {
   let n = g.items.len()
-  let sum = g.items.map(line-total).sum(default: 0)
   if n == 0 {
     if g.group != none { rows.push(group-head(g.group)) }
     continue
@@ -308,12 +305,13 @@
     rows.push({
       if first and g.group != none { group-head(g.group) }
       position-block(p, line-after: not (last and has-sum))
-      if last and has-sum { group-sum(g.group, sum) }
+      if last and has-sum { group-sum(g.group, g.group.subtotalCents) }
     })
   }
 }
 
-// carry-over (Übertrag): sum of all position totals laid out on earlier pages
+// carry-over (Übertrag): sum of the (already rounded) position totals laid out on earlier pages,
+// in integer cents, so it is exact
 #let carry-until(page) = query(<run>).filter(m => m.location().page() <= page).map(m => m.value).sum(default: 0)
 
 #table(
@@ -342,6 +340,7 @@
 // ---------- summary and totals ----------
 #let real-groups = groups.filter(g => g.group != none)
 #let discounted = positions.filter(p => pct(p) != 0).map(p => pos-label(p.pos))
+#let reverse-charge = doc.at("reverseCharge", default: false)
 #let with-alts = positions.filter(p => p.at("alternatives", default: ()).len() > 0).map(p => pos-label(p.pos))
 
 #block(width: 100%, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
@@ -352,7 +351,7 @@
     for (i, g) in real-groups.enumerate() {
       grid(columns: (30pt, 1fr, 105pt), inset: (x: inset-x, y: 3.75pt),
         num(exo(weight: 700, fill: accent-dark, group-no(g.group))), g.group.title,
-        num(money(g.items.map(line-total).sum(default: 0))))
+        num(money(g.group.subtotalCents)))
       if i < real-groups.len() - 1 { line(length: 100%, stroke: 0.75pt + rule) }
     }
     if discounted.len() > 0 {
@@ -363,17 +362,25 @@
   let t-row(label, amount, ..args) = grid(columns: (1fr, auto), inset: (x: 0pt, y: 3pt), align(left, text(..args, label)), num(text(..args, amount)))
   align(right, block(width: 285pt, fill: tint, radius: 6pt, inset: (x: 9pt, top: 6pt, bottom: 7.5pt), {
     if doc-discount != 0 {
-      t-row[Summe der Positionen][#money(positions-sum)]
-      t-row([abzüglich #number(doc-discount) % Rabatt], money(-discount-amount), fill: accent-dark, weight: 600)
+      t-row[Summe der Positionen][#money(totals.positionsSumCents)]
+      t-row([abzüglich #number(doc-discount) % Rabatt], money(-totals.documentDiscountCents), fill: accent-dark, weight: 600)
       line(length: 100%, stroke: 0.75pt + rule-sum)
     }
-    t-row[Nettobetrag][#money(net)]
-    t-row([zuzüglich #number(doc.tax) % Umsatzsteuer], money(tax))
+    t-row[Nettobetrag][#money(totals.netCents)]
+    if reverse-charge {
+      t-row([Umsatzsteuer (Übergang der Steuerschuld)], money(totals.vatCents))
+    } else {
+      t-row([zuzüglich #number(doc.tax) % Umsatzsteuer], money(totals.vatCents))
+    }
     v(4.5pt)
     line(length: 100%, stroke: 1.5pt + accent)
     v(2pt)
-    grid(columns: (1fr, auto), align(left, exo(weight: 700, size: 14.25pt)[Gesamtbetrag]), exo(weight: 700, size: 14.25pt, money(gross)))
+    grid(columns: (1fr, auto), align(left, exo(weight: 700, size: 14.25pt)[Gesamtbetrag]), exo(weight: 700, size: 14.25pt, money(totals.grossCents)))
   }))
+  if reverse-charge {
+    v(4.5pt)
+    align(right, text(size: 9pt, weight: 600)[Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG – \ die Umsatzsteuer ist vom Leistungsempfänger abzuführen.])
+  }
   if with-alts.len() > 0 {
     v(4.5pt)
     align(right, small(text(size: 9pt)[

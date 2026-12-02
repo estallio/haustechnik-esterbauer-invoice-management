@@ -113,4 +113,10 @@ describe('convertOfferToInvoice', () => {
     expect(() => convertOfferToInvoice(sampleOffer(), { nope: 'p21a' }, options)).toThrow(/Position nope/)
     expect(() => convertOfferToInvoice(sampleOffer(), { p21: 'p43a' }, options)).toThrow(/keine Alternative p43a/)
   })
+
+  it('übernimmt den Übergang der Steuerschuld', () => {
+    const offer = { ...sampleOffer(), reverseCharge: true }
+    expect(convertOfferToInvoice(offer, {}, options).reverseCharge).toBe(true)
+    expect(convertOfferToInvoice(sampleOffer(), {}, options).reverseCharge).toBe(false)
+  })
 })

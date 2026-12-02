@@ -1,5 +1,7 @@
-// Domain tables: customers, documents (offers/invoices), number reservations, number ranges, company settings.
-// Deleting is permanent (no soft delete): a deleted document takes its number reservation with it.
+// Domain tables: customers, documents (offers/invoices), number reservations, issued (consumed) numbers, stored PDFs
+// of exports, the append-only audit log, number ranges, company and app settings.
+// Deleting is permanent (no soft delete): a deleted document takes its number reservation with it – but a number
+// that was exported once stays consumed in `issued_numbers` (never reissued, § 11 UStG).
 // The document content (items, customer snapshot, service period) is stored as jsonb in the shapes of
 // `@hte/shared`; totals are denormalized (cents) for listing/search and recomputed on every write.
 import type { Company, CustomerSnapshot, DocumentItem, DocumentType, NumberAssignment, NumberRangeType, ServicePeriod } from '@hte/shared'
@@ -7,8 +9,10 @@ import { sql } from 'drizzle-orm'
 import {
   type AnyPgColumn,
   bigint,
+  bigserial,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -69,6 +73,8 @@ export const documents = pgTable(
     footerText: text('footer_text').notNull().default(''),
     vatRate: numeric('vat_rate', { precision: 5, scale: 2, mode: 'number' }).notNull(),
     discountPercent: numeric('discount_percent', { precision: 5, scale: 2, mode: 'number' }).notNull().default(0),
+    /** Übergang der Steuerschuld (§ 19 Abs. 1a UStG): VAT 0. */
+    reverseCharge: boolean('reverse_charge').notNull().default(false),
     servicePeriod: jsonb('service_period').$type<ServicePeriod>(),
     validUntil: date('valid_until', { mode: 'string' }),
     /** Shared `DocumentItems` (groups, positions, alternatives). */
@@ -112,6 +118,89 @@ export const documentNumbers = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [primaryKey({ columns: [t.type, t.number] }), uniqueIndex('document_numbers_document_id_idx').on(t.documentId)],
+)
+
+/**
+ * Issued (consumed) numbers: every number a document had while it was exported (export, renumbering of an exported
+ * document, imported numbered legacy documents). Rows are never deleted – a number in here is never assigned to
+ * another document, even after the document was deleted (`document_id` → `null`) or renumbered.
+ */
+export const issuedNumbers = pgTable(
+  'issued_numbers',
+  {
+    type: text('type').$type<DocumentType>().notNull(),
+    number: text('number').notNull(),
+    documentId: text('document_id').references(() => documents.id, { onDelete: 'set null' }),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.type, t.number] }), index('issued_numbers_document_id_idx').on(t.documentId)],
+)
+
+/** `bytea` (postgres.js returns a Buffer, PGlite a Uint8Array). */
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array | string }>({
+  dataType: () => 'bytea',
+  toDriver: (value) => Buffer.from(value.buffer, value.byteOffset, value.byteLength),
+  fromDriver: (value) =>
+    typeof value === 'string' ? new Uint8Array(Buffer.from(value.replace(/^\\x/, ''), 'hex')) : new Uint8Array(value),
+})
+
+/** The PDF of every export (the latest one is what `GET /api/documents/{id}/pdf` returns for exported documents). */
+export const documentExports = pgTable(
+  'document_exports',
+  {
+    id: text('id').primaryKey(),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    number: text('number'),
+    filename: text('filename').notNull(),
+    pdf: bytea('pdf').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    /** SHA-256 (hex) of the PDF. */
+    sha256: text('sha256').notNull(),
+    createdBy: text('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('document_exports_document_id_idx').on(t.documentId, t.createdAt)],
+)
+
+export const AUDIT_ACTIONS = ['export', 'renumber', 'delete', 'import'] as const
+export type AuditAction = (typeof AUDIT_ACTIONS)[number]
+
+/**
+ * Append-only audit log (UPDATE/DELETE/TRUNCATE are rejected by triggers, see migration `0006_audit_append_only`):
+ * exports, renumbering and deletion of exported documents, imported issued numbers. No foreign keys, so entries
+ * survive the deletion of documents and users. Deletions keep a snapshot of the document (`details.document`).
+ */
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+    action: text('action').$type<AuditAction>().notNull(),
+    documentId: text('document_id'),
+    documentType: text('document_type').$type<DocumentType>(),
+    number: text('number'),
+    previousNumber: text('previous_number'),
+    userId: text('user_id'),
+    /** `user` (session), `agent` (MCP / API key) or `system` (CLI, internal). */
+    actor: text('actor').notNull(),
+    reason: text('reason'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+  },
+  (t) => [index('audit_log_document_id_idx').on(t.documentId), index('audit_log_at_idx').on(t.at)],
+)
+
+/** Singleton row (id = 1) with app settings (missing row = defaults). */
+export const appSettings = pgTable(
+  'app_settings',
+  {
+    id: integer('id').primaryKey().default(1),
+    /** Agents (MCP, API keys) may export documents (assign numbers). Default: false. */
+    agentsMayExport: boolean('agents_may_export').notNull().default(false),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [check('app_settings_singleton', sql`${t.id} = 1`)],
 )
 
 /**

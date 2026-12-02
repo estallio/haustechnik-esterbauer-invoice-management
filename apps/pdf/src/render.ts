@@ -14,6 +14,8 @@ export interface RenderOptions {
   templatesDir: string;
   typstBin: string;
   timeoutMs: number;
+  /** Prefix of the temp dir (default `hte-pdf-`); tests use their own so parallel test files don't see each other's dirs. */
+  tempPrefix?: string;
 }
 
 /** The template rejected the input (syntax/runtime error in Typst, e.g. missing fields). -> HTTP 422 */
@@ -41,7 +43,7 @@ export async function renderPdf(
   opts: RenderOptions,
 ): Promise<Buffer> {
   const templates = resolve(opts.templatesDir);
-  const dir = await mkdtemp(join(tmpdir(), 'hte-pdf-'));
+  const dir = await mkdtemp(join(tmpdir(), opts.tempPrefix ?? 'hte-pdf-'));
   try {
     await writeFile(join(dir, 'data.json'), JSON.stringify(data));
     await writeFile(join(dir, 'company.json'), JSON.stringify(company));

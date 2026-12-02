@@ -12,7 +12,7 @@ const importRoute = createRoute({
   tags: ['import'],
   security,
   middleware: [requireSession] as const,
-  summary: 'Altdaten importieren (Electron-/Dexie-Export); `dryRun` nur Bericht',
+  summary: 'Altdaten importieren (Administratoren; Electron-/Dexie-Export, bis 50 MB); `dryRun` nur Bericht',
   request: { body: jsonBody(LegacyImportInputSchema) },
   responses: { 200: jsonContent(LegacyImportReportSchema, 'Importbericht'), ...errorResponses(422) },
 })

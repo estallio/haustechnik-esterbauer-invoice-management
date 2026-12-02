@@ -1,5 +1,5 @@
-import { calculateDocumentTotals, convertOfferToInvoice } from '@hte/shared'
-import { eq } from 'drizzle-orm'
+import { DEFAULT_INVOICE_HEADER_TEXT, DEFAULT_OFFER_HEADER_TEXT, calculateDocumentTotals, convertOfferToInvoice } from '@hte/shared'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { documentNumbers, documents } from '../src/db/schema/index.ts'
 import {
@@ -205,7 +205,7 @@ describe('updates, totals, locking', () => {
       name: 'Bau GmbH',
       address: 'Industriestraße 5\n4030 Linz',
       uid: null,
-      customerId: 'K-0001',
+      customerNumber: 'K-0001',
       isBusiness: true,
     })
     expect(big.warnings).toEqual([
@@ -259,6 +259,16 @@ describe('convert offer → invoice', () => {
 
     await expectServiceError(convertOffer(t.ctx, offer.id), 'conflict')
     await expectServiceError(convertOffer(t.ctx, invoice.id), 'validation_error')
+  })
+
+  it('uses the default invoice intro unless the offer has its own header text', async () => {
+    const intro = async (headerText: string | undefined) => {
+      const { document } = await createDocument(t.ctx, { type: 'OFFER', date: '2027-04-01', ...(headerText === undefined ? {} : { headerText }) })
+      return (await convertOffer(t.ctx, document.id)).invoice.headerText
+    }
+    expect(await intro(undefined)).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(await intro(DEFAULT_OFFER_HEADER_TEXT)).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(await intro('Sehr geehrter Herr Huber,')).toBe('Sehr geehrter Herr Huber,')
   })
 
   it('rejects unknown alternatives', async () => {
@@ -337,5 +347,23 @@ describe('list filters', () => {
     const bad = await call('GET', '/api/documents?type=FOO')
     expect(bad.status).toBe(422)
     expect(await bad.json()).toMatchObject({ error: 'validation_error' })
+  })
+})
+
+describe('migration 0002 (customer number key)', () => {
+  it('renames customer.customerId to customer.customerNumber in stored documents', async () => {
+    const { readFileSync } = await import('node:fs')
+    const t = await createTestApp()
+    try {
+      const { document } = await createDocument(t.ctx, invoice())
+      await t.db.execute(sql`update documents set customer = customer - 'customerNumber' || '{"customerId": "K-0412"}'::jsonb where id = ${document.id}`)
+      const migration = readFileSync(new URL('../drizzle/0002_customer_number_rename.sql', import.meta.url), 'utf8')
+      await t.db.execute(sql.raw(migration))
+      expect((await getDocument(t.ctx, document.id)).customer).toMatchObject({ customerNumber: 'K-0412' })
+      const [row] = await t.db.select({ customer: documents.customer }).from(documents).where(eq(documents.id, document.id))
+      expect(row?.customer).not.toHaveProperty('customerId')
+    } finally {
+      await t.close()
+    }
   })
 })

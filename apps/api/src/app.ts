@@ -7,6 +7,7 @@ import { registerCustomers } from './routes/customers.ts'
 import { registerDocuments } from './routes/documents.ts'
 import { registerHealth } from './routes/health.ts'
 import { registerImport } from './routes/import.ts'
+import { registerMcp } from './routes/mcp.ts'
 import { registerMe } from './routes/me.ts'
 import { registerSettings } from './routes/settings.ts'
 import type { PdfServiceConfig } from './services/context.ts'
@@ -54,7 +55,7 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
       origin: webOrigins,
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization'],
+      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Mcp-Protocol-Version'],
       maxAge: 600,
     }),
   )
@@ -68,6 +69,7 @@ export function createApp({ db, auth, webOrigins, pdf }: AppDeps) {
   registerCustomers(app)
   registerSettings(app)
   registerImport(app)
+  registerMcp(app)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', {
     type: 'apiKey',

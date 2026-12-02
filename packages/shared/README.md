@@ -25,8 +25,8 @@ pnpm --filter @hte/shared typecheck
 - **Position**: `title`, `text` (Zusatztext, mehrzeilig), `quantity`, `unit`, `unitPriceCents`,
   `discountPercent`, `alternatives`. **Alternativen** haben dieselben Felder (ohne `type`/`alternatives`),
   werden angezeigt, zählen aber nicht zur Summe.
-- **Kunde** (`customer`): Momentaufnahme `{ name, address, uid, customerId, isBusiness }` – kein Verweis auf einen Kundenstamm.
-  `customerId` ist die im Belegkopf angezeigte Kundennummer (z. B. `K-0412`).
+- **Kunde** (`customer`): Momentaufnahme `{ name, address, uid, customerNumber, isBusiness }` – kein Verweis auf einen Kundenstamm.
+  `customerNumber` ist die im Belegkopf angezeigte Kundennummer (z. B. `K-0412`); das PDF-Template liest sie als `customerId`.
 - **Leistungszeitraum** (`servicePeriod`): `{ kind: 'DATE', date }`, `{ kind: 'RANGE', from, to }` oder
   `{ kind: 'TEXT', text }` (z. B. „KW 16–18/2027“), oder `null`. Strukturiert, damit Rechnungen ein prüfbares
   Leistungsdatum haben können; Freitext bleibt für Fälle wie Kalenderwochen möglich.

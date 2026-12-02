@@ -161,11 +161,12 @@
     [#doc.customer.name \ #doc.customer.at("address", default: "")]
     // UID des Empfängers (nur Unternehmen; Pflicht bei Rechnungen über 10.000 € brutto)
     let customer-uid = doc.customer.at("uid", default: "")
-    if customer-uid != "" { linebreak(); text(fill: grey)[UID: ] + customer-uid }
+    if customer-uid != "" { linebreak(); customer-uid }
   },
   {
     let rows = ((number-label, strong(doc.documentId)), ("Datum", doc.date))
-    for (key, label) in (("validUntil", "Gültig bis"), ("customerId", "Kundennummer"), ("servicePeriod", "Leistungszeitraum")) {
+    // Kundennummer wird bewusst nicht gedruckt (keine Pflichtangabe)
+    for (key, label) in (("validUntil", "Gültig bis"), ("servicePeriod", "Leistungszeitraum")) {
       let v = doc.at(key, default: "")
       if v != "" { rows.push((label, v)) }
     }

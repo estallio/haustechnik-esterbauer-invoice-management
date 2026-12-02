@@ -19,16 +19,23 @@ Design-Entwürfe (privat, claude.ai):
 - **Rabatte**: auf den ganzen Beleg (vor USt.) und individuell je Position; alle Summen berücksichtigen beide.
 - Variabler USt.-Satz (Standard 20 %).
 - Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
-  **Leistungsdatum/-zeitraum**, UID des Absenders. **UID des Empfängers** nur bei Unternehmen (Kunde als Unternehmen
+  **Leistungsdatum/-zeitraum**, UID des Absenders. **UID des Empfängers** (ohne „UID:“-Präfix unter der Anschrift) nur bei Unternehmen (Kunde als Unternehmen
   markiert), Pflicht ab 10.000 € brutto – die App warnt, wenn sie fehlt. Kundennummer ist keine Pflichtangabe
   (wird nur gedruckt, wenn vorhanden).
 - **Betreff** optional, wird im PDF als „Betreff: …“ gedruckt, wenn gesetzt.
 - **Projektbezeichnung** optional, nur intern für den Installateur (Suche/Liste), nicht im PDF.
 - Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
   in der App oder aus der Buchhaltung.
-- **Nummern** werden automatisch je Belegart aus einem Nummernkreis vergeben (z. B. `2027-018`). Sie können
-  nachträglich bearbeitet werden, mit Warnhinweisen (Lücke, Reihenfolge, Jahr, Format); die geänderte Nummer ist dann
-  für diesen Beleg reserviert und für andere gesperrt.
+- **Nummern**: Rechnungsnummern werden erst beim **Export** (Abschließen/PDF erzeugen) automatisch aus dem
+  Nummernkreis vergeben – Entwürfe haben keine Nummer, gelöschte Entwürfe hinterlassen keine Lücken. Nummern bleiben
+  nachträglich bearbeitbar; eine vergebene/geänderte Nummer ist für diesen Beleg reserviert und für andere gesperrt.
+- **Teilrechnungen**: Ein Angebot kann mehrfach in Rechnungen umgewandelt werden.
+- **Löschen** ist endgültig (kein Papierkorb/Wiederherstellen).
+- **Kundennummern** werden automatisch aus einem eigenen Nummernkreis vergeben; sie werden nicht auf die Rechnung
+  gedruckt (keine Pflichtangabe).
+- **Grundsatz „frei bearbeitbar + Prüfungen“**: Fast alles bleibt frei bearbeitbar; statt zu blockieren gibt es
+  **Prüfungen (Checks)** mit Schweregrad Hinweis / Warnung / Fehler (z. B. fehlende Pflichtangaben, Nummernlücken,
+  UID bei Firmenkunden über 10.000 €). Fehler verhindern höchstens den Export, nie das Speichern.
 - Rabatte vorerst nur in Prozent (je Position/Alternative und auf den ganzen Beleg).
 - Offen: PDF nach dem Versenden fixieren; Autosave mit Versionen; Zahlungserfassung.
 

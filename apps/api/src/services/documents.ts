@@ -3,6 +3,7 @@
 // persistence, number reservation and optimistic locking.
 import {
   DOCUMENT_TYPE_LABELS,
+  DocumentItemsSchema,
   DocumentSchema,
   calculateDocumentTotals,
   checkDocument,
@@ -28,6 +29,7 @@ import {
   DocumentListFilterSchema,
   DocumentUpdateInputSchema,
   DuplicateInputSchema,
+  TotalsPreviewInputSchema,
 } from './schemas.ts'
 import type {
   ConvertInput,
@@ -39,6 +41,8 @@ import type {
   DuplicateInput,
   ItemsInput,
   StoredDocument,
+  TotalsPreview,
+  TotalsPreviewInput,
   Warning,
 } from './schemas.ts'
 import { containsPattern, nonEmpty, searchWords } from './search.ts'
@@ -504,3 +508,21 @@ export function documentTitle(document: Pick<Document, 'type' | 'number'>): stri
   return `${DOCUMENT_TYPE_LABELS[document.type]} ${document.number ?? 'Entwurf'}`
 }
 
+
+/** Pure preview of the totals for items (no database, nothing is stored). Same calculation as for stored documents. */
+export function calculateTotalsPreview(input: TotalsPreviewInput): TotalsPreview {
+  const data = parseOrThrow(TotalsPreviewInputSchema, input, 'Positionen')
+  const items = parseOrThrow(DocumentItemsSchema, withItemIds(data.items), 'Positionen')
+  const result = calculateDocumentTotals({ items, vatRate: data.vatRate, discountPercent: data.discountPercent })
+  return {
+    totals: {
+      positionsSumCents: result.positionsSumCents,
+      discountCents: result.documentDiscountCents,
+      netCents: result.netCents,
+      vatCents: result.vatCents,
+      grossCents: result.grossCents,
+    },
+    groups: result.groups,
+    positions: result.positions,
+  }
+}

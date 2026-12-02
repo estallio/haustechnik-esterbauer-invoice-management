@@ -28,7 +28,7 @@ describe('Import RxDB-Dump (Electron-App v1.x)', () => {
       createdAt: '2021-10-10T00:00:00.000Z',
       updatedAt: '2021-10-10T00:01:40.000Z',
       deletedAt: null,
-      customer: { name: 'Max Mustermann', address: 'Hauptstraße 1\n4020 Linz', uid: null, customerId: null },
+      customer: { name: 'Max Mustermann', address: 'Hauptstraße 1\n4020 Linz', uid: null, customerNumber: null },
       subject: 'Heizungstausch',
       headline: 'Rechnung',
       headerText: 'Wir erlauben uns zu verrechnen:',

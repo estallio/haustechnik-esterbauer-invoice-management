@@ -81,7 +81,7 @@ export async function getCustomer(ctx: Pick<ServiceContext, 'db'>, id: string): 
 /** Snapshot of a customer record as stored in documents. */
 export async function customerSnapshot(db: Db, id: string): Promise<CustomerSnapshot> {
   const row = await findRow(db, id)
-  return { name: row.name, address: row.address, uid: row.uid, customerId: row.customerNumber, isBusiness: row.isBusiness }
+  return { name: row.name, address: row.address, uid: row.uid, customerNumber: row.customerNumber, isBusiness: row.isBusiness }
 }
 
 /** Throws `not_found` (as validation error for the referencing document) if the customer doesn't exist. */

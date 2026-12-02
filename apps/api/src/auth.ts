@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { bearer } from 'better-auth/plugins'
 import type { Db } from './db/client.ts'
 import { schema } from './db/client.ts'
 import type { Env } from './env.ts'
@@ -37,7 +38,13 @@ export function createAuth(db: Db, config: AuthConfig) {
     // admin()            from 'better-auth/plugins'  (roles, restrict sign-up to admins)
     // apiKey()           from '@better-auth/api-key' (service/agent access)
     // oauthProvider()/mcp() for MCP clients
-    plugins: [],
+    plugins: [
+      // `Authorization: Bearer <session token>` is accepted like the session cookie (REST and /mcp). The token is the
+      // `set-auth-token` response header of sign-in. TODO: long-lived per-agent API keys need the separate package
+      // `@better-auth/api-key` (not part of better-auth 1.7.29 / not installed): add `apiKey()` here, run
+      // `pnpm --filter @hte/api db:generate`, and accept `x-api-key` / `Bearer hte_…` in `requireSession`.
+      bearer(),
+    ],
   })
 }
 

@@ -15,6 +15,13 @@
       "when": 1796208572150,
       "tag": "0001_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796209130001,
+      "tag": "0002_customer_number_rename",
+      "breakpoints": true
     }
   ]
 }

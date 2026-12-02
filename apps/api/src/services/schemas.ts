@@ -85,6 +85,36 @@ export const DocumentUpdateInputSchema = z.object({
 }).meta({ id: 'DocumentUpdateInput' })
 export type DocumentUpdateInput = z.input<typeof DocumentUpdateInputSchema>
 
+/** Input of the pure totals preview: items plus VAT rate and document discount (no database). */
+export const TotalsPreviewInputSchema = z.object({
+  items: ItemsInputSchema,
+  vatRate: PercentSchema.default(20),
+  discountPercent: PercentSchema.default(0),
+}).meta({ id: 'TotalsPreviewInput' })
+export type TotalsPreviewInput = z.input<typeof TotalsPreviewInputSchema>
+
+const LineAmountsOutSchema = z.object({ listTotalCents: z.int(), discountCents: z.int(), lineTotalCents: z.int() })
+
+export const TotalsPreviewSchema = z.object({
+  totals: z.object({
+    positionsSumCents: z.int(),
+    discountCents: z.int(),
+    netCents: z.int(),
+    vatCents: z.int(),
+    grossCents: z.int(),
+  }),
+  groups: z.array(z.object({ id: z.string(), pos: z.string(), title: z.string(), subtotalCents: z.int(), positionCount: z.int() })),
+  positions: z.array(
+    LineAmountsOutSchema.extend({
+      id: z.string(),
+      pos: z.string(),
+      groupId: z.string().nullable(),
+      alternatives: z.array(LineAmountsOutSchema.extend({ id: z.string(), letter: z.string(), differenceCents: z.int() })),
+    }),
+  ),
+}).meta({ id: 'TotalsPreview' })
+export type TotalsPreview = z.infer<typeof TotalsPreviewSchema>
+
 export const DocumentTotalsSchema = z.object({
   positionsSumCents: z.int(),
   /** Document discount (positive amount, subtracted). */

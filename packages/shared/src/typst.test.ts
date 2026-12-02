@@ -39,7 +39,7 @@ describe('toTypstData', () => {
   it('gibt die UID des Empfängers mit und formatiert den Leistungszeitraum', () => {
     const doc = {
       ...createEmptyDocument('INVOICE', { id: 'd', now: '2027-03-12T08:00:00.000Z' }),
-      customer: { name: 'Firma', address: 'Weg 1', uid: 'ATU12345678', customerId: null, isBusiness: true },
+      customer: { name: 'Firma', address: 'Weg 1', uid: 'ATU12345678', customerNumber: null, isBusiness: true },
       servicePeriod: { kind: 'RANGE' as const, from: '2027-03-01', to: '2027-03-15' },
     }
     const { data } = toTypstData(doc, company)
@@ -48,6 +48,14 @@ describe('toTypstData', () => {
     expect(formatServicePeriod({ kind: 'DATE', date: '2027-03-12' })).toBe('12.03.2027')
     expect(formatServicePeriod({ kind: 'RANGE', from: '2027-03-12', to: '2027-03-12' })).toBe('12.03.2027')
     expect(formatServicePeriod({ kind: 'TEXT', text: 'KW 16–18/2027' })).toBe('KW 16–18/2027')
+  })
+
+  it('mappt customer.customerNumber auf das Template-Feld customerId', () => {
+    const base = createEmptyDocument('INVOICE', { id: 'd', now: '2027-03-12T08:00:00.000Z' })
+    const withNumber = toTypstData({ ...base, customer: { ...base.customer, customerNumber: 'K-0412' } }, company).data
+    expect(withNumber.customerId).toBe('K-0412')
+    expect(withNumber.customer).not.toHaveProperty('customerNumber')
+    expect(toTypstData(base, company).data).not.toHaveProperty('customerId')
   })
 
   it('gibt den Betreff mit, wenn gesetzt, aber nie die Projektbezeichnung', () => {

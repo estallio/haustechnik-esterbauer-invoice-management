@@ -69,7 +69,7 @@ describe('Schemas', () => {
       items: [],
       validUntil: null,
       servicePeriod: null,
-      customer: { name: 'Test', address: '', uid: null, customerId: null },
+      customer: { name: 'Test', address: '', uid: null, customerNumber: null },
     })
     expect(DocumentSchema.safeParse({ ...base, type: 'OFFER', status: 'PAID' }).success).toBe(false)
     expect(DocumentSchema.safeParse({ ...base, type: 'INVOICE', status: 'PAID' }).success).toBe(true)

@@ -115,7 +115,7 @@ export const CustomerSnapshotSchema = z.object({
   /** UID-Nummer des Empfängers (bei Rechnungen ab 10.000 € brutto Pflicht). */
   uid: z.string().min(1).nullable().default(null),
   /** Kundennummer, wird im Belegkopf als „Kundennummer“ angezeigt (z. B. `K-0412`). */
-  customerId: z.string().min(1).nullable().default(null),
+  customerNumber: z.string().min(1).nullable().default(null),
   /** Unternehmen (hat ggf. eine UID); Privatkunden haben keine UID. */
   isBusiness: z.boolean().default(false),
 })

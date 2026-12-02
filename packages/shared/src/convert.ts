@@ -1,6 +1,6 @@
 // Angebot → Rechnung.
 import { isoDateInTimeZone } from './dates.ts'
-import { DEFAULT_INVOICE_FOOTER_TEXT, randomId } from './defaults.ts'
+import { DEFAULT_INVOICE_FOOTER_TEXT, DEFAULT_INVOICE_HEADER_TEXT, DEFAULT_OFFER_HEADER_TEXT, randomId } from './defaults.ts'
 import { DOCUMENT_TYPE_LABELS, InvoiceSchema } from './schemas.ts'
 import type { DocumentItem, Invoice, Offer } from './schemas.ts'
 
@@ -21,10 +21,13 @@ export interface ConvertOfferOptions {
   footerText?: string
 }
 
+const isDefaultOfferIntro = (text: string) => text.trim() === '' || text.trim() === DEFAULT_OFFER_HEADER_TEXT
+
 /**
  * Erzeugt eine Rechnung (Entwurf, ohne Nummer) aus einem Angebot.
  * - Gewählte Alternativen ersetzen ihre Position (Titel, Text, Menge, Einheit, Preis, Rabatt der Alternative).
  * - Die Rechnung enthält keine Alternativen.
+ * - Einleitung: leer oder Standard-Angebotstext → Standard-Rechnungstext, sonst unverändert.
  * - Überschrift „Angebot“ wird zu „Rechnung“, wenn sie unverändert war; Fußtext = Rechnungs-Standardtext.
  * - Alle Elemente bekommen neue IDs; `sourceDocumentId` verweist auf das Angebot.
  * Wirft einen Fehler, wenn die Auswahl auf unbekannte Positionen oder Alternativen verweist.
@@ -80,7 +83,7 @@ export function convertOfferToInvoice(
     subject: offer.subject,
     projectName: offer.projectName,
     headline,
-    headerText: offer.headerText,
+    headerText: isDefaultOfferIntro(offer.headerText) ? DEFAULT_INVOICE_HEADER_TEXT : offer.headerText,
     footerText: options.footerText ?? DEFAULT_INVOICE_FOOTER_TEXT,
     vatRate: offer.vatRate,
     discountPercent: offer.discountPercent,

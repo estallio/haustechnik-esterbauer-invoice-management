@@ -2,7 +2,6 @@
   "type": "INVOICE",
   "documentId": "2027-018",
   "date": "12.03.2027",
-  "customerId": "K-0533",
   "servicePeriod": "KW 16–18/2027",
   "customer": {
     "name": "Bäckerei Huber GmbH",
@@ -57,24 +56,7 @@
       "unit": "PIECES",
       "discount": 10,
       "text": "Heizleistung 8 kW bei A2/W35, COP 4,6\nKältemittel R290, Schallleistung 52 dB(A)\ninkl. Konsole und Kondensatablauf",
-      "alternatives": [
-        {
-          "id": "p21a",
-          "title": "Luft/Wasser-Wärmepumpe 10 kW, Split",
-          "price": 11250,
-          "amount": 1,
-          "unit": "PIECES",
-          "text": "Leistungsreserve für den geplanten Dachausbau"
-        },
-        {
-          "id": "p21b",
-          "title": "Sole/Wasser-Wärmepumpe 8 kW inkl. Tiefenbohrung",
-          "price": 24900,
-          "amount": 1,
-          "unit": "FLAT_RATE",
-          "text": "Bohrtiefe ca. 120 m, wasserrechtliche Bewilligung erforderlich"
-        }
-      ]
+      "alternatives": []
     },
     {
       "id": "p22",
@@ -129,16 +111,7 @@
       "amount": 1,
       "unit": "PIECES",
       "text": "emailliert, mit Magnesium-Schutzanode",
-      "alternatives": [
-        {
-          "id": "p31a",
-          "title": "Frischwasserstation mit Pufferspeicher 500 l",
-          "price": 4120,
-          "amount": 1,
-          "unit": "SET",
-          "text": "hygienische Warmwasserbereitung im Durchlaufprinzip\nkein Legionellen-Schaltprogramm erforderlich"
-        }
-      ]
+      "alternatives": []
     },
     {
       "id": "p32",
@@ -194,16 +167,7 @@
       "amount": 1,
       "unit": "PIECES",
       "text": "",
-      "alternatives": [
-        {
-          "id": "p43a",
-          "title": "Doppelwaschtisch 120 cm mit Unterschrank",
-          "price": 1890,
-          "amount": 1,
-          "unit": "PIECES",
-          "text": "zwei Einhebelmischer, Ablaufgarnituren inklusive"
-        }
-      ]
+      "alternatives": []
     },
     {
       "id": "p44",

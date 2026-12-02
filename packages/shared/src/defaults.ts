@@ -18,6 +18,12 @@ Mit freundlichen Grüßen
 
 Es gelten die allgemeinen Geschäftsbedingungen, die Sie unter www.haustechnik-esterbauer.at finden.`
 
+/** Standard-Einleitung eines Angebots. */
+export const DEFAULT_OFFER_HEADER_TEXT = 'Vielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen folgende Leistungen an:'
+
+/** Standard-Einleitung einer Rechnung (z. B. nach dem Umwandeln eines Angebots). */
+export const DEFAULT_INVOICE_HEADER_TEXT = 'Für die durchgeführten Arbeiten erlauben wir uns, wie folgt zu verrechnen:'
+
 export function defaultFooterText(type: DocumentType): string {
   return type === 'INVOICE' ? DEFAULT_INVOICE_FOOTER_TEXT : DEFAULT_OFFER_FOOTER_TEXT
 }

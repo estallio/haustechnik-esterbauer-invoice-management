@@ -26,7 +26,7 @@ export function documentFromSample(raw: unknown): Document {
     date: parseDate(sample.date),
     ...(sample.validUntil ? { validUntil: parseDate(sample.validUntil) } : {}),
     servicePeriod: sample.servicePeriod ? { kind: 'TEXT', text: sample.servicePeriod } : null,
-    customer: { ...sample.customer, customerId: sample.customerId ?? null },
+    customer: { ...sample.customer, customerNumber: sample.customerId ?? null },
     headline: sample.headline,
     headerText: sample.headerText,
     footerText: sample.footerText,

@@ -64,6 +64,7 @@ export const TypstDocumentDataSchema = z.object({
   /** `TT.MM.JJJJ` */
   date: z.string(),
   validUntil: z.string().optional(),
+  /** Printed customer number. Template key stays `customerId` (the Typst template reads it); the domain field is `customer.customerNumber`. */
   customerId: z.string().optional(),
   servicePeriod: z.string().optional(),
   customer: z.object({
@@ -129,7 +130,7 @@ export function toTypstData(document: Document, company: Company): TypstInput {
     documentId: document.number ?? '',
     date: formatDate(document.date),
     ...(document.type === 'OFFER' && document.validUntil ? { validUntil: formatDate(document.validUntil) } : {}),
-    ...(customer.customerId ? { customerId: customer.customerId } : {}),
+    ...(customer.customerNumber ? { customerId: customer.customerNumber } : {}),
     ...(document.servicePeriod ? { servicePeriod: formatServicePeriod(document.servicePeriod) } : {}),
     customer: {
       name: customer.name,

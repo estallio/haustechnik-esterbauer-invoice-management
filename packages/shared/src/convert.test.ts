@@ -4,7 +4,7 @@ import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: '
 import { documentFromSample } from './__fixtures__/sample.ts'
 import { calculateDocumentTotals } from './calc.ts'
 import { convertOfferToInvoice } from './convert.ts'
-import { DEFAULT_INVOICE_FOOTER_TEXT } from './defaults.ts'
+import { DEFAULT_INVOICE_FOOTER_TEXT, DEFAULT_INVOICE_HEADER_TEXT, DEFAULT_OFFER_HEADER_TEXT } from './defaults.ts'
 import { InvoiceSchema } from './schemas.ts'
 import type { Offer, Position } from './schemas.ts'
 
@@ -77,6 +77,16 @@ describe('convertOfferToInvoice', () => {
     // Fußtext und Datum überschreibbar
     const custom = convertOfferToInvoice(sampleOffer(), {}, { ...options, footerText: 'Danke!', date: '2027-06-01' })
     expect(custom).toMatchObject({ footerText: 'Danke!', date: '2027-06-01' })
+  })
+
+  it('Einleitung: Standard-Angebotstext oder leer → Standard-Rechnungstext, eigener Text bleibt', () => {
+    const base = sampleOffer()
+    const convert = (headerText: string) => convertOfferToInvoice({ ...base, headerText }, {}, options).headerText
+    expect(convert(DEFAULT_OFFER_HEADER_TEXT)).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(convert('')).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(convert('  \n')).toBe(DEFAULT_INVOICE_HEADER_TEXT)
+    expect(convert('Sehr geehrter Herr Huber,')).toBe('Sehr geehrter Herr Huber,')
+    expect(DEFAULT_INVOICE_HEADER_TEXT).toBe('Für die durchgeführten Arbeiten erlauben wir uns, wie folgt zu verrechnen:')
   })
 
   it('vergibt neue IDs und lässt das Angebot unverändert', () => {

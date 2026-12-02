@@ -140,6 +140,11 @@
   background: context {
     if here().page() == 1 {
       place(top + left, dy: 453.75pt, image("assets/background.png", width: 400pt))
+      // weicher Auslauf unter der weißen Fläche, wenn die Tabelle auf der nächsten Seite weitergeht
+      for e in query(<white-end>).filter(m => m.location().page() == 1) {
+        place(top + left, dx: 48pt, dy: e.location().position().y + 3pt,
+          rect(width: 505.28pt, height: 22pt, stroke: none, fill: gradient.linear(white, white.transparentize(100%), angle: 90deg)))
+      }
       place(top + right, dx: -30pt, dy: 25.5pt, image("assets/logo.png", width: 217.5pt))
     }
     place(top + left, dx: 48pt, dy: 774pt, block(width: 504pt, footer))
@@ -191,6 +196,17 @@
   doc.headerText
 }
 #v(12pt)
+
+// ---------- weiße Fläche mit weichem Rand ----------
+// Tabelle, Zusammenfassung und Schlusstext liegen auf Weiß; zu den Seiten hin läuft das Weiß
+// über `fade-w` in die Hintergrundgrafik aus, damit kein harter Rahmen entsteht.
+#let fade-w = 18pt
+#let soft-white = gradient.linear(
+  (white.transparentize(100%), 0%),
+  (white, 3.4%),
+  (white, 96.6%),
+  (white.transparentize(100%), 100%),
+)
 
 // ---------- table pieces ----------
 #let row(..cells, y: 3pt) = grid(columns: cols, inset: (x: inset-x, y: y), ..cells)
@@ -314,11 +330,10 @@
 // in integer cents, so it is exact
 #let carry-until(page) = query(<run>).filter(m => m.location().page() <= page).map(m => m.value).sum(default: 0)
 
-#table(
+#block(width: 100%, fill: soft-white, outset: (x: fade-w), breakable: true, above: 0pt, table(
   columns: (1fr,),
   inset: 0pt,
   stroke: none,
-  fill: white,
   table.header(repeat: true, table-head, context {
     let runs = query(<run>)
     let p = here().page()
@@ -333,9 +348,11 @@
     if query(<run>).any(m => m.location().page() > p) {
       v(4.5pt)
       carry-row([Übertrag auf Seite #(p + 1)], carry-until(p))
+      // Ende der weißen Fläche auf dieser Seite – dort setzt der Hintergrund einen weichen Auslauf
+      [#metadata("white-end") <white-end>]
     }
   }),
-)
+))
 
 // ---------- summary and totals ----------
 #let real-groups = groups.filter(g => g.group != none)
@@ -344,7 +361,7 @@
 #let with-alts = positions.filter(p => p.at("alternatives", default: ()).len() > 0).map(p => pos-label(p.pos))
 
 // weiß hinterlegt (wie die Tabelle), damit die Hintergrundgrafik Summen und Schlusstext nicht stört
-#block(width: 100%, fill: white, above: 0pt, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
+#block(width: 100%, fill: soft-white, outset: (x: fade-w), above: 0pt, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
   if real-groups.len() > 0 {
     v(24pt)
     block(width: 100%, stroke: (bottom: 0.75pt + accent), inset: (x: inset-x, bottom: 3pt),
@@ -391,8 +408,10 @@
 })
 
 #if doc.at("footerText", default: "") != "" {
-  block(width: 100%, fill: white, above: 0pt, breakable: false, inset: (top: 16.5pt, bottom: 6pt), block(width: 420pt, {
+  block(width: 100%, fill: soft-white, outset: (x: fade-w), above: 0pt, breakable: false, inset: (top: 16.5pt, bottom: 6pt), block(width: 420pt, {
     set par(leading: 0.15em, spacing: 7.5pt)
     doc.footerText
   }))
 }
+// weicher Auslauf der weißen Fläche nach unten (Übergang zur Hintergrundgrafik)
+#block(width: 100%, height: 22pt, above: 0pt, fill: gradient.linear(white, white.transparentize(100%), angle: 90deg))

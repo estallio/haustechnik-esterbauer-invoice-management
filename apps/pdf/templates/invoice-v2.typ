@@ -364,7 +364,8 @@
 
 // weiß hinterlegt (wie die Tabelle), damit die Hintergrundgrafik Summen und Schlusstext nicht stört
 #block(width: 100%, fill: soft-white, outset: (x: fade-w), above: 0pt, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
-  if real-groups.len() > 0 {
+  // Zusammenfassung erst ab zwei Gruppen – bei einer Gruppe wäre sie nur eine Wiederholung
+  if real-groups.len() > 1 {
     v(24pt)
     block(width: 100%, stroke: (bottom: 0.75pt + accent), inset: (x: inset-x, bottom: 3pt),
       exo(weight: 600, size: 13.5pt, fill: accent-dark)[Zusammenfassung])
@@ -416,4 +417,7 @@
   }))
 }
 // weicher Auslauf der weißen Fläche nach unten (Übergang zur Hintergrundgrafik)
-#block(width: 100%, height: 22pt, above: 0pt, fill: gradient.linear(white, white.transparentize(100%), angle: 90deg))
+// belegt keinen Platz (Höhe 0), damit der Auslauf nie einen Seitenumbruch auslöst
+#block(width: 100%, height: 0pt, above: 0pt, place(top + left, dy: -6pt,
+  rect(width: 100%, height: 28pt, stroke: none,
+    fill: gradient.linear((white, 0%), (white, 20%), (white.transparentize(100%), 100%), angle: 90deg))))

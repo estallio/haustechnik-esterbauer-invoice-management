@@ -82,6 +82,28 @@ export type InvoiceStatus = z.infer<typeof InvoiceStatusSchema>
 
 // ---------- Positionen ----------
 
+/**
+ * Preisherkunft einer Position (intern, wird nie gedruckt): woher Listen- und Einkaufspreis stammen, z. B. aus dem
+ * Datanorm-Katalog eines Großhändlers. Momentaufnahme – spätere Katalogänderungen ändern die Position nicht.
+ */
+export const PriceSourceSchema = z.object({
+  /** Lieferant (Katalog), falls bekannt. */
+  supplierId: IdSchema.nullable(),
+  supplierName: z.string(),
+  articleNo: z.string(),
+  /** Listenpreis je Einheit in Cent (null: nur Nettopreis bekannt). */
+  listPriceCents: z.int().nullable(),
+  /** Einkaufspreis je Einheit in Cent (null: unbekannt, z. B. Rabattgruppe fehlt). */
+  purchasePriceCents: z.int().nullable(),
+  /** Aufschlag auf den Einkaufspreis in Prozent, wenn der Verkaufspreis so vorgeschlagen wurde (nur Vorschlag). */
+  markupPercent: z.number().nullable().optional(),
+  /** `catalog` = Datanorm, `live` = Webshop-Abfrage, `manual` = von Hand eingetragen. */
+  origin: z.enum(['catalog', 'live', 'manual']),
+  /** Stand des Preises (Datum des Katalogs bzw. der Abfrage). */
+  date: IsoDateSchema,
+})
+export type PriceSource = z.infer<typeof PriceSourceSchema>
+
 /** Alternative zu einer Position: wird angezeigt, zählt aber nicht zur Summe. */
 export const AlternativeSchema = z.object({
   id: IdSchema,
@@ -93,6 +115,8 @@ export const AlternativeSchema = z.object({
   unitPriceCents: UnitPriceCentsSchema,
   /** Rabatt in Prozent auf diese Zeile. */
   discountPercent: DiscountPercentSchema.default(0),
+  /** Preisherkunft (Katalog/Einkaufspreis), intern; fehlt bei frei erfassten Positionen. */
+  priceSource: PriceSourceSchema.nullable().optional(),
 })
 export type Alternative = z.infer<typeof AlternativeSchema>
 

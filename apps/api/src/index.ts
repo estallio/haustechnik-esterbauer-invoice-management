@@ -30,6 +30,7 @@ const app = createApp({
     maxBytes: Math.round(env.FILE_MAX_MB * 1024 * 1024),
     agentMaxBytes: Math.round(env.AGENT_FILE_MAX_MB * 1024 * 1024),
   },
+  bodyLimits: { catalog: Math.round(env.CATALOG_MAX_MB * 1024 * 1024) },
 })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {

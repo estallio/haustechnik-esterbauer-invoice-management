@@ -7,6 +7,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
 import { registerAnalysis } from './routes/analysis.ts'
+import { DEFAULT_CATALOG_MAX_BYTES, registerCatalog } from './routes/catalog.ts'
 import { registerCustomers } from './routes/customers.ts'
 import { registerDocuments } from './routes/documents.ts'
 import { registerFiles } from './routes/files.ts'
@@ -29,8 +30,11 @@ export type AppDeps = {
   pdf?: PdfServiceConfig
   /** File storage and limits (uploads, issued PDFs). */
   files?: FilesConfig
-  /** Request body limits in bytes (default: 1 MB, legacy import 50 MB; uploads and MCP: derived from the file limits). */
-  bodyLimits?: { default?: number; import?: number }
+  /**
+   * Request body limits in bytes (default: 1 MB, legacy import 50 MB, catalog upload 200 MB; uploads and MCP: derived
+   * from the file limits).
+   */
+  bodyLimits?: { default?: number; import?: number; catalog?: number }
 }
 
 export const DEFAULT_BODY_LIMIT = 1024 * 1024
@@ -86,11 +90,13 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
   // Request body limits: 1 MB by default; the legacy import, file uploads and MCP (files as Base64) may send more.
   const defaultLimit = limitBody(bodyLimits.default ?? DEFAULT_BODY_LIMIT)
   const importLimit = limitBody(bodyLimits.import ?? IMPORT_BODY_LIMIT)
+  const catalogLimit = limitBody((bodyLimits.catalog ?? DEFAULT_CATALOG_MAX_BYTES) + ENVELOPE_BYTES)
   const uploadLimit = limitBody((files?.maxBytes ?? DEFAULT_FILE_MAX_BYTES) + ENVELOPE_BYTES)
   const mcpLimit = limitBody(Math.max(bodyLimits.default ?? DEFAULT_BODY_LIMIT, base64RequestBytes(files?.agentMaxBytes ?? DEFAULT_AGENT_FILE_MAX_BYTES)))
   app.use('*', (c, next) => {
     const path = c.req.path
     if (path.startsWith('/api/import/')) return importLimit(c, next)
+    if (c.req.method === 'POST' && /^\/api\/suppliers\/[^/]+\/catalog-imports$/.test(path)) return catalogLimit(c, next)
     if (c.req.method === 'POST' && /^\/api\/(documents|customers)\/[^/]+\/files$/.test(path)) return uploadLimit(c, next)
     if (path === '/mcp') return mcpLimit(c, next)
     return defaultLimit(c, next)
@@ -119,6 +125,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
   registerAnalysis(app)
   registerSettings(app)
   registerImport(app)
+  registerCatalog(app)
   registerMcp(app)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', {

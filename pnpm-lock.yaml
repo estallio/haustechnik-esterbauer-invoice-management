@@ -53,6 +53,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.1)(kysely@0.29.9)(postgres@4.2.0)
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       hono:
         specifier: ^4.13.23
         version: 4.13.23

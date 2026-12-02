@@ -55,6 +55,8 @@ const envSchema = z
     FILE_MAX_MB: z.coerce.number().min(1).max(200).default(20),
     /** Largest file agents may attach (MCP sends it Base64-encoded) in MB. */
     AGENT_FILE_MAX_MB: z.coerce.number().min(1).max(50).default(5),
+    /** Largest catalog upload (Datanorm ZIP or file) in MB. */
+    CATALOG_MAX_MB: z.coerce.number().min(1).max(2000).default(200),
   })
   .superRefine((env, ctx) => {
     const hasUrl = env.DATABASE_URL !== undefined

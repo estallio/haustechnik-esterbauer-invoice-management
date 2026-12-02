@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  DatanormReader,
+  createDatanormDecoder,
+  datanormDate,
+  datanormUnit,
+  decodeCp850,
+  detectDatanormEncoding,
+  joinTextLines,
+  parseDatanormLine,
+  pricePerUnitCents,
+  promoActive,
+  purchasePriceCents,
+} from './datanorm.ts'
+import type { DatanormArticle, DatanormGroupRecord, DatanormHeader, DatanormLongText } from './datanorm.ts'
+
+// Aufbau wie die echten Händlerdateien (Datanorm 4.0), Inhalte erfunden.
+const HEADER = `V 171126Artikelstamm per 17.11.2026${' '.repeat(87)}04EUR`
+const FILE = [
+  HEADER,
+  'A;N;1000001;00;Testhersteller Schraube M4;für Rosette 4 Stück chrom;1;0;Stk;3375;1161;E01; ;',
+  'B;N;1000001;1000001; ; ;0;0;0;4005176000034;A;100;0;0; ; ;',
+  'A;N;1000002;40;WC-Anschluss-Set;Universal-Abgang;1;0;Stk;10100;650;S04;900001;',
+  'B;N;1000002;1000002; ; ;0;0;0; ; ;NH;0;0; ; ;',
+  'T;N;900001;;1;;Anschluss-Set Universal;2;;200x400x240mm;',
+  'T;N;900001;;3;;zweite Zeile;;;;',
+  'A;N;1000003;50;Sauerstoffsperre;;1;2;lfm;123456;3709;DA; ;',
+  'B;N;1000003;1000003; ; ;0;0;0;0000000000000; ;NH;0;0; ; ;',
+  "D;N;1000003;1;F;;barriera all'ossigeno 1200 x 2000 mm;2;F;;;",
+  'D;N;1000003;3;F;;;;;;;',
+  'Z;N;1000003;1;1;3;Aktionspreis;2;61500;01.06.26;31.12.26;',
+  'A;L;1000004;00;gelöscht;;1;0;Stk;0;1;E01; ;',
+].join('\r\n')
+
+function read(text: string, chunkSize = text.length) {
+  const articles: DatanormArticle[] = []
+  const texts: DatanormLongText[] = []
+  const groups: DatanormGroupRecord[] = []
+  let header: DatanormHeader | null = null
+  const reader = new DatanormReader({
+    header: (h) => (header = h),
+    article: (a) => articles.push(a),
+    longText: (t) => texts.push(t),
+    group: (g) => groups.push(g),
+  })
+  for (let i = 0; i < text.length; i += chunkSize) reader.push(text.slice(i, i + chunkSize))
+  reader.end()
+  return { articles, texts, groups, header: header as DatanormHeader | null, reader }
+}
+
+describe('Zeichensatz', () => {
+  it('dekodiert CP850-Umlaute', () => {
+    expect(decodeCp850(new Uint8Array([0x66, 0x81, 0x72, 0x20, 0x84, 0x94, 0x8e, 0x99, 0x9a, 0xe1]))).toBe('für äöÄÖÜß')
+  })
+
+  it('erkennt CP850, Windows-1252 und UTF-8', () => {
+    expect(detectDatanormEncoding(new Uint8Array([0x66, 0x81, 0x72, 0x84]))).toBe('cp850')
+    expect(detectDatanormEncoding(new Uint8Array([0x66, 0xfc, 0x72, 0xe4]))).toBe('windows-1252')
+    expect(detectDatanormEncoding(new TextEncoder().encode('für Größe'))).toBe('utf-8')
+    // abgeschnittene UTF-8-Folge am Ende der Stichprobe
+    expect(detectDatanormEncoding(new TextEncoder().encode('für Größe').subarray(0, 9))).toBe('utf-8')
+    expect(detectDatanormEncoding(new TextEncoder().encode('nur ASCII'))).toBe('cp850')
+  })
+
+  it('dekodiert UTF-8 auch über Stückgrenzen hinweg', () => {
+    const bytes = new TextEncoder().encode('Größe')
+    const decoder = createDatanormDecoder('utf-8')
+    expect(decoder.decode(bytes.subarray(0, 3)) + decoder.decode(bytes.subarray(3)) + decoder.decode()).toBe('Größe')
+  })
+})
+
+describe('parseDatanormLine', () => {
+  it('liest den Kopfsatz', () => {
+    expect(parseDatanormLine(HEADER)).toEqual({
+      kind: 'header',
+      date: '2026-11-17',
+      info: 'Artikelstamm per 17.11.2026',
+      version: '04',
+      currency: 'EUR',
+    })
+  })
+
+  it('liest einen A-Satz', () => {
+    expect(parseDatanormLine('A;N;1000003;50;Sauerstoffsperre;;1;2;lfm;123456;3709;DA; ;')).toEqual({
+      kind: 'article',
+      action: 'new',
+      articleNo: '1000003',
+      textFlag: '50',
+      shortText1: 'Sauerstoffsperre',
+      shortText2: '',
+      priceKind: 'list',
+      priceUnit: 100,
+      unit: 'lfm',
+      priceCents: 123456,
+      discountGroup: '3709',
+      mainGroup: 'DA',
+      longTextKey: '',
+    })
+  })
+
+  it('liest Warengruppen', () => {
+    expect(parseDatanormLine('S;;D01;Diverse Artikel;;;')).toEqual({ kind: 'group', mainGroup: 'D01', group: '', name: 'Diverse Artikel' })
+    expect(parseDatanormLine('S;;D01;;200;Verbrauchsartikel;')).toEqual({ kind: 'group', mainGroup: 'D01', group: '200', name: 'Verbrauchsartikel' })
+  })
+
+  it('meldet kaputte Zeilen mit Zeilennummer und überspringt unbekannte Satzarten', () => {
+    expect(() => parseDatanormLine('A;N;1;00;x;;1;0;Stk;12,50;1;E01; ;', 7)).toThrow('Zeile 7: Preis „12,50“ ist keine Zahl')
+    expect(() => parseDatanormLine('A;N;;00;x;;1;0;Stk;1;1;E01; ;')).toThrow('ohne Artikelnummer')
+    expect(() => parseDatanormLine('A;N;1;00;x;;1;9;Stk;1;1;E01; ;')).toThrow('Preiseinheit')
+    expect(parseDatanormLine('X;irgendwas')).toBeNull()
+    expect(parseDatanormLine('   ')).toBeNull()
+  })
+
+  it('liest Datumsangaben', () => {
+    expect(datanormDate('171126')).toBe('2026-11-17')
+    expect(datanormDate('31.12.26')).toBe('2026-12-31')
+    expect(datanormDate('01.01.1999')).toBe('1999-01-01')
+    expect(datanormDate('31.02.26')).toBeNull()
+    expect(datanormDate('')).toBeNull()
+  })
+})
+
+describe('DatanormReader', () => {
+  it('setzt Artikel aus A, B, D und Z zusammen', () => {
+    const { articles, texts, header, reader } = read(FILE)
+    expect(header?.date).toBe('2026-11-17')
+    expect(reader.errorCount).toBe(0)
+    expect(articles.map((a) => [a.articleNo, a.action])).toEqual([
+      ['1000001', 'new'],
+      ['1000002', 'new'],
+      ['1000003', 'new'],
+      ['1000004', 'delete'],
+    ])
+    expect(articles[0]).toMatchObject({ shortText2: 'für Rosette 4 Stück chrom', ean: '4005176000034', productGroup: '100', priceCents: 3375 })
+    expect(articles[1]).toMatchObject({ longTextKey: '900001', ean: null })
+    expect(articles[2]).toMatchObject({
+      priceUnit: 100,
+      ean: null, // nur Nullen
+      extraText: "barriera all'ossigeno 1200 x 2000 mm",
+      promo: { label: 'Aktionspreis', priceKind: 'net', priceCents: 61500, validFrom: '2026-06-01', validTo: '2026-12-31' },
+    })
+    expect(texts).toEqual([
+      {
+        key: '900001',
+        action: 'new',
+        lines: [
+          { no: 1, text: 'Anschluss-Set Universal' },
+          { no: 2, text: '200x400x240mm' },
+          { no: 3, text: 'zweite Zeile' },
+        ],
+      },
+    ])
+    expect(joinTextLines(texts[0]!.lines)).toBe('Anschluss-Set Universal\n200x400x240mm\nzweite Zeile')
+  })
+
+  it('liefert dasselbe Ergebnis bei beliebig kleinen Stücken', () => {
+    const whole = read(FILE)
+    for (const size of [1, 7, 64]) {
+      const parts = read(FILE, size)
+      expect(parts.articles).toEqual(whole.articles)
+      expect(parts.texts).toEqual(whole.texts)
+    }
+  })
+
+  it('zählt kaputte Zeilen und liest weiter', () => {
+    const { articles, reader } = read(['A;N;1;00;a;;1;0;Stk;x;1;E01; ;', 'A;N;2;00;b;;1;0;Stk;100;1;E01; ;', '\u001a'].join('\n'))
+    expect(articles.map((a) => a.articleNo)).toEqual(['2'])
+    expect(reader.errorCount).toBe(1)
+    expect(reader.errors[0]).toContain('Zeile 1')
+  })
+
+  it('meldet Aktionspreise ohne eigenen Artikelsatz getrennt', () => {
+    const promos: unknown[] = []
+    const reader = new DatanormReader({ article: () => {}, promo: (p) => promos.push(p) })
+    reader.push(['A;N;1;00;a;;1;0;Stk;100;1;E01; ;', 'Z;A;7;1;1;3;Aktionspreis;2;500;01.06.26;31.12.26;', 'Z;L;8;1;1;3;Aktionspreis;2;0;;;'].join('\n'))
+    reader.end()
+    expect(promos).toEqual([
+      { articleNo: '7', promo: { label: 'Aktionspreis', priceKind: 'net', priceCents: 500, validFrom: '2026-06-01', validTo: '2026-12-31' } },
+      { articleNo: '8', promo: null },
+    ])
+  })
+
+  it('liest die Warengruppen-Datei', () => {
+    const { groups } = read(['S;;H10;Lüftung;;;', 'S;;H10;;320;Lüfter;'].join('\r\n'))
+    expect(groups).toEqual([
+      { kind: 'group', mainGroup: 'H10', group: '', name: 'Lüftung' },
+      { kind: 'group', mainGroup: 'H10', group: '320', name: 'Lüfter' },
+    ])
+  })
+})
+
+describe('Preise und Einheiten', () => {
+  it('rechnet auf eine Mengeneinheit um', () => {
+    expect(pricePerUnitCents(123456, 100)).toBe(1235)
+    expect(pricePerUnitCents(3375, 1)).toBe(3375)
+  })
+
+  it('zieht den Händlerrabatt nur von Listenpreisen ab', () => {
+    expect(purchasePriceCents(100000, 'list', 40)).toBe(60000)
+    expect(purchasePriceCents(3375, 'list', 33.5)).toBe(2244)
+    expect(purchasePriceCents(100000, 'net', 40)).toBe(100000)
+    expect(purchasePriceCents(100000, 'list', null)).toBe(100000)
+  })
+
+  it('prüft die Gültigkeit von Aktionspreisen', () => {
+    const promo = { validFrom: '2026-06-01', validTo: '2026-12-31' }
+    expect(promoActive(promo, '2026-12-02')).toBe(true)
+    expect(promoActive(promo, '2027-01-01')).toBe(false)
+    expect(promoActive(null, '2026-12-02')).toBe(false)
+  })
+
+  it('ordnet Mengeneinheiten zu', () => {
+    expect(datanormUnit('Stk')).toBe('PIECES')
+    expect(datanormUnit('lfm')).toBe('METERS')
+    expect(datanormUnit('Set')).toBe('SET')
+    expect(datanormUnit('m2')).toBe('UNIT')
+  })
+})

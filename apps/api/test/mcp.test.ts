@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
-import { issueDocument, updateAppSettings, updateCompanySettings } from '../src/services/index.ts'
+import { createSupplier, issueDocument, setDiscountGroups, startCatalogImport, updateAppSettings, updateCompanySettings } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
 import { TEST_PASSWORD, cookieHeader, createTestApp, json, signIn, TEST_ORIGIN } from './helpers.ts'
 
@@ -88,9 +88,11 @@ describe('tools', () => {
     const { tools } = await client.listTools()
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
+        'article_to_position',
         'attach_file',
         'calculate_totals',
         'check_document',
+        'compare_prices',
         'convert_items_to_groups',
         'convert_offer_to_invoice',
         'copy_items',
@@ -101,6 +103,7 @@ describe('tools', () => {
         'delete_document',
         'duplicate_document',
         'find_number_gaps',
+        'get_article',
         'get_company_settings',
         'get_customer',
         'get_document',
@@ -110,7 +113,9 @@ describe('tools', () => {
         'issue_document',
         'list_customer_sites',
         'list_files',
+        'list_suppliers',
         'preview_document_pdf',
+        'search_articles',
         'search_customers',
         'search_documents',
         'search_items',
@@ -316,6 +321,23 @@ describe('tools', () => {
     expect(textOf(missing2)).toContain('not_found')
     const noPdf = await call(client, 'preview_document_pdf', { id: 'gibt-es-nicht' })
     expect(noPdf.isError).toBe(true)
+    await client.close()
+  })
+
+  it('searches catalogs and compares prices (read-only catalog tools)', async () => {
+    const supplier = await createSupplier(t.ctx, { name: 'IMPEX' })
+    const file = ['A;N;K-1;00;Kugelhahn 1/2 Zoll;;1;0;Stk;2490;R10;S18; ;', 'B;N;K-1;; ; ;0;0;0;4001234567890; ;70;0;0; ; ;'].join('\n')
+    await startCatalogImport(t.ctx, { supplierId: supplier.id, fileName: 'k.001', data: new TextEncoder().encode(file) }, { wait: true })
+    await setDiscountGroups(t.ctx, supplier.id, { groups: [{ discountGroup: 'R10', percent: 40 }] })
+    const client = await connect({ authorization: `Bearer ${token}` })
+    const found = await call(client, 'search_articles', { q: 'kugelhahn' })
+    expect(textOf(found)).toContain('IMPEX K-1: Kugelhahn 1/2 Zoll – Liste 24,90')
+    expect(textOf(found)).toContain('EK 14,94')
+    const compared = await call(client, 'compare_prices', { supplierId: supplier.id, articleNo: 'K-1' })
+    expect(compared.structuredContent!.cheapestIndex).toBe(0)
+    expect(textOf(await call(client, 'list_suppliers'))).toContain('IMPEX: 1 Artikel, 1 Rabattgruppen')
+    const position = await call(client, 'article_to_position', { supplierId: supplier.id, articleNo: 'K-1', quantity: 2, pricing: { mode: 'hiddenDiscount', percent: 10 } })
+    expect(textOf(position).replace(/\u00a0/g, ' ')).toBe('2 × Kugelhahn 1/2 Zoll: 22,41 € · Marge 7,47 € je Einheit (33,3 %), 10 % unter Liste')
     await client.close()
   })
 })

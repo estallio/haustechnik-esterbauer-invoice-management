@@ -68,6 +68,7 @@ export function convertOfferToInvoice(
       unit: source.unit,
       unitPriceCents: source.unitPriceCents,
       discountPercent: source.discountPercent,
+      ...(source.priceSource ? { priceSource: source.priceSource } : {}),
       alternatives: [],
     }
   })

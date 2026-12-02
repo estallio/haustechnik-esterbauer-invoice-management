@@ -1,0 +1,153 @@
+// Supplier catalogs (docs/lieferanten-integration.md): wholesalers, their Datanorm articles, long texts, product
+// groups, the installer's discount groups (conditions) and the import log.
+// Articles are keyed by (supplier, article number). Imports upsert; deletions (Datanorm `L`, or articles missing from a
+// full import) only set `deleted_at`, so the history stays readable. Offer/invoice positions keep their own price
+// snapshot and never reference these rows by foreign key.
+import { sql } from 'drizzle-orm'
+import { bigint, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import { user } from './auth.ts'
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}
+
+export type PriceKind = 'list' | 'net'
+
+export interface CatalogPromo {
+  label: string
+  priceKind: PriceKind
+  priceCents: number
+  validFrom: string | null
+  validTo: string | null
+}
+
+export interface CatalogImportStats {
+  articles: number
+  deleted: number
+  texts: number
+  promos: number
+  groups: number
+  /** Lines that could not be read. */
+  errors: number
+}
+
+/** Wholesalers (IMPEX, Holter, …). */
+export const suppliers = pgTable('suppliers', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  notes: text('notes').notNull().default(''),
+  ...timestamps,
+})
+
+/** Catalog articles (one row per supplier and article number). */
+export const catalogArticles = pgTable(
+  'catalog_articles',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    articleNo: text('article_no').notNull(),
+    shortText1: text('short_text1').notNull().default(''),
+    shortText2: text('short_text2').notNull().default(''),
+    /** Additional article text (Datanorm D records). */
+    extraText: text('extra_text').notNull().default(''),
+    /** Key into `catalog_texts` (Datanorm T records, shared by several articles). */
+    longTextKey: text('long_text_key').notNull().default(''),
+    /** Unit as in the file (`Stk`, `lfm`, …). */
+    unit: text('unit').notNull().default(''),
+    /** Price in cents for `price_unit` units. */
+    priceCents: bigint('price_cents', { mode: 'number' }).notNull().default(0),
+    priceUnit: integer('price_unit').notNull().default(1),
+    /** `list` (before the installer's discount) or `net`. */
+    priceKind: text('price_kind').$type<PriceKind>().notNull().default('list'),
+    discountGroup: text('discount_group').notNull().default(''),
+    mainGroup: text('main_group').notNull().default(''),
+    productGroup: text('product_group').notNull().default(''),
+    matchcode: text('matchcode').notNull().default(''),
+    ean: text('ean'),
+    promo: jsonb('promo').$type<CatalogPromo>(),
+    /** Lower-case text for the search (article number, texts, matchcode, EAN). */
+    searchText: text('search_text')
+      .notNull()
+      .generatedAlwaysAs(
+        sql`lower(article_no || ' ' || short_text1 || ' ' || short_text2 || ' ' || matchcode || ' ' || coalesce(ean, ''))`,
+      ),
+    importId: text('import_id'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.supplierId, t.articleNo] }),
+    index('catalog_articles_ean_idx').on(t.ean),
+    index('catalog_articles_import_idx').on(t.supplierId, t.importId),
+    // Trigram index on search_text: created in the migration only where pg_trgm is available.
+  ],
+)
+
+/** Long texts (Datanorm T records) per supplier and key. */
+export const catalogTexts = pgTable(
+  'catalog_texts',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    textKey: text('text_key').notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.supplierId, t.textKey] })],
+)
+
+/** Product group names (`datanorm.wrg`). `group` is empty for a main group. */
+export const catalogGroups = pgTable(
+  'catalog_groups',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    mainGroup: text('main_group').notNull(),
+    group: text('group').notNull().default(''),
+    name: text('name').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.supplierId, t.mainGroup, t.group] })],
+)
+
+/** The installer's conditions: discount in percent per supplier discount group (Rabattgruppe). */
+export const supplierDiscountGroups = pgTable(
+  'supplier_discount_groups',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    discountGroup: text('discount_group').notNull(),
+    percent: numeric('percent', { precision: 5, scale: 2, mode: 'number' }).notNull(),
+    label: text('label').notNull().default(''),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.supplierId, t.discountGroup] })],
+)
+
+/** Import log: one row per imported file. */
+export const catalogImports = pgTable(
+  'catalog_imports',
+  {
+    id: text('id').primaryKey(),
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    fileName: text('file_name').notNull(),
+    /** `full` (complete catalog: missing articles are marked deleted) or `changes`. */
+    mode: text('mode').$type<'full' | 'changes'>(),
+    status: text('status').$type<'running' | 'done' | 'failed'>().notNull().default('running'),
+    /** Date of the data from the Datanorm header. */
+    catalogDate: date('catalog_date', { mode: 'string' }),
+    info: text('info').notNull().default(''),
+    stats: jsonb('stats').$type<CatalogImportStats>(),
+    /** First error messages (unreadable lines or the reason of a failed import). */
+    errors: jsonb('errors').$type<string[]>().notNull().default([]),
+    startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (t) => [index('catalog_imports_supplier_idx').on(t.supplierId, t.startedAt)],
+)

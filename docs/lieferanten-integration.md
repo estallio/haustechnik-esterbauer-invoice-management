@@ -220,6 +220,28 @@ Beispiele für Aufträge im Chat:
 Phase 1 lässt sich schon vor dem neuen Editor als API und MCP-Werkzeug bauen und testen. Die Übernahme in die
 Position braucht den Editor aus Schritt 3.
 
+### Umsetzungsstand (02.12.2026)
+
+**Phase 1 und der Backend-Teil von Phase 2 sind gebaut.** Die Oberfläche fehlt noch; sie kommt mit dem Editor aus
+Schritt 3.
+
+| Teil | Wo | Stand |
+|---|---|---|
+| Datanorm-4-Leser | `packages/shared/src/datanorm.ts` | Liest CP850, Windows-1252 und UTF-8 und setzt A-, B-, D-, Z- und T-Sätze sowie Warengruppen zusammen. Echte IMPEX-Datei: 723.531 Artikel in ca. 5 s, 0 Fehler |
+| Tabellen | `apps/api/src/db/schema/catalog.ts`, Migration `0008_catalog` | Lieferanten, Artikel, Langtexte, Warengruppen, Rabattgruppen, Import-Protokoll. Trigram-Index, wo `pg_trgm` verfügbar ist |
+| Import | `apps/api/src/services/catalog.ts` | ZIP oder Einzeldatei, läuft im Hintergrund mit Protokoll. Vollstand oder Änderungen werden aus Kopfsatz und Dateiname erkannt; es gibt einen Schutz gegen unvollständige Vollstände. Echter IMPEX-Vollstand in PostgreSQL 17: 84 s, ca. 310 MB Speicher. Änderungsdatei: 0,5 s |
+| Suche, Artikel, Preisvergleich | REST `/api/catalog/*`; MCP `search_articles`, `get_article`, `compare_prices`, `list_suppliers` | Echte Daten: Suche in 5–90 ms. Abgleich über die EAN, günstigster Einkaufspreis zuerst |
+| Rabattgruppen | REST `PUT /api/suppliers/{id}/discount-groups` | Als Liste oder Text „Rabattgruppe;Prozent;Bezeichnung“ (aus Excel einfügbar). Ergibt den Einkaufspreis |
+| Preisherkunft an Positionen | `PriceSourceSchema` in `packages/shared/src/schemas.ts`; `pricing.ts` | Optionales Feld `priceSource` mit Lieferant, Artikel, Listen- und Einkaufspreis, Herkunft und Stand. Wird nicht gedruckt und beim Umwandeln von Angebot zu Rechnung übernommen. Neue Prüfung `BELOW_PURCHASE_PRICE` (Warnung) |
+| Position aus Artikel | REST `POST /api/catalog/position`; MCP `article_to_position` | Preisarten `list`, `hiddenDiscount`, `visibleDiscount`, `markup`, `custom`, jeweils mit Marge |
+
+**Noch offen**
+- Rabattdateien in Händlerformaten: Das Format fehlt noch. Bis dahin werden Rabatte als Text bzw. Liste eingegeben.
+- Automatischer Abruf neuer Kataloge (Phase 3).
+- Webshop-Adapter (Phase 4).
+- Oberfläche im Editor: Suche in der Zeile, Händlervergleich und Marge.
+- Datanorm 5.
+
 ## 9. Offene Punkte
 
 | Was | Von wem | Gebraucht ab |

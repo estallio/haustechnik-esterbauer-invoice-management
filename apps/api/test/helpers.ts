@@ -23,7 +23,7 @@ export async function createTestApp(
     pdfFetch?: typeof fetch
     pdfTimeoutMs?: number
     limiter?: RenderLimiter
-    bodyLimits?: { default?: number; import?: number }
+    bodyLimits?: { default?: number; import?: number; catalog?: number }
     files?: Partial<FilesConfig>
   } = {},
 ) {

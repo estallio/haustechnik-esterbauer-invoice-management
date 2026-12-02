@@ -10,6 +10,7 @@ import { formatMoney, formatPercent } from './money.ts'
 import { NUMBER_WARNING_CODES, checkNumberChange, hasHigherNumber } from './numberRanges.ts'
 import type { NumberWarningCode, UsedNumberInput } from './numberRanges.ts'
 import { derivePositionNumbers, positionLabel } from './positionNumbers.ts'
+import { positionMargin } from './pricing.ts'
 import { INVOICE_STATUS_LABELS } from './schemas.ts'
 import type { Document, DocumentType, InvoiceStatus } from './schemas.ts'
 import type { Company } from './typst.ts'
@@ -47,6 +48,8 @@ export const CHECK_CODES = [
   'ALTERNATIVES_ON_INVOICE',
   'DISCOUNT_OUT_OF_RANGE',
   'DISCOUNT_FULL',
+  /** Verkaufspreis (nach Positionsrabatt) unter dem Einkaufspreis aus der Preisherkunft. */
+  'BELOW_PURCHASE_PRICE',
   'TOTAL_ZERO',
   'TOTAL_NEGATIVE',
   /** Übergang der Steuerschuld ohne UID des Empfängers. */
@@ -270,6 +273,15 @@ export function runChecks(document: Document, context: CheckContext = {}): Check
       return
     }
     checkDiscount(item.discountPercent, `Position ${pos}`, ['items', index, 'discountPercent'])
+    const margin = positionMargin(item)
+    if (margin && margin.marginCents < 0) {
+      add(
+        'BELOW_PURCHASE_PRICE',
+        'warning',
+        `Position ${pos}: Verkaufspreis ${formatMoney(margin.netUnitPriceCents)} liegt unter dem Einkaufspreis ${formatMoney(margin.purchasePriceCents)}.`,
+        ['items', index, 'unitPriceCents'],
+      )
+    }
     item.alternatives.forEach((alternative, altIndex) =>
       checkDiscount(alternative.discountPercent, `Alternative zu Position ${pos}`, [
         'items',

@@ -1,0 +1,236 @@
+import { createRoute, z } from '@hono/zod-openapi'
+import type { OpenAPIHono } from '@hono/zod-openapi'
+import { requireSession } from '../middleware/require-session.ts'
+import {
+  articlePosition,
+  comparePrices,
+  createSupplier,
+  deleteSupplier,
+  getArticle,
+  getCatalogImport,
+  getSupplier,
+  listCatalogImports,
+  listDiscountGroups,
+  listSuppliers,
+  searchArticles,
+  setDiscountGroups,
+  startCatalogImport,
+  updateSupplier,
+} from '../services/catalog.ts'
+import {
+  ArticlePositionInputSchema,
+  ArticlePositionSchema,
+  ArticleRefSchema,
+  ArticleSchema,
+  ArticleSearchFilterSchema,
+  ArticleSearchResultSchema,
+  CatalogImportListSchema,
+  CatalogImportSchema,
+  DiscountGroupListSchema,
+  DiscountGroupsInputSchema,
+  PriceComparisonSchema,
+  SupplierInputSchema,
+  SupplierListSchema,
+  SupplierSchema,
+  SupplierUpdateInputSchema,
+} from '../services/catalogSchemas.ts'
+import type { AppEnv } from '../types.ts'
+import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
+
+const tags = ['catalog']
+const middleware = [requireSession]
+
+/** Largest catalog upload (ZIP or single Datanorm file); `CATALOG_MAX_MB`, default 200 MB. */
+export const DEFAULT_CATALOG_MAX_BYTES = 200 * 1024 * 1024
+
+const listSuppliersRoute = createRoute({
+  method: 'get',
+  path: '/api/suppliers',
+  tags,
+  security,
+  middleware,
+  summary: 'Lieferanten (Großhändler) mit Artikelanzahl, Rabattgruppen und letztem Import',
+  responses: { 200: jsonContent(SupplierListSchema, 'Lieferanten') },
+})
+
+const createSupplierRoute = createRoute({
+  method: 'post',
+  path: '/api/suppliers',
+  tags,
+  security,
+  middleware,
+  summary: 'Lieferant anlegen (nicht Agents)',
+  request: { body: jsonBody(SupplierInputSchema) },
+  responses: { 201: jsonContent(SupplierSchema, 'Angelegt'), ...errorResponses(409, 422) },
+})
+
+const getSupplierRoute = createRoute({
+  method: 'get',
+  path: '/api/suppliers/{id}',
+  tags,
+  security,
+  middleware,
+  summary: 'Lieferant laden',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(SupplierSchema, 'Lieferant'), ...errorResponses(404) },
+})
+
+const updateSupplierRoute = createRoute({
+  method: 'patch',
+  path: '/api/suppliers/{id}',
+  tags,
+  security,
+  middleware,
+  summary: 'Lieferant ändern (nicht Agents)',
+  request: { params: IdParamSchema, body: jsonBody(SupplierUpdateInputSchema) },
+  responses: { 200: jsonContent(SupplierSchema, 'Geändert'), ...errorResponses(404, 409, 422) },
+})
+
+const deleteSupplierRoute = createRoute({
+  method: 'delete',
+  path: '/api/suppliers/{id}',
+  tags,
+  security,
+  middleware,
+  summary: 'Lieferant mit Katalog, Rabattgruppen und Import-Protokoll endgültig löschen (nicht Agents)',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(SupplierSchema, 'Gelöscht'), ...errorResponses(404, 409) },
+})
+
+const listGroupsRoute = createRoute({
+  method: 'get',
+  path: '/api/suppliers/{id}/discount-groups',
+  tags,
+  security,
+  middleware,
+  summary: 'Rabattgruppen (eigene Konditionen) des Lieferanten',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(DiscountGroupListSchema, 'Rabattgruppen'), ...errorResponses(404) },
+})
+
+const setGroupsRoute = createRoute({
+  method: 'put',
+  path: '/api/suppliers/{id}/discount-groups',
+  tags,
+  security,
+  middleware,
+  summary: 'Rabattgruppen setzen – als Liste oder Text „Rabattgruppe;Prozent;Bezeichnung“ (nicht Agents)',
+  request: { params: IdParamSchema, body: jsonBody(DiscountGroupsInputSchema) },
+  responses: { 200: jsonContent(DiscountGroupListSchema, 'Rabattgruppen'), ...errorResponses(404, 422) },
+})
+
+const ImportFormSchema = z.object({
+  file: z.custom<File>((value) => value instanceof File, 'Feld `file` (Datei) fehlt.').openapi({ type: 'string', format: 'binary' }),
+  mode: z.enum(['auto', 'full', 'changes']).optional(),
+})
+
+const importRoute = createRoute({
+  method: 'post',
+  path: '/api/suppliers/{id}/catalog-imports',
+  tags,
+  security,
+  middleware,
+  summary: 'Datanorm-Katalog importieren (multipart, Feld `file`: ZIP oder Datanorm-Datei; nicht Agents)',
+  description:
+    'Antwortet sofort mit dem Protokolleintrag (`status: running`); der Import läuft im Hintergrund weiter ' +
+    '(Stand über GET /api/catalog/imports/{id}). `mode`: `full` (Artikelstamm – fehlende Artikel werden als gelöscht ' +
+    'markiert), `changes` (Änderungsdatei) oder `auto` (Standard: aus Dateikopf/Dateiname). Höchstgröße `CATALOG_MAX_MB`.',
+  request: { params: IdParamSchema, body: { required: true, content: { 'multipart/form-data': { schema: ImportFormSchema } } } },
+  responses: { 202: jsonContent(CatalogImportSchema, 'Import gestartet'), ...errorResponses(404, 409, 422) },
+})
+
+const listImportsRoute = createRoute({
+  method: 'get',
+  path: '/api/catalog/imports',
+  tags,
+  security,
+  middleware,
+  summary: 'Import-Protokoll (neueste 50, optional je Lieferant)',
+  request: { query: z.object({ supplierId: z.string().optional() }) },
+  responses: { 200: jsonContent(CatalogImportListSchema, 'Importe') },
+})
+
+const getImportRoute = createRoute({
+  method: 'get',
+  path: '/api/catalog/imports/{id}',
+  tags,
+  security,
+  middleware,
+  summary: 'Stand eines Imports',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(CatalogImportSchema, 'Import'), ...errorResponses(404) },
+})
+
+const searchRoute = createRoute({
+  method: 'get',
+  path: '/api/catalog/articles',
+  tags,
+  security,
+  middleware,
+  summary: 'Artikel suchen (alle Wörter in Artikelnummer, Kurztexten, Matchcode, EAN) mit Listen- und Einkaufspreis',
+  request: { query: ArticleSearchFilterSchema },
+  responses: { 200: jsonContent(ArticleSearchResultSchema, 'Treffer'), ...errorResponses(422) },
+})
+
+const articleRoute = createRoute({
+  method: 'get',
+  path: '/api/catalog/article',
+  tags,
+  security,
+  middleware,
+  summary: 'Artikel mit Langtext laden',
+  request: { query: ArticleRefSchema },
+  responses: { 200: jsonContent(ArticleSchema, 'Artikel'), ...errorResponses(404, 422) },
+})
+
+const compareRoute = createRoute({
+  method: 'get',
+  path: '/api/catalog/compare',
+  tags,
+  security,
+  middleware,
+  summary: 'Preisvergleich: derselbe Artikel (gleiche EAN) bei allen Lieferanten, günstigster Einkaufspreis zuerst',
+  request: { query: ArticleRefSchema },
+  responses: { 200: jsonContent(PriceComparisonSchema, 'Vergleich'), ...errorResponses(404, 422) },
+})
+
+const positionRoute = createRoute({
+  method: 'post',
+  path: '/api/catalog/position',
+  tags,
+  security,
+  middleware,
+  summary: 'Position aus Katalogartikel berechnen (Preisart, Preisherkunft, Marge) – ändert keinen Beleg',
+  request: { body: jsonBody(ArticlePositionInputSchema) },
+  responses: { 200: jsonContent(ArticlePositionSchema, 'Position'), ...errorResponses(404, 422) },
+})
+
+export function registerCatalog(app: OpenAPIHono<AppEnv>) {
+  app.openapi(listSuppliersRoute, async (c) => c.json(await listSuppliers(serviceContext(c)), 200))
+  app.openapi(createSupplierRoute, async (c) => c.json(await createSupplier(serviceContext(c), c.req.valid('json')), 201))
+  app.openapi(getSupplierRoute, async (c) => c.json(await getSupplier(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(updateSupplierRoute, async (c) =>
+    c.json(await updateSupplier(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),
+  )
+  app.openapi(deleteSupplierRoute, async (c) => c.json(await deleteSupplier(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(listGroupsRoute, async (c) => c.json(await listDiscountGroups(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(setGroupsRoute, async (c) =>
+    c.json(await setDiscountGroups(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),
+  )
+  app.openapi(importRoute, async (c) => {
+    const form = c.req.valid('form')
+    const started = await startCatalogImport(serviceContext(c), {
+      supplierId: c.req.valid('param').id,
+      fileName: form.file.name,
+      data: form.file,
+      ...(form.mode ? { mode: form.mode } : {}),
+    })
+    return c.json(started, 202)
+  })
+  app.openapi(listImportsRoute, async (c) => c.json(await listCatalogImports(serviceContext(c), c.req.valid('query').supplierId), 200))
+  app.openapi(getImportRoute, async (c) => c.json(await getCatalogImport(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(searchRoute, async (c) => c.json(await searchArticles(serviceContext(c), c.req.valid('query')), 200))
+  app.openapi(articleRoute, async (c) => c.json(await getArticle(serviceContext(c), c.req.valid('query')), 200))
+  app.openapi(compareRoute, async (c) => c.json(await comparePrices(serviceContext(c), c.req.valid('query')), 200))
+  app.openapi(positionRoute, async (c) => c.json(await articlePosition(serviceContext(c), c.req.valid('json')), 200))
+}

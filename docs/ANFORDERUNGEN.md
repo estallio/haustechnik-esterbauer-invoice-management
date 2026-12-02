@@ -1,0 +1,74 @@
+# Anforderungen & Features
+
+Gesammelte Anforderungen (Stand 02.12.2026). Technische Entscheidungen und Roadmap: [MODERNISIERUNG.md](MODERNISIERUNG.md).
+
+Design-Entwürfe (privat, claude.ai):
+
+- Rechnungslayout: <https://claude.ai/artifact/BycK5XcE5Rwwn3JVDJCEAL> – gewählt: **Variante I**, umgesetzt in
+  [`prototypes/typst/invoice-v2.typ`](../prototypes/typst/invoice-v2.typ)
+- App-UI: <https://claude.ai/artifact/TMELn1myXpbsMJT1fCRxkF> – gewählt: **Variante 4 · Übersichtlich**
+
+## 1. Belege (Angebote & Rechnungen)
+
+- Angebote und Rechnungen anlegen, bearbeiten, duplizieren, löschen; Rechnung aus Angebot erzeugen.
+- Positionen mit Menge, Einheit, Einzelpreis, Gesamt; **Zusatztext** (mehrzeilig) je Position.
+- **Gruppen optional**: Belege mit Gruppen (Gruppensummen, Zusammenfassung) oder als einfache Liste ohne Gruppen.
+- **Alternativpositionen** je Position: werden angezeigt, zählen nicht zur Summe, mit Mehr-/Minderpreis.
+  Beim Umwandeln Angebot → Rechnung muss eine vom Kunden gewählte Alternative übernommen werden können (offen: wie).
+- **Rabatte**: auf den ganzen Beleg (vor USt.) und individuell je Position; alle Summen berücksichtigen beide.
+- Variabler USt.-Satz (Standard 20 %).
+- Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
+  **Leistungsdatum/-zeitraum** (neues Feld), UID des Absenders, UID des Empfängers ab 10.000 € brutto.
+- Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
+  in der App oder aus der Buchhaltung.
+- Offen: Nummernvergabe erst beim Abschließen (lückenlos) und PDF danach fixieren; Autosave mit Versionen.
+
+## 2. PDF / Rechnungslayout
+
+- Typst-Vorlage (Variante I): Firmenkopf, Belegdaten rechts oben, Tabellenkopf mit runden Ecken auf jeder Seite,
+  **Übertrag** am Seitenende/-anfang, kleine Gruppensummen, Alternativen in gestrichelten Kästen ab der
+  Bezeichnungsspalte, Rabattanzeige („−10 % Rabatt“, „statt …“), Zusammenfassung über volle Breite, Summenblock.
+- Funktioniert mit und ohne Gruppen sowie mit alten Belegen ohne Rabattfelder.
+- Gleiches Template im Browser (WASM im Worker), in Tauri (Rust) und am Server (API/MCP).
+- Offen: Exo SemiBold/Bold ergänzen; E-Rechnung (PDF/A, ZUGFeRD/XRechnung); Zahlungs-QR-Code (EPC).
+
+## 3. Kundenstamm
+
+- Kunden als eigene Datensätze (statt Freitext im Beleg): Adressen/Baustellen, Kontakte, UID (VIES-Prüfung),
+  Konditionen, Belegverlauf, Umsatz/offene Posten.
+- Übernahme und Dublettenbereinigung aus Altdaten.
+
+## 4. Lieferanten & Kataloge
+
+- Kataloge typischer österreichischer/deutscher Großhändler und Hersteller einbinden: **Datanorm**-Import,
+  Lieferanten-APIs, Webshops (Recherche läuft in eigener Session), aktuelle Preise.
+- Artikelsuche mit Artikelnummer, Lieferant, Einkaufs-/Verkaufspreis, Aufschlagsregeln; Übernahme in den Beleg.
+- Offen: konkrete Lieferanten, Datanorm-Versionen, Aufschlag je Warengruppe oder Lieferant, Kombination mit
+  Kundenrabatten.
+
+## 5. Assistent / Agent (LLM)
+
+- **Chat-Assistent** in der Seitenleiste des Editors: Fragen in normaler Sprache, Antworten mit Begründung,
+  Übernehmen erst auf Klick (Vorschläge erscheinen gestrichelt im Beleg).
+- **Materialsuche**: Agent sucht schnell in Katalogen passende Teile und Artikelnummern
+  (z. B. „Material für Heizkörpertausch, 2 Heizkörper 600 × 1000“) und fügt sie als Gruppe ein (später).
+- **Vorschläge aus alten Belegen**: fehlende Positionen, übliche Preise, ähnliche Angebote.
+- **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht); Agents dürfen standardmäßig nur Entwürfe
+  anlegen.
+- Offen: Anrede „Sie“/„du“; Freitext-Fragen ans LLM vs. rein statistische Vorschläge.
+
+## 6. Oberfläche
+
+- shadcn/ui + Tailwind 4, Layout „Variante 4 · Übersichtlich“: Navigation links, Arbeitsfläche Mitte, Kontextbereich
+  rechts (Details, Live-Vorschau, Assistent), kontextabhängige Befehlsleiste, Befehlssuche Strg K.
+- Editor mit Drag & Drop (dnd-kit), Katalogsuche direkt in der Zeile, Live-PDF-Vorschau mit Markierung der Position.
+- **Keine Pointer-/Hand-Cursor** in der gesamten App.
+- Web-App als Hauptplattform, Desktop-App mit **Tauri 2**.
+- Offen: Fensterrahmen in Tauri, mehrere Belege als Tabs, Löschen mit Rückgängig statt Rückfrage.
+
+## 7. Plattform & Betrieb
+
+- Login mit **Better Auth** (Passkey, 2FA), Benutzerverwaltung, API-Schlüssel für MCP.
+- Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Worker, Backup.
+- Daten zentral am Server; Synchronisation zwischen Browser und Desktop-App über die API; optional Offline-Cache.
+- Regelmäßige Backups; Import des alten JSON-Exports (Electron-App v1.x) inkl. Probelauf.

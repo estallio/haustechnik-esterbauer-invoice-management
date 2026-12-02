@@ -1,26 +1,55 @@
-# Haustechnik Esterbauer Rechnungen
+# Haustechnik Esterbauer – Angebote & Rechnungen
 
-This repository contains a web app for creating and managing
-offers and invoices, also available as a native app
-for Windows, Mac and Linux by using the Electron framework.
+Web-App zum Erstellen und Verwalten von Angeboten und Rechnungen
+(Positionen, Gruppen, Alternativpositionen, PDF-Erzeugung, JSON-Export/-Import).
 
 ![Screenshot](img/Screenshot.png)
 
-### How to trigger build
+## Stack (Stand 2026)
+
+React 19 · Vite 8 · React Router 8 · Redux Toolkit 2 + redux-saga ·
+Fluent UI 8 · Dexie 4 (IndexedDB) · pdfmake 0.3 · Vitest 5
+
+Die Daten liegen lokal im Browser (IndexedDB). Ein Server/Backend folgt –
+siehe [docs/MODERNISIERUNG.md](docs/MODERNISIERUNG.md) und [docs/ANFORDERUNGEN.md](docs/ANFORDERUNGEN.md).
+
+## Entwicklung
+
+```bash
+pnpm install
+cp .env.example .env.local   # Firmendaten für den PDF-Fuß eintragen
+pnpm dev                     # http://localhost:5173
 ```
-git add some-files...
-git commit -m "what was changed in some-files..."
 
-// change version-property in packages/native/app/package.json
-// e.g. to "1.0.17", add and commit changes like:
+Testdaten im Dev-Modus: in der Browser-Konsole `seedTestData(30)` aufrufen.
 
-git add packages/native/app/package.json
-git commit -m "version bump"
+| Befehl        | Zweck                                   |
+| ------------- | --------------------------------------- |
+| `pnpm dev`    | Dev-Server mit HMR                      |
+| `pnpm build`  | Produktions-Build nach `dist/`          |
+| `pnpm test`   | Unit-Tests (DB, Alt-Import, PDF-Render) |
+| `pnpm lint`   | ESLint                                  |
+| `pnpm format` | Prettier                                |
 
-// tag the version and push tags (version must match):
+`SAMPLE_PDF_DIR=/pfad pnpm test` schreibt zusätzlich ein Beispiel-PDF zur
+visuellen Kontrolle.
 
-git tag v1.0.17
-git push && git push --tags
+## Daten aus der alten Desktop-App (v1.x, Electron) übernehmen
 
-// - in sum, there are 2 builds started now because the release-build is triggered besides the default build on each commit and not instead - the default commit is tested as normal without pushing a release
+1. In der alten App **Exportieren** → JSON-Datei speichern.
+2. In der neuen App **Importieren** → Datei wählen.
+
+Der Import erkennt das alte RxDB-Exportformat und das neue Format.
+**Achtung:** Der Import ersetzt alle lokal vorhandenen Dokumente.
+
+## Struktur
+
+```
+src/
+  database/     Dexie-DB, Dokument-Repository, Export/Import (+ Migration)
+  features/     UI (Dokumentliste, Dokument-Editor)
+  sagas/        Abläufe (laden, speichern, duplizieren, PDF, …)
+  pdf/          PDF-Layout (pdfmake) inkl. Schriften und Bilder
+  dev/          Testdaten-Generator (nur Dev)
+prototypes/typst/  Typst-Prototyp für das PDF-Layout
 ```

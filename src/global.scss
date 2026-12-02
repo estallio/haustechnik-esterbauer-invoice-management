@@ -1,0 +1,39 @@
+@import './resources/fonts/Open Sans/stylesheet.css';
+
+html {
+  font-family: 'Open Sans', sans-serif;
+  font-weight: 300;
+  line-height: 1.4;
+}
+
+.noscript-info {
+  text-align: center;
+}
+
+.bold {
+  font-weight: bolder;
+}
+
+.ms-borderColor-themePrimary {
+  border: 1px solid rgb(150, 150, 150);
+}
+
+// Keine Hand-/Pointer-Cursor in der App: Fluent UI setzt `cursor: pointer`
+// per CSS-in-JS auf Buttons, Tabs, Listenzeilen usw. – hier global
+// überschrieben. Textfelder behalten den Text-Cursor, Drag-Handles den
+// Greif-Cursor.
+*,
+*::before,
+*::after {
+  cursor: default !important;
+}
+
+input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit']),
+textarea,
+[contenteditable='true'] {
+  cursor: text !important;
+}
+
+[data-rfd-drag-handle-draggable-id] {
+  cursor: grab !important;
+}

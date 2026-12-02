@@ -1,0 +1,11 @@
+{
+  "name": "Firma Muster",
+  "address": "Straße 1",
+  "place": "1234 Ort",
+  "tel": "+43 000 000000",
+  "email": "office@example.at",
+  "website": "www.example.at",
+  "iban": "AT00 0000 0000 0000 0000",
+  "bic": "XXXXATXXXXX",
+  "uid": "ATU00000000"
+}

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { documentTabTitle } from '@/features/documents/actions'
 import { DocumentStatus } from '@/features/documents/common'
 import { formatDateTime, formatMoney } from '@/lib/format'
-import { workspaceStore } from '@/workspace/store'
+import { linkHandlers } from '@/workspace/links'
 import { customerKind } from './common'
 
 export function CustomerSummary({ id }: { id: string }) {
@@ -54,7 +54,7 @@ export function CustomerSummary({ id }: { id: string }) {
               key={d.id}
               type="button"
               className="flex items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left text-[12.5px] hover:bg-hover"
-              onClick={() => workspaceStore.getState().openTab({ page: 'document', id: d.id }, { title: documentTabTitle(d) })}
+              {...linkHandlers({ page: 'document', id: d.id }, { title: documentTabTitle(d) })}
             >
               <span className="truncate">{d.number ?? 'Entwurf'}</span>
               <DocumentStatus doc={d} />
@@ -76,10 +76,7 @@ export function CustomerSummary({ id }: { id: string }) {
           <div className="say mt-2">Letzte Aktivität {formatDateTime(o.lastActivityAt)}</div>
         </div>
       )}
-      <Button
-        variant="primary"
-        onClick={() => workspaceStore.getState().openTab({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}` })}
-      >
+      <Button variant="primary" {...linkHandlers({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}` })}>
         Kunde öffnen
       </Button>
     </div>

@@ -6,14 +6,14 @@ import {
   addAlternative,
   convertToGroups,
   draftPatch,
-  dropAlternative,
-  dropGroup,
-  dropPosition,
   duplicateItem,
   findItem,
   insertGroup,
   insertPosition,
+  moveAlternativeBefore,
+  moveGroupBefore,
   moveItem,
+  movePositionBefore,
   newPosition,
   removeItem,
   toBlocks,
@@ -118,28 +118,44 @@ describe('move (buttons, Alt+↑/↓)', () => {
 })
 
 describe('drag & drop', () => {
-  it('drops a position onto another one (sortable semantics)', () => {
-    expect(ids(dropPosition(grouped(), 'a', 'c'))).toEqual(['g1', 'b', 'g2', 'c', 'a', 'd'])
-    expect(ids(dropPosition(grouped(), 'd', 'b'))).toEqual(['g1', 'a', 'd', 'b', 'g2', 'c'])
+  it('inserts a position before another one, in its group', () => {
+    expect(ids(movePositionBefore(grouped(), 'a', 'd'))).toEqual(['g1', 'b', 'g2', 'c', 'a', 'd'])
+    expect(ids(movePositionBefore(grouped(), 'd', 'b'))).toEqual(['g1', 'a', 'd', 'b', 'g2', 'c'])
+    expect(ids(movePositionBefore(grouped(), 'd', 'c'))).toEqual(['g1', 'a', 'b', 'g2', 'd', 'c'])
   })
 
-  it('drops a position onto a group header: first position of that group', () => {
-    expect(ids(dropPosition(grouped(), 'a', 'g2'))).toEqual(['g1', 'b', 'g2', 'a', 'c', 'd'])
-    expect(ids(dropPosition(grouped(), 'd', 'g1'))).toEqual(['g1', 'd', 'a', 'b', 'g2', 'c'])
+  it('before a group header is the end of the group above, null the very end', () => {
+    expect(ids(movePositionBefore(grouped(), 'a', 'g2'))).toEqual(['g1', 'b', 'a', 'g2', 'c', 'd'])
+    expect(ids(movePositionBefore(grouped(), 'c', 'g2'))).toEqual(['g1', 'a', 'b', 'c', 'g2', 'd'])
+    expect(ids(movePositionBefore(grouped(), 'a', null))).toEqual(['g1', 'b', 'g2', 'c', 'd', 'a'])
   })
 
-  it('drops groups as blocks and alternatives within their position', () => {
-    expect(ids(dropGroup(grouped(), 'g1', 'g2'))).toEqual(['g2', 'c', 'd', 'g1', 'a', 'b'])
+  it('leaves the items unchanged for itself, unknown ids or non-positions', () => {
+    expect(ids(movePositionBefore(grouped(), 'a', 'a'))).toEqual(ids(grouped()))
+    expect(ids(movePositionBefore(grouped(), 'a', 'nope'))).toEqual(ids(grouped()))
+    expect(ids(movePositionBefore(grouped(), 'g1', 'd'))).toEqual(ids(grouped()))
+  })
+
+  it('moves groups as blocks', () => {
+    expect(ids(moveGroupBefore(grouped(), 'g1', null))).toEqual(['g2', 'c', 'd', 'g1', 'a', 'b'])
+    expect(ids(moveGroupBefore(grouped(), 'g2', 'g1'))).toEqual(['g2', 'c', 'd', 'g1', 'a', 'b'])
+    expect(ids(moveGroupBefore(grouped(), 'g1', 'g2'))).toEqual(ids(grouped()))
+  })
+
+  it('moves alternatives within their position', () => {
     let items = addAlternative([pos('a')], 'a', () => 'x')!.items
     items = addAlternative(items, 'a', () => 'y')!.items
     items = addAlternative(items, 'a', () => 'z')!.items
-    expect((dropAlternative(items, 'x', 'z')[0] as Position).alternatives.map((a) => a.id)).toEqual(['y', 'z', 'x'])
+    const alts = (list: DocumentItem[]) => (list[0] as Position).alternatives.map((a) => a.id)
+    expect(alts(moveAlternativeBefore(items, 'x', null))).toEqual(['y', 'z', 'x'])
+    expect(alts(moveAlternativeBefore(items, 'z', 'x'))).toEqual(['z', 'x', 'y'])
+    expect(alts(moveAlternativeBefore(items, 'x', 'z'))).toEqual(['y', 'x', 'z'])
   })
 
   it('keeps the totals when only the order changes', () => {
     const items = grouped()
     const before = calculateDocumentTotals({ items, vatRate: 20 }).positionsSumCents
-    expect(calculateDocumentTotals({ items: dropPosition(items, 'a', 'd'), vatRate: 20 }).positionsSumCents).toBe(before)
+    expect(calculateDocumentTotals({ items: movePositionBefore(items, 'a', null), vatRate: 20 }).positionsSumCents).toBe(before)
   })
 })
 

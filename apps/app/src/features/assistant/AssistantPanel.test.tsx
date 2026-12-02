@@ -27,10 +27,10 @@ function renderPanel() {
 describe('AssistantPanel', () => {
   beforeEach(() => workspaceStore.getState().reset())
 
-  it('labels itself as KI-Assistent and has a disabled microphone with tooltip text', async () => {
+  it('labels itself as KI-Assistent and has a microphone button', async () => {
     renderPanel()
     expect(screen.getByText('KI-Assistent')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Spracheingabe starten' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Spracheingabe starten' })).toBeEnabled()
   })
 
   it('Enter sends, Shift+Enter inserts a newline; runs the UI tool in the browser and continues with its result', async () => {

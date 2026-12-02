@@ -142,6 +142,13 @@
     cursor: grab;
   }
 }
+/* While a line of the positions editor is dragged: the grabbing hand everywhere (no text cursor over fields), no
+   text selection. */
+html.line-dragging,
+html.line-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
 /* While a divider is dragged: col-resize everywhere, no text selection, iframes (PDF preview) don't take the events. */
 html.resizing,
 html.resizing * {
@@ -1227,42 +1234,43 @@ html.resizing iframe {
   .grp.e.collapsed {
     border-bottom-color: var(--color-line);
   }
-  .grp.e.drop {
-    background: var(--color-brand-soft);
-  }
-  /* drag & drop: where the dragged line lands (rows don't move while dragging) */
-  /* above the dragged copy (DragOverlay z-index 5) */
-  .dropline {
-    position: relative;
-    height: 0;
-    z-index: 6;
-  }
-  .dropline::before {
-    content: '';
+  /* drag & drop: where the dragged line lands (rows don't move while dragging). An overlay positioned by transform –
+     showing or moving it never changes the layout; above the dragged copy (DragOverlay z-index 5). */
+  .dropind {
     position: absolute;
+    top: -1px;
     left: 4px;
     right: 4px;
-    top: -1px;
     height: 2px;
     border-radius: 1px;
     background: var(--color-brand);
+    z-index: 6;
+    pointer-events: none;
+    will-change: transform;
+    transition: transform 80ms cubic-bezier(0.2, 0.7, 0.3, 1);
   }
-  .dropline::after {
+  .dropind::before {
     content: '';
     position: absolute;
-    left: 0;
-    top: -4px;
+    left: -4px;
+    top: -3px;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     border: 2px solid var(--color-brand);
     background: #fff;
   }
-  .altb.e.drop-before {
-    box-shadow: 0 -2px 0 var(--color-brand);
+  @media (prefers-reduced-motion: reduce) {
+    .dropind {
+      transition: none;
+    }
   }
-  .altb.e.drop-after {
-    box-shadow: 0 2px 0 var(--color-brand);
+  /* no „+“ insertion lines (they look like a drop line) and no hover effects while a line is dragged */
+  .items-table.dragging .insz {
+    visibility: hidden;
+  }
+  .items-table.dragging * {
+    pointer-events: none;
   }
   .dragghost {
     display: flex;

@@ -103,7 +103,6 @@ export function AssistantPanel() {
         )}
       </div>
       <Composer busy={busy} onSend={send} onStop={() => void stop()} focusKey={version} />
-      <div className="say px-4 pb-3">KI-Assistent: Antworten können Fehler enthalten. Prüfe wichtige Angaben im Beleg.</div>
     </div>
   )
 }

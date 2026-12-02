@@ -39,7 +39,7 @@ Anmeldung mit den Testdaten (**nur lokale Entwicklung**, öffentlich bekannte We
 ```bash
 pnpm --filter @hte/app test        # Vitest + Testing Library (Workspace-Store, Ziele, Status, Tabs, Login)
 pnpm --filter @hte/app typecheck
-pnpm --filter @hte/app test:e2e    # Playwright: Rauchtest + Editor (Angebot → Autosave → Vorschau → Rechnung → Ausstellen)
+pnpm --filter @hte/app test:e2e    # Playwright: Rauchtest + Editor (Angebot → Autosave → Vorschau → Rechnung → Ausstellen), Mittelklick, Ziehen
 ```
 
 `test:e2e` startet eigene Server: PDF-Dienst :3311 (braucht die Typst-CLI), API :3310 mit `data/e2e-pglite`, App :5180.
@@ -71,6 +71,13 @@ Zurück).
   vorne in der linken Gruppe.
 - **Tabs ziehen** wie im Browser: die anderen Tabs weichen während des Ziehens animiert aus, erst das Loslassen ändert
   etwas.
+- **Mittelklick wie im Browser** (`src/workspace/links.tsx`: `linkHandlers`, `<WorkspaceLink>`, `rowLink`): Mittelklick
+  oder Strg/⌘-Klick öffnet Belege, Kunden, Listen und Ansichten in einem neuen Tab im Hintergrund (mit ⇧ im
+  Vordergrund), mehrere nacheinander in Klickreihenfolge hinter dem aktuellen Tab; der normale Klick bleibt, wie er
+  war. Gilt für Beleg- und Kundenlisten, Belege eines Kunden, Links im Kontextbereich, Navigation und Ansichten,
+  Befehlspalette (Strg/⌘ ↵; die Palette bleibt dann offen) und die Schritte des Assistenten. In der Belegliste wählt
+  Strg/⌘-Klick weiterhin mehrere Zeilen aus (dort öffnet nur der Mittelklick). Listen gibt es nur im Start-Tab: „im
+  Hintergrund“ heißt dort, die Liste wird im Start-Tab gezeigt, ohne zu ihm zu wechseln.
 - **Breiten** von Navigation, Tab-Gruppen und Kontextbereich (Details/Assistent und Vorschau getrennt) per Trennlinie
   ziehen (Pfeiltasten mit Fokus, Doppelklick = Standard); gemerkt in `localStorage`. Die Navigation klappt per Knopf
   oder durch Schmalziehen ein – nur durch den Benutzer, nie abhängig vom gezeigten Tab.
@@ -93,18 +100,34 @@ workspace.activeView()                                                 // aktive
 
 **Assistent (Kontextbereich → „Assistent“, Kopfzeile → „Assistent“).** `src/features/assistant/`: Chat mit `useChat` (`Chat`-Instanz je
 Benutzer außerhalb von React, damit ein Tabwechsel nichts verliert), Streaming, kompakte Werkzeug-Anzeige („Suche Belege …“), Vorschlags-Chips
-je Ansicht, Composer (Enter sendet, Umschalt+Enter Zeilenumbruch, Mikrofon deaktiviert: „Sprache folgt“), Kennzeichnung „KI-Assistent“. Jede
+je Ansicht, Composer (Enter sendet, Umschalt+Enter Zeilenumbruch, Mikrofon für Spracheingabe, siehe unten), Kennzeichnung „KI-Assistent“. Jede
 Anfrage enthält die aktuelle Ansicht (`activeView`: aktiver Tab, offene Tabs, Auswahl; wird nicht gespeichert). Die UI-Tools (`navigate`,
 `open_tabs`, `focus_tab`, `highlight`) laufen im Browser über die `workspace`-Fassade (`uiTools.ts`, Schemas aus `@hte/shared`). Dev: `pnpm dev:agent`
 (Proxy `/agent` → `HTE_AGENT_URL`, Standard `http://localhost:3302`), Details in [`apps/agent/README.md`](../agent/README.md).
+
+**Spracheingabe.** Mikrofon-Knopf im Composer: Klick startet die Aufnahme (Wellenform und Zeit laufen), erneuter Klick auf den
+Haken oder Enter beendet sie, Esc bricht ab. Danach steht „Transkribiere …“, dann erscheint der Text **im Eingabefeld** und kann
+korrigiert werden; gesendet wird erst mit Enter. Wer „Automatisch senden“ unter dem Feld einschaltet (Standard: aus, wird im Browser
+gemerkt), schickt den Text sofort nach der Transkription ab. Alternativ **Strg+Leertaste halten** zum Sprechen, Loslassen beendet.
+Maximal 2 Minuten je Aufnahme (danach stoppt sie von selbst), Server-Limit 25 MB. Aufnahmeformat: WebM/Opus, sonst MP4/AAC
+(Safari/WKWebView, per `isTypeSupported` geprüft). Ohne Mikrofon-Freigabe erscheint ein deutscher Hinweis. Code:
+`use-transcription.ts` (MediaRecorder, `AnalyserNode`), `RecordingWaveform.tsx` (Canvas), `transcribe.ts` (`POST /agent/transcribe`).
+**Datenschutz:** Die Aufnahme liegt nur im Arbeitsspeicher, wird nicht gespeichert und geht über den Agent-Server an Mistral
+(Voxtral, EU-Endpunkt); nur der Text bleibt. **Tauri:** macOS braucht `NSMicrophoneUsageDescription` in der `Info.plist` und das
+Entitlement `com.apple.security.device.audio-input`, Windows/WebView2 fragt von selbst (siehe `docs/AGENT-KONZEPT.md`, Abschnitt
+Sprache). Echtes Mikrofon testen: `pnpm dev:agent` mit `MISTRAL_API_KEY` in `.env`, App öffnen, Assistent → Mikrofon (im Browser
+nur über `localhost` oder HTTPS erlaubt). Tests mit gemocktem `MediaRecorder`: `Composer.test.tsx`.
 
 **Editor (Beleg-Tab).** Alles wird direkt in der Zeile bearbeitet (U-Editor): Kopf (Kunde mit Suche und „Neuen Kunden
 anlegen“, Standort, Betreff, Datum, Gültig bis, Leistungszeitraum als Datum, „von – bis“ oder Text; unter „Weitere
 Angaben“ Projekt, Überschrift, USt., Nummer), Einleitung/Schlusstext, Gruppen (zuklappbar, Gruppensumme), Positionen mit
 Zusatztext, Alternativen (gestrichelt, Mehr-/Minderpreis, nicht in der Summe), Rabatte je Position und auf den Beleg,
 Summenleiste. Drag & Drop mit dnd-kit (Positionen auch zwischen Gruppen, Gruppen als Block, Alternativen innerhalb ihrer
-Position; Ziel = Zeile unter dem Mauszeiger, Zeilen bleiben stehen und werden erst nach dem Loslassen neu nummeriert, eine Linie zeigt die Zielstelle; Drücken
-des Griffs wählt die Zeile nicht aus, damit sich keine Zeile aufklappt), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
+Position; Zeilen bleiben stehen und werden erst nach dem Loslassen neu nummeriert; eine Linie – ein Overlay, das nie
+das Layout ändert – zeigt die Lücke, in der die Zeile landet: über der Mitte einer Zeile = davor, mit 6 px Totzone um
+die Mitte, damit die Linie bei ruhiger Hand nicht hin und her springt (`dropSlots.ts`, einmal je Frame in
+`useLineDrag.ts`, dort auch das weiche Auto-Scrollen am Rand; Drücken des Griffs wählt die Zeile nicht aus, damit sich
+keine Zeile aufklappt), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
 Ohne Gruppen ist der Beleg eine einfache Liste („In Gruppen umwandeln“ = `groupItems`).
 
 - **Speichern:** automatisch 1,5 s nach der letzten Änderung (oder Strg S) per `PATCH` mit `version`. Der Editorzustand

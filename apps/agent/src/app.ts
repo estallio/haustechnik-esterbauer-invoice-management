@@ -16,6 +16,7 @@ import { loadConfig } from './config.ts'
 import type { AgentConfig } from './config.ts'
 import { createModel, providerOptions, usesMockModel } from './model.ts'
 import { createUiTools } from './ui-tools.ts'
+import { MAX_AUDIO_BYTES, MOCK_TRANSCRIPT, TranscribeError, transcribeWithMistral, validateAudio } from './transcribe.ts'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 
 const ChatBodySchema = z.object({
@@ -30,6 +31,8 @@ export interface AppDeps {
   config?: AgentConfig
   model?: LanguageModelV4
   fetchImpl?: typeof fetch
+  /** Fetch used for the Mistral transcription call (tests). */
+  mistralFetch?: typeof fetch
 }
 
 /** Calls `cleanup` once the stream has ended, failed or was cancelled by the client. */
@@ -74,6 +77,7 @@ export async function createApp(deps: AppDeps = {}) {
 
   app.onError((error, c) => {
     if (error instanceof AuthError) return c.json({ error: error.status === 401 ? 'unauthorized' : 'upstream', message: error.message }, error.status as 401 | 502)
+    if (error instanceof TranscribeError) return c.json({ error: error.code, message: error.message }, error.status)
     console.error('[agent]', error instanceof Error ? error.message : 'error')
     return c.json({ error: 'internal_error', message: 'Interner Fehler im Assistenten.' }, 500)
   })
@@ -82,6 +86,20 @@ export async function createApp(deps: AppDeps = {}) {
     await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
     return c.json({ model: usesMockModel(config) && !deps.model ? 'mock' : config.model, mock: usesMockModel(config) && !deps.model })
   })
+
+  // Voice input: one recording (multipart `audio`, optional `duration` in seconds) -> { text }. Held in memory only.
+  app.post(
+    '/agent/transcribe',
+    bodyLimit({ maxSize: MAX_AUDIO_BYTES + 256 * 1024, onError: (c) => c.json({ error: 'too_large', message: 'Die Aufnahme ist zu groß (höchstens 25 MB).' }, 413) }),
+    async (c) => {
+      await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
+      const form = await c.req.formData().catch(() => null)
+      if (!form) throw new TranscribeError('no_audio')
+      const audio = validateAudio(form.get('audio'), form.get('duration'))
+      if (!config.mistralApiKey) return c.json({ text: MOCK_TRANSCRIPT, mock: true })
+      return c.json({ text: await transcribeWithMistral(audio, config, deps.mistralFetch) })
+    },
+  )
 
   app.post('/agent/chat', bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {
     const { user, forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)

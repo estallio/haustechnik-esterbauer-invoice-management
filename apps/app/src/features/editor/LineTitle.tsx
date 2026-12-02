@@ -14,7 +14,7 @@ import { formatMoney } from '@/lib/format'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
-import { workspaceStore } from '@/workspace/store'
+import { WorkspaceLink } from '@/workspace/links'
 import { DEFAULT_MARKUP_PERCENT, articleLine, insertLine, setLine } from './commands'
 import { useEditor } from './context'
 import { useEditorState } from './editorStore'
@@ -179,13 +179,9 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
             <span className="kb">Esc</span> als Freitext
           </span>
           <span className="flex-1" />
-          <button
-            type="button"
-            className="border-0 bg-transparent p-0 text-brand-strong"
-            onClick={() => workspaceStore.getState().openTab({ page: 'catalog', q })}
-          >
+          <WorkspaceLink className="border-0 bg-transparent p-0 text-brand-strong" target={{ page: 'catalog', q }}>
             Katalog öffnen …
-          </button>
+          </WorkspaceLink>
         </div>
       </PopoverContent>
     </Popover>

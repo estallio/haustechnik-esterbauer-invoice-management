@@ -2,6 +2,9 @@
 import { getToolName, isToolUIPart } from 'ai'
 import type { UIMessage } from 'ai'
 import { Check, Loader2, X } from 'lucide-react'
+import { WorkspaceLink } from '@/workspace/links'
+import { AppTargetSchema } from '@/workspace/targets'
+import type { AppTarget } from '@/workspace/targets'
 import { RichText } from './RichText'
 import { toolLabel } from './toolLabels'
 import type { ToolState } from './toolLabels'
@@ -12,20 +15,32 @@ function toolState(state: string, output: unknown): ToolState {
   return 'running'
 }
 
+/** What a finished UI tool showed (navigate, highlight, a single tab): its step links there again. */
+function shownTarget(name: string, input: unknown): AppTarget | undefined {
+  const value = input as { target?: unknown; targets?: unknown[] } | undefined
+  const raw = name === 'navigate' || name === 'highlight' ? value?.target : name === 'open_tabs' && value?.targets?.length === 1 ? value.targets[0] : undefined
+  const parsed = raw === undefined ? null : AppTargetSchema.safeParse(raw)
+  return parsed?.success ? parsed.data : undefined
+}
+
 export function MessageView({ message, streaming }: { message: UIMessage; streaming: boolean }) {
   if (message.role === 'user') {
     const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
     return <div className="as-me">{text}</div>
   }
   // Consecutive tool parts are grouped into one compact „steps“ block.
-  const groups: ({ kind: 'text'; text: string } | { kind: 'steps'; steps: { id: string; label: string; state: ToolState }[] })[] = []
+  const groups: (
+    | { kind: 'text'; text: string }
+    | { kind: 'steps'; steps: { id: string; label: string; state: ToolState; target?: AppTarget }[] }
+  )[] = []
   for (const part of message.parts) {
     if (part.type === 'text') {
       if (part.text.trim()) groups.push({ kind: 'text', text: part.text })
     } else if (isToolUIPart(part)) {
       const p = part as { toolCallId: string; state: string; input?: unknown; output?: unknown }
       const state = toolState(p.state, p.output)
-      const step = { id: p.toolCallId, label: toolLabel(getToolName(part), state, p.input), state }
+      const name = getToolName(part)
+      const step = { id: p.toolCallId, label: toolLabel(name, state, p.input), state, target: state === 'done' ? shownTarget(name, p.input) : undefined }
       const last = groups.at(-1)
       if (last?.kind === 'steps') last.steps.push(step)
       else groups.push({ kind: 'steps', steps: [step] })
@@ -48,7 +63,13 @@ export function MessageView({ message, streaming }: { message: UIMessage; stream
                 ) : (
                   <Check className="ok size-3.5" aria-hidden="true" />
                 )}
-                {s.label}
+                {s.target ? (
+                  <WorkspaceLink className="as-link" target={s.target} tooltip="Öffnen (Mittelklick: im Hintergrund)">
+                    {s.label}
+                  </WorkspaceLink>
+                ) : (
+                  s.label
+                )}
               </div>
             ))}
           </div>

@@ -6,6 +6,8 @@
 .as-steps div { display: flex; align-items: center; gap: 6px; }
 .as-steps .ok { color: var(--color-ok); }
 .as-steps .bad { color: var(--color-danger); }
+.as-steps .as-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--color-brand-strong); text-align: left; }
+.as-steps .as-link:hover { text-decoration: underline; }
 .as-steps .run { color: var(--color-brand); animation: as-spin 1.2s linear infinite; }
 .as-err { border: 1px solid var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
 .as-comp { margin: 0 12px 8px; border: 1px solid var(--color-line-2); border-radius: 16px; padding: 10px 10px 8px 14px; display: flex; flex-direction: column; gap: 6px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
@@ -18,3 +20,18 @@
 .as-rb.go:disabled { background: var(--color-muted-bg); border-color: var(--color-line-2); color: var(--color-ink-3); }
 @keyframes as-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .as-steps .run { animation: none; } }
+
+/* Voice input (board UA-Sprechen / voice.css: .comp.rec, .wave, .timer, .ptt, .rb.stop) */
+.as-comp.rec { border-color: var(--color-brand); box-shadow: 0 0 0 3px rgba(46, 145, 173, 0.14); }
+.as-rb.stop { background: var(--color-brand-strong); border-color: var(--color-brand-strong); color: #fff; }
+.as-wave { flex: 1; min-width: 0; height: 28px; position: relative; }
+.as-wave canvas { display: block; width: 100%; height: 100%; }
+.as-wave-key { position: absolute; width: 0; height: 0; overflow: hidden; }
+.as-timer { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--color-ink-3); flex: none; }
+.as-vstate { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-ink-3); min-width: 0; }
+.as-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--color-line-2); border-top-color: var(--color-brand); animation: as-spin 0.9s linear infinite; flex: none; }
+.as-err-x { margin-left: auto; flex: none; color: inherit; display: grid; place-items: center; }
+.as-ptt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-ink-3); padding: 0 16px 6px; }
+.as-kb { border: 1px solid var(--color-line-2); border-radius: 5px; padding: 0 5px; background: var(--color-muted-bg); font-size: 11px; }
+.as-auto { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; flex: none; }
+@media (prefers-reduced-motion: reduce) { .as-spin { animation-duration: 3s; } }

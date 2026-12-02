@@ -74,12 +74,20 @@ export interface WorkspaceState {
   /** Most recently used tab ids, newest first (focus after closing, split partner). */
   recent: string[]
   notice: WorkspaceNotice | null
+  /**
+   * The tab opened last in the background from a group's tab (middle click, Ctrl/⌘ click): the next one opens after it,
+   * like in a browser (several links in a row keep their order). Reset by focusing a tab; not persisted.
+   */
+  backgroundChain: { groupId: string; openerId: string; tabId: string } | null
 }
 
 export interface OpenOptions {
   openedBy?: OpenedBy
   title?: string
-  /** Open without focusing. */
+  /**
+   * Open without focusing (middle click / Ctrl/⌘ click on a link). Several in a row open one after the other, after the
+   * group's tab – like background tabs in a browser.
+   */
   background?: boolean
   /** Group to open the tab in (list pages always use the home tab). An open tab is moved there. */
   group?: GroupTarget
@@ -157,6 +165,7 @@ const initialState = (): WorkspaceState => ({
   userId: null,
   recent: [HOME_TAB_ID],
   notice: null,
+  backgroundChain: null,
 })
 
 let counter = 0
@@ -343,7 +352,7 @@ export function restoreWorkspace(persisted: unknown): WorkspaceState {
     activeGroupId = right && active === right ? 'right' : MAIN_GROUP_ID
   }
   const derived = settle({ tabs, groups, activeGroupId, recent })
-  return { ...derived, userId: data.userId, recent, notice: null }
+  return { ...derived, userId: data.userId, recent, notice: null, backgroundChain: null }
 }
 
 export function createWorkspaceStore(options: { persist?: boolean } = {}) {
@@ -365,6 +374,7 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         groups: state.groups.map((g) => (g.id === group.id && g.activeTabId !== id ? { ...g, activeTabId: id } : g)),
         activeGroupId: group.id,
         recent: touch(state.recent, id),
+        backgroundChain: null,
       }
     }
 
@@ -373,7 +383,7 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       state: Workspace | (Base & Workspace),
       target: AppTarget,
       opts: OpenOptions,
-    ): Pick<WorkspaceState, 'tabs' | 'groups'> & { id: string } => {
+    ): Pick<WorkspaceState, 'tabs' | 'groups'> & { id: string; chain?: WorkspaceState['backgroundChain'] } => {
       if (isListTarget(target)) {
         const tabs = state.tabs.map((t) =>
           t.id === HOME_TAB_ID ? { ...t, target, title: opts.title ?? defaultTitle(target), openedBy: opts.openedBy ?? 'user' } : t,
@@ -400,11 +410,23 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         dirty: false,
         openedBy: opts.openedBy ?? 'user',
       }
-      // New tabs go right after the group's tab (like a browser).
+      // New tabs go right after the group's tab (like a browser); background tabs after the ones opened before them.
       const resolved = resolveGroup(state, opts.group)
-      const groups = insertInto(resolved.groups, tab.id, resolved.groupId)
+      const group = resolved.groups.find((g) => g.id === resolved.groupId)
+      const chain = state.backgroundChain
+      const previous =
+        opts.background && group && chain && chain.groupId === group.id && chain.openerId === group.activeTabId
+          ? group.tabIds.indexOf(chain.tabId)
+          : -1
+      const groups = insertInto(resolved.groups, tab.id, resolved.groupId, previous >= 0 ? previous + 1 : undefined)
       const tabs = evict([...state.tabs, tab], { ...state, groups }, tab.id)
-      return { tabs, groups, id: tab.id }
+      const opener = group?.activeTabId
+      return {
+        tabs,
+        groups,
+        id: tab.id,
+        chain: opts.background && opener ? { groupId: resolved.groupId, openerId: opener, tabId: tab.id } : undefined,
+      }
     }
 
     /** Keeps at most MAX_TABS: closes the least recently used clean tabs that are not shown. */
@@ -442,7 +464,8 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         commit((state) => {
           const placed = place(state, target, opts)
           id = placed.id
-          if (opts.background) return { tabs: placed.tabs, groups: placed.groups }
+          if (opts.background)
+            return { tabs: placed.tabs, groups: placed.groups, ...(placed.chain ? { backgroundChain: placed.chain } : {}) }
           return { tabs: placed.tabs, ...focusPatch({ ...state, tabs: placed.tabs, groups: placed.groups }, placed.id) }
         })
         return id

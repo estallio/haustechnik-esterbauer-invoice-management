@@ -364,41 +364,40 @@ export function moveItem(items: readonly DocumentItem[], id: string, direction: 
 }
 
 /**
- * Drag & drop of a position: dropped on another position it takes that position's place (after it when dragged
- * downwards, before it when dragged upwards – like a sortable list), dropped on a group header it becomes the
- * group's first position.
+ * Drag & drop of a position: inserted before the item `beforeId` (a position, or a group header = at the end of the
+ * group before it), at the very end with `null`. Unknown ids leave the items unchanged.
  */
-export function dropPosition(items: readonly DocumentItem[], activeId: string, overId: string): DocumentItem[] {
-  if (activeId === overId) return [...items]
+export function movePositionBefore(items: readonly DocumentItem[], activeId: string, beforeId: string | null): DocumentItem[] {
   const from = items.findIndex((i) => i.id === activeId)
-  const overIndex = items.findIndex((i) => i.id === overId)
-  if (from < 0 || overIndex < 0 || items[from]!.type !== 'POSITION') return [...items]
-  const moved = items[from]!
+  if (from < 0 || items[from]!.type !== 'POSITION' || activeId === beforeId) return [...items]
   const rest = items.filter((_, i) => i !== from)
-  const over = items[overIndex]!
-  const restOver = rest.findIndex((i) => i.id === overId)
-  const at = over.type === 'GROUP' ? restOver + 1 : from < overIndex ? restOver + 1 : restOver
-  rest.splice(at, 0, moved)
+  const at = beforeId === null ? rest.length : rest.findIndex((i) => i.id === beforeId)
+  if (at < 0) return [...items]
+  rest.splice(at, 0, items[from]!)
   return rest
 }
 
-/** Drag & drop of a group (with its positions) onto another group. */
-export function dropGroup(items: readonly DocumentItem[], activeId: string, overId: string): DocumentItem[] {
+/** Drag & drop of a group (with its positions): before the group `beforeGroupId`, at the end with `null`. */
+export function moveGroupBefore(items: readonly DocumentItem[], groupId: string, beforeGroupId: string | null): DocumentItem[] {
   const blocks = toBlocks(items)
-  const from = blocks.findIndex((b) => b.group?.id === activeId)
-  const to = blocks.findIndex((b) => b.group?.id === overId)
-  if (from < 0 || to < 0 || from === to) return [...items]
-  return fromBlocks(arrayMove(blocks, from, to))
+  const from = blocks.findIndex((b) => b.group?.id === groupId)
+  if (from < 0 || groupId === beforeGroupId) return [...items]
+  const [moved] = blocks.splice(from, 1)
+  const at = beforeGroupId === null ? blocks.length : blocks.findIndex((b) => b.group?.id === beforeGroupId)
+  if (at < 0) return [...items]
+  blocks.splice(at, 0, moved!)
+  return fromBlocks(blocks)
 }
 
-/** Drag & drop of an alternative within its position. */
-export function dropAlternative(items: readonly DocumentItem[], activeId: string, overId: string): DocumentItem[] {
+/** Drag & drop of an alternative within its position: before the alternative `beforeId`, last with `null`. */
+export function moveAlternativeBefore(items: readonly DocumentItem[], activeId: string, beforeId: string | null): DocumentItem[] {
   const a = findItem(items, activeId)
-  const b = findItem(items, overId)
-  if (a?.kind !== 'alternative' || b?.kind !== 'alternative' || a.index !== b.index || a.altIndex === b.altIndex) return [...items]
-  return items.map((item, index) =>
-    index === a.index && item.type === 'POSITION' ? { ...item, alternatives: arrayMove(item.alternatives, a.altIndex, b.altIndex) } : item,
-  )
+  if (a?.kind !== 'alternative' || activeId === beforeId) return [...items]
+  const alternatives = a.position.alternatives.filter((alt) => alt.id !== activeId)
+  const at = beforeId === null ? alternatives.length : alternatives.findIndex((alt) => alt.id === beforeId)
+  if (at < 0) return [...items]
+  alternatives.splice(at, 0, a.alternative)
+  return items.map((item, index) => (index === a.index && item.type === 'POSITION' ? { ...item, alternatives } : item))
 }
 
 // ---------- Pricing (internal, never printed) ----------

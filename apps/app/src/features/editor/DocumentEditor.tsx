@@ -55,6 +55,7 @@ import { previewUrl } from '@/features/documents/common'
 import { openIssueDialog } from '@/features/documents/IssueDialog'
 import { cn } from '@/lib/utils'
 import { useTab } from '@/workspace/TabContext'
+import { WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
 import { addAlternativeTo, addGroup, addPosition, duplicate, move, remove, toGroups } from './commands'
 import { useEditor, useEditorView } from './context'
@@ -228,13 +229,9 @@ function EditorHeader() {
 
   return (
     <div className="ph pb-3">
-      <button
-        type="button"
-        className="ed-xl say border-0 bg-transparent p-0 hover:text-ink"
-        onClick={() => workspaceStore.getState().openTab({ page: 'documents' })}
-      >
+      <WorkspaceLink className="ed-xl say border-0 bg-transparent p-0 hover:text-ink" target={{ page: 'documents' }}>
         Angebote &amp; Rechnungen
-      </button>
+      </WorkspaceLink>
       <ChevronRight className="ed-xl size-4 text-ink-3" aria-hidden="true" />
       <h1>
         {name} {draft.number ?? (isOffer ? '' : '(Entwurf)')}

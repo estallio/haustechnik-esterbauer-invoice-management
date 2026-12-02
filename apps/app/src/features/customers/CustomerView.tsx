@@ -19,6 +19,7 @@ import { documentTabTitle, useDocumentActions } from '@/features/documents/actio
 import { DocumentStatus, TypeTag, docTitle } from '@/features/documents/common'
 import { formatDate, formatMoney, oneLine } from '@/lib/format'
 import { useTab } from '@/workspace/TabContext'
+import { linkHandlers, openOnKey, openTarget, rowLink, WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
 import type { CustomerTab } from '@/workspace/targets'
 import { CustomerFields, customerFormValues, fieldErrors, toCustomerInput } from './CustomerForm'
@@ -82,7 +83,7 @@ export function CustomerView({ id, tab, embedded = false }: { id: string; tab: C
           </div>
         </div>
         {embedded && (
-          <Button onClick={() => workspaceStore.getState().openTab({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}` })}>
+          <Button {...linkHandlers({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}` })}>
             <ExternalLink aria-hidden="true" />
             In Tab öffnen
           </Button>
@@ -187,7 +188,7 @@ function Overview({
             <button
               type="button"
               className="truncate border-0 bg-transparent p-0 pt-[3px] text-left font-heading text-[15px] font-semibold"
-              onClick={() => workspaceStore.getState().openTab({ page: 'document', id: inWork.id }, { title: documentTabTitle(inWork) })}
+              {...linkHandlers({ page: 'document', id: inWork.id }, { title: documentTabTitle(inWork) })}
             >
               {inWork.type === 'OFFER' ? 'Angebot' : 'Rechnung'} {inWork.number ?? '(Entwurf)'}
             </button>
@@ -214,18 +215,15 @@ function Overview({
               </colgroup>
               <tbody>
                 {overview.recentDocuments.map((d) => (
-                  <tr
-                    key={d.id}
-                    onDoubleClick={() => workspaceStore.getState().openTab({ page: 'document', id: d.id }, { title: documentTabTitle(d) })}
-                  >
+                  <tr key={d.id} {...rowLink({ page: 'document', id: d.id }, documentTabTitle(d))}>
                     <td className="pl-3!">
-                      <button
-                        type="button"
+                      <WorkspaceLink
                         className="block w-full truncate border-0 bg-transparent p-0 text-left font-semibold"
-                        onClick={() => workspaceStore.getState().openTab({ page: 'document', id: d.id }, { title: documentTabTitle(d) })}
+                        target={{ page: 'document', id: d.id }}
+                        title={documentTabTitle(d)}
                       >
                         {docTitle(d)}
-                      </button>
+                      </WorkspaceLink>
                       <div className="sub">
                         {d.type === 'OFFER' ? 'Angebot' : 'Rechnung'} {d.number ?? '(Entwurf)'} · {formatDate(d.date)}
                       </div>
@@ -334,8 +332,7 @@ function MasterData({ customer, editing, setEditing }: { customer: Customer; edi
 function CustomerDocuments({ customerId }: { customerId: string }) {
   const list = useDocumentList({ customerId })
   const docs = list.data?.pages.flatMap((p) => p.items) ?? []
-  const open = (d: (typeof docs)[number]) =>
-    workspaceStore.getState().openTab({ page: 'document', id: d.id }, { title: documentTabTitle(d) })
+  const open = (d: (typeof docs)[number]) => openTarget({ page: 'document', id: d.id }, documentTabTitle(d))
   if (list.isLoading) return <div className="say">Lädt …</div>
   if (docs.length === 0) return <div className="say">Noch keine Belege für diesen Kunden.</div>
   return (
@@ -360,19 +357,24 @@ function CustomerDocuments({ customerId }: { customerId: string }) {
       </thead>
       <tbody>
         {docs.map((d) => (
-          <tr key={d.id} onDoubleClick={() => open(d)} onKeyDown={(e) => e.key === 'Enter' && open(d)} tabIndex={0}>
+          <tr
+            key={d.id}
+            {...rowLink({ page: 'document', id: d.id }, documentTabTitle(d))}
+            onKeyDown={(e) => !openOnKey(e, { page: 'document', id: d.id }, documentTabTitle(d)) && e.key === 'Enter' && open(d)}
+            tabIndex={0}
+          >
             <td>
               <TypeTag type={d.type} />
             </td>
             <td className="text-ink-3">{d.number ?? '—'}</td>
             <td>
-              <button
-                type="button"
+              <WorkspaceLink
                 className="block w-full truncate border-0 bg-transparent p-0 text-left font-semibold"
-                onClick={() => open(d)}
+                target={{ page: 'document', id: d.id }}
+                title={documentTabTitle(d)}
               >
                 {docTitle(d)}
-              </button>
+              </WorkspaceLink>
               {d.site && <div className="sub">{d.site.name}</div>}
             </td>
             <td className="text-ink-3">{formatDate(d.date)}</td>

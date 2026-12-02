@@ -21,6 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { formatMoney, formatShortDate, monthLabel, today } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
+import { openOnKey, rowLink } from '@/workspace/links'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import { DOCUMENT_VIEW_LABELS } from '@/workspace/targets'
@@ -172,8 +173,10 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
         setSelection(next.id, checked)
         tableRef.current?.querySelector(`[data-doc-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
       }
-    } else if (event.key === 'Enter' && index >= 0) open([visibleDocs[index]!])
-    else if (event.key === ' ' && current) {
+    } else if (event.key === 'Enter' && index >= 0) {
+      const doc = visibleDocs[index]!
+      if (!openOnKey(event, { page: 'document', id: doc.id }, documentTabTitle(doc))) open([doc])
+    } else if (event.key === ' ' && current) {
       event.preventDefault()
       toggle(current)
     } else if (event.key === 'Delete' && targetDocs.length > 0) setToDelete(targetDocs)
@@ -484,6 +487,8 @@ function DocumentRow({
           className={cn((checked || current) && 's', current && 'cur')}
           aria-selected={checked}
           onClick={onClick}
+          // Ctrl/⌘ click selects several rows here; the middle click opens the document in a background tab.
+          {...rowLink({ page: 'document', id: doc.id }, documentTabTitle(doc))}
           onDoubleClick={onOpen}
           onContextMenu={() => {
             // Right-click marks the row as current (context pane), like a click.

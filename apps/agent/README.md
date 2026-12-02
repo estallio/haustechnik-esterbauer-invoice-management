@@ -36,13 +36,26 @@ MISTRAL_API_KEY=… pnpm --filter @hte/agent eval   # 25 deutsche Testsätze geg
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (8), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`.
+`AGENT_MAX_STEPS` (8), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-latest`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`.
+
+## Spracheingabe (`POST /agent/transcribe`)
+
+Multipart mit dem Feld `audio` (WebM/Ogg/MP4/AAC/MP3/WAV) und optional `duration` (Sekunden, vom Browser gemessen), Anmeldung
+wie bei `/agent/chat`. Antwort `{ "text": "…" }`; Fehler `{ error, message }` mit deutscher Meldung: 400 leer/fehlt, 413 über 25 MB
+oder über ~2 Minuten, 415 Format, 401 nicht angemeldet, 502 Spracherkennung nicht erreichbar (Text des Anbieters wird weder
+weitergegeben noch geloggt). Weitergabe an `MISTRAL_BASE_URL/audio/transcriptions` (EU-Endpunkt), Modell
+`MISTRAL_TRANSCRIBE_MODEL` (Standard `voxtral-mini-latest`, Voxtral Mini Transcribe 2), `language=de`, dazu `context_bias` mit
+Fachwörtern (Pressfitting, Vorlauf, Rücklauf, Geberit, Viega, Wärmepumpe, Pufferspeicher …; Mistral nennt das für Englisch
+optimiert, für Deutsch experimentell, in `DOMAIN_TERMS` anpassbar). **Ohne `MISTRAL_API_KEY`** (Mock) liefert der Endpunkt den
+festen Satz „Zeig mir die offenen Rechnungen von Huber“ mit `mock: true`. **Datenschutz:** Die Aufnahme bleibt im Arbeitsspeicher
+der Anfrage, wird nicht auf die Platte geschrieben und nicht geloggt. Die Oberfläche beschreibt `apps/app/README.md`.
 
 ## Aufbau
 
 | Datei | Inhalt |
 | --- | --- |
-| `src/app.ts` | Hono: `POST /agent/chat` (UI-Message-Stream, `handleChatStream` v7), `GET /agent/info`, `GET /health` |
+| `src/app.ts` | Hono: `POST /agent/chat` (UI-Message-Stream, `handleChatStream` v7), `POST /agent/transcribe`, `GET /agent/info`, `GET /health` |
+| `src/transcribe.ts` | Spracheingabe: Prüfung (Format, 25 MB, ~2 min), Aufruf von Mistral Voxtral, Mock-Text ohne Schlüssel |
 | `src/auth.ts` | Prüft die Sitzung per `GET /api/me` mit den **weitergereichten** Anmeldedaten (`cookie`, `authorization`, `x-api-key`, sonst nichts) |
 | `src/allowlist.ts` | Erlaubte Server-Tools (nur lesen) |
 | `src/ui-tools.ts`, `packages/shared/src/targets.ts` | UI-Tools als Schema ohne `execute`; Ziele = `AppTarget` (zod), geteilt mit der App |

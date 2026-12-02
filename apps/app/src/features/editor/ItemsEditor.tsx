@@ -4,27 +4,18 @@
 // Performance: rows are memoized and get their slice of the live view (amounts, checks) as props; they re-render only
 // when their own line, amounts or checks change, not on every keystroke elsewhere (100+ positions stay responsive).
 //
-// Drag & drop: rows don't move while dragging (no sortable transforms – they would shift rows across group headers and
-// sums); a drop line shows where the line lands and a compact copy follows the pointer. The target is the row under
-// the pointer (only the main row of a position is measured, not its alternatives), between rows the nearest one.
-import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
-import type {
-  Announcements,
-  Collision,
-  CollisionDetection,
-  DragEndEvent,
-  DragOverEvent,
-  DragStartEvent,
-  DroppableContainer,
-  Modifier,
-} from '@dnd-kit/core'
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+// Drag & drop: rows don't move while dragging (no sortable transforms, no droppables – nothing reflows or is renumbered
+// before the drop); a drop line (an overlay, never part of the layout) shows the gap the line lands in and a compact copy
+// follows the pointer. The gap comes from the pointer and the midpoints of the main rows with hysteresis, once per
+// animation frame (`useLineDrag`, `dropSlots`).
+import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core'
+import type { Announcements, DragStartEvent, Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { UNITS, UNIT_LABELS, formatPercent, positionMargin } from '@hte/shared'
 import type { Alternative, Check, DocumentItem, Group, GroupTotals, Position, PositionTotals, Unit } from '@hte/shared'
 import { ChevronDown, ChevronRight, FolderPlus, GripVertical, Plus } from 'lucide-react'
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { MouseEvent, ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef } from 'react'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -44,52 +35,13 @@ import type { EditorLive } from './context'
 import { useEditorState } from './editorStore'
 import { moneyField, ParsedField, percentField, quantityField } from './fields'
 import { LineTitle } from './LineTitle'
-import { dropAlternative, dropGroup, dropPosition, findItem, hasGroups, renameGroup, shortPos, toBlocks } from './model'
+import { findItem, hasGroups, moveAlternativeBefore, moveGroupBefore, movePositionBefore, renameGroup, shortPos, toBlocks } from './model'
 import type { Block } from './model'
 import { PurchasePanel } from './PurchasePanel'
-
-type DragData =
-  | { type: 'position' }
-  | { type: 'group'; groupId: string }
-  | { type: 'group-drop'; groupId: string }
-  | { type: 'alternative'; parentId: string }
+import { useLineDrag } from './useLineDrag'
+import type { DragData, LineDrag } from './useLineDrag'
 
 const dataOf = (value: unknown) => value as DragData | undefined
-
-/**
- * Only targets that make sense for what is dragged; of those the one under the pointer, else the vertically nearest
- * (pointer between rows: insertion line, group sum, alternatives).
- */
-const collision: CollisionDetection = (args) => {
-  const active = dataOf(args.active.data.current)
-  const droppableContainers = args.droppableContainers.filter((container) => {
-    const data = dataOf(container.data.current)
-    if (!active || !data) return false
-    if (active.type === 'position') return data.type === 'position' || data.type === 'group-drop'
-    if (active.type === 'group') return data.type === 'group-drop'
-    if (active.type === 'alternative') return data.type === 'alternative' && data.parentId === active.parentId
-    return false
-  })
-  const pointer = args.pointerCoordinates
-  if (!pointer) return closestCenter({ ...args, droppableContainers })
-  let best: { container: DroppableContainer; distance: number } | null = null
-  for (const container of droppableContainers) {
-    const rect = args.droppableRects.get(container.id)
-    if (!rect) continue
-    const distance = pointer.y < rect.top ? rect.top - pointer.y : pointer.y > rect.bottom ? pointer.y - rect.bottom : 0
-    if (!best || distance < best.distance) best = { container, distance }
-  }
-  if (!best) return []
-  const hit: Collision = { id: best.container.id, data: { droppableContainer: best.container, value: best.distance } }
-  return [hit]
-}
-
-/** The dragged copy moves vertically only and sits just below the pointer – the drop line under the pointer stays visible. */
-const belowPointer: Modifier = ({ transform, activatorEvent, draggingNodeRect }) => {
-  const start = activatorEvent ? getEventCoordinates(activatorEvent) : null
-  if (!start || !draggingNodeRect) return { ...transform, x: 0 }
-  return { ...transform, x: 0, y: transform.y + (start.y - draggingNodeRect.top) + 12 }
-}
 
 /** Screen reader texts of dnd-kit in German (moving by keyboard: Alt ↑/↓). */
 const accessibility = {
@@ -99,13 +51,13 @@ const accessibility = {
   announcements: {
     onDragStart: () => 'Verschieben gestartet.',
     onDragOver: () => undefined,
-    onDragEnd: ({ over }) => (over ? 'Verschoben.' : 'Nicht verschoben.'),
+    onDragEnd: () => (lastDropMoved ? 'Verschoben.' : 'Nicht verschoben.'),
     onDragCancel: () => 'Verschieben abgebrochen.',
   } satisfies Announcements,
 }
+/** Whether the last drop moved something (for the screen reader announcement, set before dnd-kit announces). */
+let lastDropMoved = false
 const roleDescription = { roleDescription: 'verschiebbar' }
-/** Scroll only close to the edge (default 20 % of the pane height starts scrolling while aiming at a row). */
-const AUTO_SCROLL = { threshold: { x: 0, y: 0.08 } }
 /**
  * Pressing a drag handle must not select the row: selecting expands it (Zusatztext field) and collapses the previously
  * selected one – rows would jump at the start of the drag and the measured drop targets would be off. A click without
@@ -119,45 +71,6 @@ const keepRowsStill = (e: MouseEvent) => {
 /** A constant: new options would make dnd-kit re-render every row (new sensors → new context). */
 const POINTER_OPTIONS = { activationConstraint: { distance: 4 } }
 
-/** Where the dragged line will land (shown as a line). */
-type DropAt = { before: string } | { after: string } | { afterBlock: string } | null
-
-interface DragState {
-  id: string
-  data: DragData
-  overId: string | null
-  over: DragData | undefined
-}
-
-function dropAt(drag: DragState | null, items: readonly { id: string }[], blocks: Block[]): DropAt {
-  if (!drag?.overId || !drag.over) return null
-  if (drag.data.type === 'position') {
-    if (drag.over.type === 'group-drop') return { after: `grp:${drag.over.groupId}` }
-    if (drag.overId === drag.id) return null
-    const from = items.findIndex((i) => i.id === drag.id)
-    const to = items.findIndex((i) => i.id === drag.overId)
-    return from < to ? { after: drag.overId } : { before: drag.overId }
-  }
-  if (drag.data.type === 'group' && drag.over.type === 'group-drop') {
-    const target = drag.over.groupId
-    if (target === drag.data.groupId) return null
-    const from = blocks.findIndex((b) => b.group?.id === (drag.data as { groupId: string }).groupId)
-    const to = blocks.findIndex((b) => b.group?.id === target)
-    return from < to ? { afterBlock: target } : { before: `grp:${target}` }
-  }
-  return null
-}
-
-function DropLine() {
-  return <div className="dropline" aria-hidden="true" />
-}
-
-/** Same ids → same array (dnd-kit's contexts change, and every row re-renders, when the array changes). */
-function useStableIds(ids: string[]): string[] {
-  const key = ids.join('\n')
-  return useMemo(() => (key ? key.split('\n') : []), [key])
-}
-
 export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
   const editor = useEditor()
   const live = useEditorLive()
@@ -166,39 +79,38 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
   const collapsed = useEditorState(editor, (s) => s.collapsed)
   const blocks = useMemo(() => toBlocks(items), [items])
   const grouped = hasGroups(items)
-  const visiblePositions = useStableIds(blocks.flatMap((b) => (b.group && collapsed[b.group.id] ? [] : b.positions.map((p) => p.id))))
   const sensors = useSensors(useSensor(PointerSensor, POINTER_OPTIONS))
-  const [drag, setDrag] = useState<DragState | null>(null)
-  const target = dropAt(drag, items, blocks)
-  const isBefore = (id: string) => target !== null && 'before' in target && target.before === id
-  const isAfter = (id: string) => target !== null && 'after' in target && target.after === id
-
-  const onDragStart = ({ active }: DragStartEvent) => {
-    const data = dataOf(active.data.current)
-    if (data) setDrag({ id: String(active.id), data, overId: null, over: undefined })
-  }
-  const onDragOver = ({ over }: DragOverEvent) =>
-    setDrag((d) => (d ? { ...d, overId: over ? String(over.id) : null, over: dataOf(over?.data.current) } : d))
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    setDrag(null)
-    const from = dataOf(active.data.current)
-    const to = dataOf(over?.data.current)
-    if (!from || !to || !over) return
+  const tableRef = useRef<HTMLDivElement>(null)
+  const { drag, indicator, start, end } = useLineDrag(tableRef, (dragged: LineDrag, beforeId: string | null) => {
     const current = editor.state.draft.items
-    let next = current
-    let select: string = String(active.id)
-    if (from.type === 'position') next = dropPosition(current, String(active.id), to.type === 'group-drop' ? to.groupId : String(over.id))
-    else if (from.type === 'group' && to.type === 'group-drop') {
-      next = dropGroup(current, from.groupId, to.groupId)
-      select = from.groupId
-    } else if (from.type === 'alternative') next = dropAlternative(current, String(active.id), String(over.id))
-    if (JSON.stringify(next.map((i) => i.id)) === JSON.stringify(current.map((i) => i.id)) && from.type !== 'alternative') return
-    if (from.type === 'alternative' && JSON.stringify(next) === JSON.stringify(current)) return
-    editor.edit((d) => ({ ...d, items: next }), { select })
+    const next =
+      dragged.data.type === 'group'
+        ? moveGroupBefore(current, dragged.itemId, beforeId)
+        : dragged.data.type === 'alternative'
+          ? moveAlternativeBefore(current, dragged.itemId, beforeId)
+          : movePositionBefore(current, dragged.itemId, beforeId)
+    if (JSON.stringify(next) === JSON.stringify(current)) return
+    lastDropMoved = true
+    editor.edit((d) => ({ ...d, items: next }), { select: dragged.itemId })
+  })
+  // The dragged copy sits just below the pointer (offset fixed at the start – no feedback from re-measuring it).
+  const ghostOffset = useRef(0)
+  const modifiers = useMemo<Modifier[]>(() => [({ transform }) => ({ ...transform, x: 0, y: transform.y + ghostOffset.current })], [])
+
+  const onDragStart = ({ active, activatorEvent }: DragStartEvent) => {
+    const data = dataOf(active.data.current)
+    if (!data) return
+    const pointer = activatorEvent ? getEventCoordinates(activatorEvent) : null
+    // top of the dragged row (dnd-kit's own measurement may not be there yet when the drag starts)
+    const row = (activatorEvent?.target as Element | null)?.closest('[data-drop-row], [data-alt-of]')
+    const top = active.rect.current.initial?.top ?? row?.getBoundingClientRect().top
+    ghostOffset.current = pointer && top !== undefined ? pointer.y - top + 12 : 0
+    const id = String(active.id)
+    start({ id, itemId: data.type === 'group' ? data.groupId : id, data }, pointer?.y ?? 0)
   }
 
   return (
-    <div role="table" aria-label="Positionen" className="items-table flex flex-col">
+    <div ref={tableRef} role="table" aria-label="Positionen" className={cn('items-table relative flex flex-col', drag && 'dragging')}>
       <div className="pg e h" role="row">
         <span />
         <span role="columnheader">Pos.</span>
@@ -222,52 +134,54 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
       <DndContext
         accessibility={accessibility}
         sensors={sensors}
-        collisionDetection={collision}
-        autoScroll={AUTO_SCROLL}
-        onDragStart={onDragStart}
-        onDragOver={onDragOver}
-        onDragEnd={onDragEnd}
-        onDragCancel={() => setDrag(null)}
+        autoScroll={false}
+        onDragStart={(event) => {
+          lastDropMoved = false
+          onDragStart(event)
+        }}
+        onDragEnd={() => end(true)}
+        onDragCancel={() => end(false)}
       >
-        <SortableContext id="positions" items={visiblePositions} strategy={verticalListSortingStrategy}>
-          {blocks.map((block) => {
-            const group = block.group
-            const isCollapsed = Boolean(group && collapsed[group.id])
-            const groupAmounts = group ? live.groups.get(group.id) : undefined
-            return (
-              <Fragment key={group?.id ?? 'loose'}>
-                {group && isBefore(`grp:${group.id}`) && <DropLine />}
-                {group && (
-                  <GroupHeader
-                    group={group}
-                    amounts={groupAmounts}
-                    summary={isCollapsed ? collapsedSummary(block, live.positions) : ''}
-                    collapsed={isCollapsed}
-                    readOnly={readOnly}
-                  />
-                )}
-                {group && isAfter(`grp:${group.id}`) && <DropLine />}
-                {!isCollapsed && group && !readOnly && <InsertLine afterId={group.id} />}
-                {!isCollapsed &&
-                  block.positions.map((position) => (
-                    <Fragment key={position.id}>
-                      {isBefore(position.id) && <DropLine />}
-                      <PositionRow position={position} live={live} readOnly={readOnly} />
-                      {isAfter(position.id) && <DropLine />}
-                      {!readOnly && <InsertLine afterId={position.id} />}
-                    </Fragment>
-                  ))}
-                {group && !isCollapsed && (
-                  <div className="gsum">
-                    Summe {group.title || `Gruppe ${shortPos(groupAmounts?.pos)}`} <b>{formatMoney(groupAmounts?.subtotalCents ?? 0)}</b>
-                  </div>
-                )}
-                {group && target && 'afterBlock' in target && target.afterBlock === group.id && <DropLine />}
-              </Fragment>
-            )
-          })}
-        </SortableContext>
-        <DragOverlay dropAnimation={null} modifiers={[belowPointer]} zIndex={5}>
+        {blocks.map((block) => {
+          const group = block.group
+          const isCollapsed = Boolean(group && collapsed[group.id])
+          const groupAmounts = group ? live.groups.get(group.id) : undefined
+          return (
+            <Fragment key={group?.id ?? 'loose'}>
+              {group && (
+                <GroupHeader
+                  group={group}
+                  amounts={groupAmounts}
+                  summary={isCollapsed ? collapsedSummary(block, live.positions) : ''}
+                  collapsed={isCollapsed}
+                  readOnly={readOnly}
+                />
+              )}
+              {!isCollapsed && group && !readOnly && <InsertLine afterId={group.id} />}
+              {!isCollapsed &&
+                block.positions.map((position) => (
+                  <Fragment key={position.id}>
+                    <PositionRow position={position} live={live} readOnly={readOnly} />
+                    {!readOnly && <InsertLine afterId={position.id} />}
+                  </Fragment>
+                ))}
+              {group && !isCollapsed && (
+                <div className="gsum" data-group-end={group.id}>
+                  Summe {group.title || `Gruppe ${shortPos(groupAmounts?.pos)}`} <b>{formatMoney(groupAmounts?.subtotalCents ?? 0)}</b>
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
+        {indicator && (
+          <div
+            className="dropind"
+            aria-hidden="true"
+            data-drop-indicator=""
+            style={{ transform: `translateY(${indicator.y}px)`, left: indicator.left, right: indicator.right } as CSSProperties}
+          />
+        )}
+        <DragOverlay dropAnimation={null} modifiers={modifiers} zIndex={5}>
           {drag ? <DragGhost drag={drag} items={items} live={live} /> : null}
         </DragOverlay>
       </DndContext>
@@ -315,7 +229,7 @@ function collapsedSummary(block: Block, positions: Map<string, PositionTotals>):
 }
 
 /** Compact copy of the dragged line that follows the pointer. */
-function DragGhost({ drag, items, live }: { drag: DragState; items: readonly DocumentItem[]; live: EditorLive }) {
+function DragGhost({ drag, items, live }: { drag: LineDrag; items: readonly DocumentItem[]; live: EditorLive }) {
   if (drag.data.type === 'group') {
     const amounts = live.groups.get(drag.data.groupId)
     return (
@@ -329,7 +243,7 @@ function DragGhost({ drag, items, live }: { drag: DragState; items: readonly Doc
       </div>
     )
   }
-  const found = findItem(items, drag.id)
+  const found = findItem(items, drag.itemId)
   if (found?.kind !== 'position' && found?.kind !== 'alternative') return null
   const line = found.kind === 'position' ? found.position : found.alternative
   const amounts = live.positions.get(found.position.id)
@@ -417,7 +331,6 @@ const GroupHeader = memo(
       disabled: readOnly,
       attributes: roleDescription,
     })
-    const drop = useDroppable({ id: `gd:${group.id}`, data: { type: 'group-drop', groupId: group.id } satisfies DragData })
 
     useEffect(() => {
       if (focus) {
@@ -429,19 +342,12 @@ const GroupHeader = memo(
     return (
       <LineMenu id={group.id} kind="group">
         <div
-          ref={(node) => {
-            drop.setNodeRef(node)
-            drag.setNodeRef(node)
-          }}
-          className={cn(
-            'grp e',
-            collapsed && 'collapsed',
-            selected && 'bg-brand-softer',
-            drop.isOver && drag.active?.id !== `grp:${group.id}` && dataOf(drag.active?.data.current)?.type !== 'alternative' && 'drop',
-            drag.isDragging && 'opacity-40',
-          )}
+          ref={drag.setNodeRef}
+          className={cn('grp e', collapsed && 'collapsed', selected && 'bg-brand-softer', drag.isDragging && 'opacity-40')}
           role="row"
           data-line-id={group.id}
+          data-drop-row="group"
+          data-drop-id={group.id}
           onMouseDown={() => editor.select(group.id)}
           onFocusCapture={() => editor.select(group.id)}
         >
@@ -626,7 +532,7 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
   )
   const showPurchase = useEditorState(editor, (s) => s.showPurchase)
   const selectedAlternative = position.alternatives.find((a) => a.id === selectedAlternativeId)
-  const sortable = useSortable({
+  const sortable = useDraggable({
     id: position.id,
     data: { type: 'position' } satisfies DragData,
     disabled: readOnly,
@@ -644,6 +550,8 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
           className={cn('pg e', selected && 'sel', !selected && level === 'error' && 'err', !selected && level === 'warning' && 'warnrow')}
           role="row"
           aria-selected={selected}
+          data-drop-row="position"
+          data-drop-id={position.id}
           onMouseDown={() => editor.select(position.id)}
           onFocusCapture={() => editor.select(position.id)}
         >
@@ -696,7 +604,7 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
       </LineMenu>
       {showPurchase && (selected || selectedAlternative) && !readOnly && <PurchasePanel line={selectedAlternative ?? position} />}
       {position.alternatives.length > 0 && (
-        <SortableContext id={`alts:${position.id}`} items={position.alternatives.map((a) => a.id)} strategy={verticalListSortingStrategy}>
+        <>
           {position.alternatives.map((alternative, altIndex) => (
             <AlternativeRow
               key={alternative.id}
@@ -710,7 +618,7 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
               readOnly={readOnly}
             />
           ))}
-        </SortableContext>
+        </>
       )}
     </div>
   )
@@ -737,21 +645,21 @@ function AlternativeRow({
 }) {
   const editor = useEditor()
   const selected = useEditorState(editor, (s) => s.selectedId === alternative.id)
-  const sortable = useSortable({
+  const sortable = useDraggable({
     id: alternative.id,
     data: { type: 'alternative', parentId: parent.id } satisfies DragData,
     disabled: readOnly,
     attributes: roleDescription,
   })
   const checks = index.lines.get(alternative.id)
-  // Drop line: an alternative takes the place of the one it is dropped on (before it upwards, after it downwards).
-  const dropHere = sortable.isOver && !sortable.isDragging ? (sortable.activeIndex < sortable.index ? 'drop-after' : 'drop-before') : null
   return (
     <LineMenu id={alternative.id} kind="alternative">
       <div
         ref={sortable.setNodeRef}
-        className={cn('altb e', selected && 'bg-brand-softer', sortable.isDragging && 'opacity-40', dropHere)}
+        className={cn('altb e', selected && 'bg-brand-softer', sortable.isDragging && 'opacity-40')}
         data-line-id={alternative.id}
+        data-alt-of={parent.id}
+        data-drop-id={alternative.id}
         onMouseDown={() => editor.select(alternative.id)}
         onFocusCapture={() => editor.select(alternative.id)}
       >

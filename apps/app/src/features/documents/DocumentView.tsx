@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format'
 import { useTab } from '@/workspace/TabContext'
+import { WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { ChecksList } from './ChecksList'
@@ -110,16 +111,10 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
           </button>
         )}
         {doc.customerId && (
-          <button
-            type="button"
-            className="cmd"
-            onClick={() =>
-              workspaceStore.getState().openTab({ page: 'customer', id: doc.customerId! }, { title: `Kunde · ${doc.customer.name}` })
-            }
-          >
+          <WorkspaceLink className="cmd" target={{ page: 'customer', id: doc.customerId }} title={`Kunde · ${doc.customer.name}`}>
             <User />
             Kunde
-          </button>
+          </WorkspaceLink>
         )}
         <span className="flex-1" />
         <button type="button" className="cmd danger" onClick={() => setDeleting(true)}>

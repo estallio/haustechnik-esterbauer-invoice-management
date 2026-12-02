@@ -8,7 +8,7 @@ import type { EditorController } from '@/features/editor/editorStore'
 import { useEditorState } from '@/features/editor/editorStore'
 import { focusCheck, useLiveView, useOpenEditor } from '@/features/editor/live'
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format'
-import { workspaceStore } from '@/workspace/store'
+import { linkHandlers } from '@/workspace/links'
 import { useUi } from '@/workspace/ui'
 import { documentTabTitle } from './actions'
 import { ChecksList, checksSummary } from './ChecksList'
@@ -93,7 +93,7 @@ function Details({
           <Button
             variant="primary"
             className="flex-1"
-            onClick={() => workspaceStore.getState().openTab({ page: 'document', id: doc.id }, { title: documentTabTitle(doc) })}
+            {...linkHandlers({ page: 'document', id: doc.id }, { title: documentTabTitle(doc) })}
           >
             Öffnen
           </Button>

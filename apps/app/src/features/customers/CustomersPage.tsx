@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { placeOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
+import { linkHandlers, openTarget } from '@/workspace/links'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import type { AppTarget } from '@/workspace/targets'
@@ -76,8 +77,9 @@ export function CustomersPage({ target }: { target: Extract<AppTarget, { page: '
               role="option"
               aria-selected={c.id === selectedId}
               className={cn('ki', c.id === selectedId && 'a')}
-              onClick={() => update({ id: c.id })}
-              onDoubleClick={() => workspaceStore.getState().openTab({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}` })}
+              // click selects, double click / middle click / Ctrl/⌘ click open the customer in a tab (background for the latter)
+              {...linkHandlers({ page: 'customer', id: c.id }, { title: `Kunde · ${c.name}`, onClick: () => update({ id: c.id }) })}
+              onDoubleClick={() => openTarget({ page: 'customer', id: c.id }, `Kunde · ${c.name}`)}
             >
               <b className="truncate font-semibold">{c.name}</b>
               <span className="say truncate">

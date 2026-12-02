@@ -1,13 +1,67 @@
-// Composer (board UA-Nummern): textarea, Enter sends, Shift+Enter newline, microphone (disabled until voice follows),
-// send / stop button.
-import { ArrowUp, Mic, Square } from 'lucide-react'
+// Composer (boards UA-Nummern, UA-Sprechen): textarea, Enter sends, Shift+Enter newline; microphone: click starts, click (or
+// Enter) stops, Escape cancels; the transcript lands in the textarea to be corrected (optionally sent right away).
+import { ArrowUp, Check, Mic, Square, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { RecordingWaveform } from './RecordingWaveform'
+import { transcribeAudio } from './transcribe'
+import { transcriptionErrorText, useTranscription } from './use-transcription'
+import type { Transcribe } from './use-transcription'
 
-export function Composer({ busy, onSend, onStop, focusKey }: { busy: boolean; onSend: (text: string) => void; onStop: () => void; focusKey?: unknown }) {
+const AUTO_SEND_KEY = 'hte.assistant.autoSend'
+
+function readAutoSend(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SEND_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+
+export function Composer({
+  busy,
+  onSend,
+  onStop,
+  focusKey,
+  transcribe = transcribeAudio,
+}: {
+  busy: boolean
+  onSend: (text: string) => void
+  onStop: () => void
+  focusKey?: unknown
+  /** Speech-to-text (default: POST /agent/transcribe); replaceable in tests. */
+  transcribe?: Transcribe
+}) {
   const [text, setText] = useState('')
+  const [autoSend, setAutoSend] = useState(readAutoSend)
   const ref = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
+  // Read by the transcript callback, which the hook keeps from an older render.
+  const live = useRef({ text, autoSend, busy, onSend })
+  live.current = { text, autoSend, busy, onSend }
+
+  const { status, error, errorDetail, elapsed, start, stop, cancel, analyserRef } = useTranscription(transcribe, (spoken) => {
+    const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
+    const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
+    if (send && !isBusy) {
+      setText('')
+      submit(next)
+      return
+    }
+    // Editable transcript: appended to the draft, cursor behind it.
+    setText(next)
+    requestAnimationFrame(() => {
+      const el = ref.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(next.length, next.length)
+    })
+  })
+  const recording = status === 'recording'
+  const transcribing = status === 'transcribing'
+  const voiceActive = status === 'starting' || recording || transcribing
 
   useEffect(() => {
     ref.current?.focus()
@@ -21,6 +75,52 @@ export function Composer({ busy, onSend, onStop, focusKey }: { busy: boolean; on
     el.style.height = `${el.scrollHeight}px`
   }, [text])
 
+  // Escape cancels the recording or the pending transcription, wherever the focus is.
+  useEffect(() => {
+    if (!voiceActive) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [voiceActive, cancel])
+
+  // Push-to-talk: hold Ctrl+Space anywhere (the panel is open), release stops. A release while the permission dialog is still
+  // open (status "starting") cancels instead.
+  const held = useRef(false)
+  const voice = useRef({ status, start, stop, cancel })
+  voice.current = { status, start, stop, cancel }
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || !event.ctrlKey || event.repeat) return
+      event.preventDefault()
+      if (voice.current.status === 'idle' || voice.current.status === 'error') {
+        held.current = true
+        void voice.current.start()
+      }
+    }
+    const release = () => {
+      if (!held.current) return
+      held.current = false
+      if (voice.current.status === 'recording') voice.current.stop()
+      else if (voice.current.status === 'starting') voice.current.cancel()
+    }
+    const up = (event: KeyboardEvent) => {
+      if (event.code === 'Space' || event.key === 'Control') release()
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', release)
+    }
+  }, [])
+
   const send = () => {
     const value = text.trim()
     if (!value || busy) return
@@ -28,46 +128,104 @@ export function Composer({ busy, onSend, onStop, focusKey }: { busy: boolean; on
     setText('')
   }
 
+  const toggleAutoSend = (value: boolean) => {
+    setAutoSend(value)
+    try {
+      localStorage.setItem(AUTO_SEND_KEY, value ? '1' : '0')
+    } catch {
+      // storage unavailable: the choice only lasts for this session
+    }
+  }
+
+  const micLabel = recording ? 'Aufnahme beenden' : 'Spracheingabe starten'
   return (
-    <div className="as-comp">
-      <textarea
-        ref={ref}
-        rows={2}
-        value={text}
-        aria-label="Nachricht an den Assistenten"
-        placeholder="Fragen, sprechen oder Auftrag geben …"
-        onChange={(e) => setText(e.target.value)}
-        onCompositionStart={() => (composing.current = true)}
-        onCompositionEnd={() => (composing.current = false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current) {
-            e.preventDefault()
-            send()
-          }
-        }}
-      />
-      <div className="as-cbar">
-        <span className="flex-1" />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0} aria-label="Spracheingabe (Sprache folgt)">
-              <button type="button" className="as-rb" disabled aria-label="Spracheingabe starten">
-                <Mic className="size-3.5" aria-hidden="true" />
-              </button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>Sprache folgt</TooltipContent>
-        </Tooltip>
-        {busy ? (
-          <button type="button" className="as-rb go" aria-label="Antwort stoppen" onClick={onStop}>
-            <Square className="size-3 fill-current" aria-hidden="true" />
-          </button>
-        ) : (
-          <button type="button" className="as-rb go" aria-label="Nachricht senden" disabled={text.trim() === ''} onClick={send}>
-            <ArrowUp className="size-4" aria-hidden="true" />
-          </button>
+    <>
+      <div className={`as-comp${recording ? ' rec' : ''}`} aria-label={recording ? 'Spracheingabe läuft' : undefined}>
+        <textarea
+          ref={ref}
+          rows={2}
+          value={text}
+          aria-label="Nachricht an den Assistenten"
+          placeholder={transcribing ? 'Transkribiere …' : 'Fragen, sprechen oder Auftrag geben …'}
+          onChange={(e) => setText(e.target.value)}
+          onCompositionStart={() => (composing.current = true)}
+          onCompositionEnd={() => (composing.current = false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current) {
+              e.preventDefault()
+              // While speaking, Enter ends the recording instead of sending a half-written draft.
+              if (recording) stop()
+              else send()
+            }
+          }}
+        />
+        {error && (
+          <div className="as-err" role="alert">
+            <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{transcriptionErrorText(error, errorDetail)}</span>
+            <button type="button" className="as-err-x" aria-label="Hinweis schließen" onClick={cancel}>
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
         )}
+        <div className="as-cbar">
+          {voiceActive ? (
+            <button type="button" className="as-rb" aria-label="Aufnahme abbrechen" onClick={cancel}>
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+          {recording && (
+            <>
+              <RecordingWaveform analyserRef={analyserRef} active />
+              <span className="as-timer" role="timer" aria-label="Aufnahmedauer">
+                {clock(elapsed)}
+              </span>
+            </>
+          )}
+          {status === 'starting' && <span className="as-vstate">Mikrofon wird gestartet …</span>}
+          {transcribing && (
+            <span className="as-vstate" role="status">
+              <span className="as-spin" aria-hidden="true" />
+              Transkribiere …
+            </span>
+          )}
+          {!voiceActive && <span className="flex-1" />}
+          {!transcribing && status !== 'starting' && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className={`as-rb${recording ? ' stop' : ''}`}
+                  aria-label={micLabel}
+                  aria-pressed={recording}
+                  onClick={() => (recording ? stop() : void start())}
+                >
+                  {recording ? <Check className="size-3.5" aria-hidden="true" /> : <Mic className="size-3.5" aria-hidden="true" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{recording ? (autoSend ? 'Beenden und senden' : 'Beenden und Text einfügen') : 'Spracheingabe (Strg+Leertaste halten)'}</TooltipContent>
+            </Tooltip>
+          )}
+          {!voiceActive &&
+            (busy ? (
+              <button type="button" className="as-rb go" aria-label="Antwort stoppen" onClick={onStop}>
+                <Square className="size-3 fill-current" aria-hidden="true" />
+              </button>
+            ) : (
+              <button type="button" className="as-rb go" aria-label="Nachricht senden" disabled={text.trim() === ''} onClick={send}>
+                <ArrowUp className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+        </div>
       </div>
-    </div>
+      <div className="as-ptt">
+        <span className="as-kb">Strg Leertaste</span>
+        <span className="flex-1">halten zum Sprechen</span>
+        <label className="as-auto">
+          <input type="checkbox" checked={autoSend} onChange={(e) => toggleAutoSend(e.target.checked)} />
+          Automatisch senden
+        </label>
+      </div>
+    </>
   )
 }

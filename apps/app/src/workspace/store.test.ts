@@ -55,6 +55,32 @@ describe('workspace store', () => {
     expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, c, b])
   })
 
+  it('opens background tabs without focusing them, in the order they were opened (like a browser)', () => {
+    const a = ws().openTab(doc('a'))
+    const z = ws().openTab(doc('z'))
+    ws().focusTab(a)
+    const b = ws().openTab(doc('b'), { background: true })
+    const c = ws().openTab(doc('c'), { background: true })
+    expect(ws().activeTabId).toBe(a)
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, b, c, z])
+    // an open one is not opened twice and stays where it is
+    expect(ws().openTab(doc('b'), { background: true })).toBe(b)
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, b, c, z])
+    // after focusing another tab, the next background tab goes right after that one again
+    ws().focusTab(z)
+    ws().focusTab(a)
+    const d = ws().openTab(doc('d'), { background: true })
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, d, b, c, z])
+    expect(ws().activeTabId).toBe(a)
+  })
+
+  it('a list opened in the background is shown in the home tab without switching to it', () => {
+    const a = ws().openTab(doc('a'))
+    expect(ws().openTab({ page: 'customers' }, { background: true })).toBe(HOME_TAB_ID)
+    expect(ws().activeTabId).toBe(a)
+    expect(ws().tabs[0]!.target).toEqual({ page: 'customers' })
+  })
+
   it('closes tabs, never the home tab, and focuses the most recently used tab', () => {
     const a = ws().openTab(doc('a'))
     const b = ws().openTab(doc('b'))

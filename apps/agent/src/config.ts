@@ -11,6 +11,8 @@ export interface AgentConfig {
   /** Model id on La Plateforme: DeepSeek V4.1 Flash hosted by Mistral. */
   model: string
   reasoningEffort: ReasoningEffort
+  /** Speech-to-text model on La Plateforme (Voxtral); `voxtral-mini-latest` is Mistral's alias for the current Mini Transcribe. */
+  transcribeModel: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
@@ -22,6 +24,8 @@ export interface AgentConfig {
 export const DEFAULT_MODEL = 'deepseek-v4-1-flash-1017'
 // EU endpoint (data stays in the EU, the model is EU-hosted). Override with MISTRAL_BASE_URL.
 export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
+
+export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-latest'
 
 const efforts: readonly string[] = ['none', 'low', 'high']
 
@@ -35,6 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     mistralBaseUrl: env.MISTRAL_BASE_URL?.trim() || DEFAULT_MISTRAL_BASE_URL,
     model: env.AGENT_MODEL?.trim() || DEFAULT_MODEL,
     reasoningEffort: effort as ReasoningEffort,
+    transcribeModel: env.MISTRAL_TRANSCRIBE_MODEL?.trim() || DEFAULT_TRANSCRIBE_MODEL,
     databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
     allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
       .split(',')

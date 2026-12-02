@@ -110,6 +110,7 @@ export const testConfig = (apiUrl: string): AgentConfig => ({
   mistralBaseUrl: 'http://invalid',
   model: 'test',
   reasoningEffort: 'low',
+  transcribeModel: 'voxtral-test',
   databaseUrl: undefined,
   allowedOrigins: [],
   maxSteps: 8,

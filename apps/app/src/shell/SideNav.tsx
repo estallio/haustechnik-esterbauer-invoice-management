@@ -5,6 +5,7 @@ import { useMe } from '@/api/queries'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { useViewCounts } from '@/features/documents/views'
 import { cn } from '@/lib/utils'
+import { linkHandlers } from '@/workspace/links'
 import { HOME_TAB_ID, selectActiveTab, useWorkspace } from '@/workspace/store'
 import { DOCUMENT_VIEWS, DOCUMENT_VIEW_LABELS, navAreaOf } from '@/workspace/targets'
 import type { AppTarget, DocumentView } from '@/workspace/targets'
@@ -36,7 +37,7 @@ export function SideNav() {
       aria-current={current ? 'page' : undefined}
       aria-label={label}
       title={collapsed ? label : undefined}
-      onClick={() => navigate(target)}
+      {...linkHandlers(target, { onClick: () => navigate(target) })}
     >
       {icon}
       {!collapsed && <span className="truncate max-[1100px]:hidden">{label}</span>}
@@ -80,7 +81,10 @@ export function SideNav() {
               type="button"
               className="nav max-[1100px]:hidden"
               aria-current={currentView === view ? 'page' : undefined}
-              onClick={() => navigate({ page: 'documents', filter: { view } })}
+              {...linkHandlers(
+                { page: 'documents', filter: { view } },
+                { onClick: () => navigate({ page: 'documents', filter: { view } }) },
+              )}
             >
               <span className={cn('st', VIEW_TONE[view])} aria-hidden="true" />
               <span className="truncate">{DOCUMENT_VIEW_LABELS[view]}</span>

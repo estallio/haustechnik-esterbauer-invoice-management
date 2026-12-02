@@ -1,0 +1,38 @@
+// Response/input types of the REST API, taken from the API's own zod schemas (type-only, erased at build time) so the
+// frontend never drifts from the server. Domain types and calculations come from @hte/shared.
+export type {
+  AppSettings,
+  Customer,
+  CustomerInput,
+  CustomerOverview,
+  CustomerUpdateInput,
+  DocumentChecksResult,
+  DocumentDeleteResult,
+  DocumentListResult,
+  DocumentResult,
+  DocumentSummary,
+  DocumentUpdateInput,
+  FileInfo,
+  NumberRangesUpdate,
+  Site,
+  SiteInput,
+  StoredDocument,
+} from '@hte/api/schemas'
+export type { Article, ArticleSearchResult, PriceComparison, Supplier } from '@hte/api/catalog-schemas'
+export type { Check, Company, DocumentType, NumberRanges } from '@hte/shared'
+
+/** `/api/me` */
+export interface Me {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'user'
+  authMethod: 'session' | 'api_key'
+}
+
+export interface Paged<T> {
+  items: T[]
+  total: number
+  limit: number
+  offset: number
+}

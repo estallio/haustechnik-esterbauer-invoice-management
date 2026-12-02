@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "description": "REST-API + MCP-Server (Hono), Better Auth, PostgreSQL/Drizzle",
+  "exports": {
+    "./schemas": "./src/services/schemas.ts",
+    "./catalog-schemas": "./src/services/catalogSchemas.ts"
+  },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
     "start": "node --import tsx src/index.ts",
@@ -11,6 +15,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
+    "dev:local": "tsx watch --env-file-if-exists=.env.local src/dev-local.ts",
+    "seed:dev": "node --env-file-if-exists=.env.local --import tsx src/cli/seed-dev.ts",
     "user:create": "node --env-file-if-exists=../../.env --import tsx src/cli/user-create.ts"
   },
   "dependencies": {

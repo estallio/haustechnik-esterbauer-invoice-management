@@ -7,10 +7,12 @@ import tseslint from 'typescript-eslint';
 // information). typescript-eslint needs the classic TypeScript compiler API, which TypeScript 7 no longer ships:
 // the root devDependency `typescript@~6.0` is only used by the linter; type checking stays on TypeScript 7
 // (`pnpm typecheck` in each package).
-const tsFiles = ['apps/api/**/*.ts', 'apps/pdf/**/*.ts', 'packages/shared/**/*.ts'];
+const tsFiles = ['apps/api/**/*.ts', 'apps/pdf/**/*.ts', 'packages/shared/**/*.ts', 'apps/app/**/*.{ts,tsx}'];
+// The new web app (React, browser).
+const appFiles = ['apps/app/**/*.{ts,tsx}'];
 
 export default [
-  { ignores: ['**/dist', '**/coverage', '**/node_modules', 'apps/web/src/pdf/images'] },
+  { ignores: ['**/dist', '**/coverage', '**/node_modules', 'apps/web/src/pdf/images', 'apps/app/test-results', 'apps/app/playwright-report'] },
   js.configs.recommended,
   {
     files: ['**/*.{js,jsx}'],
@@ -44,6 +46,20 @@ export default [
         { args: 'none', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_', ignoreRestSiblings: true },
       ],
     },
+  },
+  {
+    files: appFiles,
+    languageOptions: { globals: { ...globals.browser } },
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    // Playwright and Vite/Vitest config run in Node.
+    files: ['apps/app/e2e/**/*.ts', 'apps/app/*.config.ts', 'apps/app/vitest.setup.ts'],
+    languageOptions: { globals: { ...globals.node } },
   },
   {
     // Tests: `any` for loosely typed MCP/JSON results is fine.

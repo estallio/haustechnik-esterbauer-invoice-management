@@ -19,3 +19,6 @@ playwright-report
 
 # erzeugte Beispiel-PDFs
 prototypes/typst/out
+
+# lokale Kopie der UI-Entwürfe (Quelle: Design-Canvas)
+docs/design/

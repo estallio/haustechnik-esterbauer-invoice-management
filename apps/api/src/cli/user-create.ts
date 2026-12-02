@@ -10,7 +10,7 @@
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { createAuth } from '../auth.ts'
-import { createDb } from '../db/client.ts'
+import { openDatabase } from '../db/client.ts'
 import type { UserRole } from '../db/schema/index.ts'
 import { loadEnv } from '../env.ts'
 import { createUserAccount, updateUserAccount } from '../users.ts'
@@ -76,7 +76,7 @@ async function main() {
   const password = await readPassword(values['password-stdin'], !values.update)
 
   const env = loadEnv()
-  const { db, close } = createDb(env.DATABASE_URL)
+  const { db, close } = await openDatabase(env.DATABASE_URL, { migrate: false })
   try {
     const auth = createAuth(db, env)
     const account = values.update

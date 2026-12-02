@@ -18,7 +18,8 @@ const envSchema = z
      */
     DATABASE_URL: z
       .string()
-      .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// URL')
+      // `pglite:<dir>`: embedded PGlite database for local development (see db/client.ts `openDatabase`).
+      .regex(/^(postgres(ql)?:\/\/|pglite:)/, 'must be a postgres:// URL (or pglite:<dir> in development)')
       .optional()
       .or(z.literal('').transform(() => undefined)),
     DATABASE_HOST: z.string().min(1).optional(),
@@ -69,6 +70,9 @@ const envSchema = z
       })
     }
     if (env.NODE_ENV !== 'production') return
+    if (env.DATABASE_URL?.startsWith('pglite:')) {
+      ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'pglite: is for local development only – use PostgreSQL in production' })
+    }
     if (PLACEHOLDER.test(env.BETTER_AUTH_SECRET)) {
       ctx.addIssue({ code: 'custom', path: ['BETTER_AUTH_SECRET'], message: 'placeholder from .env.example – set a random secret (openssl rand -base64 32)' })
     }

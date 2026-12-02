@@ -1,0 +1,95 @@
+import { FileText, Package, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Users } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useMe } from '@/api/queries'
+import { useViewCounts } from '@/features/documents/views'
+import { cn } from '@/lib/utils'
+import { HOME_TAB_ID, selectActiveTab, useWorkspace } from '@/workspace/store'
+import { DOCUMENT_VIEWS, DOCUMENT_VIEW_LABELS, navAreaOf } from '@/workspace/targets'
+import type { AppTarget, DocumentView } from '@/workspace/targets'
+import { useUi } from '@/workspace/ui'
+
+const VIEW_TONE: Record<DocumentView, string> = { todo: 'late', drafts: 'draft', 'open-invoices': 'open', 'offers-sent': 'sent' }
+
+export function SideNav() {
+  const me = useMe()
+  const collapsed = useUi((s) => s.sidebarCollapsed)
+  const toggle = useUi((s) => s.toggleSidebar)
+  const navigate = useWorkspace((s) => s.navigate)
+  const active = useWorkspace(selectActiveTab)
+  const counts = useViewCounts()
+  const area = navAreaOf(active.target)
+  const currentView = active.id === HOME_TAB_ID && active.target.page === 'documents' ? active.target.filter?.view : undefined
+
+  const item = (label: string, icon: ReactNode, target: AppTarget, current: boolean) => (
+    <button
+      type="button"
+      className={cn('nav max-[1100px]:size-10 max-[1100px]:justify-center max-[1100px]:p-0', collapsed && 'size-10 justify-center p-0')}
+      aria-current={current ? 'page' : undefined}
+      aria-label={label}
+      title={collapsed ? label : undefined}
+      onClick={() => navigate(target)}
+    >
+      {icon}
+      {!collapsed && <span className="truncate max-[1100px]:hidden">{label}</span>}
+    </button>
+  )
+
+  return (
+    <nav
+      aria-label="Bereiche"
+      className={cn(
+        'flex flex-none flex-col gap-0.5 border-r border-line bg-side px-2 py-2.5 max-[1100px]:w-14 max-[1100px]:items-center',
+        collapsed ? 'w-14 items-center' : 'w-[220px]',
+      )}
+    >
+      {item(
+        'Angebote & Rechnungen',
+        <FileText className="size-4 flex-none" />,
+        { page: 'documents' },
+        area === 'documents' && !currentView,
+      )}
+      {item('Kunden', <Users className="size-4 flex-none" />, { page: 'customers' }, area === 'customers')}
+      {item('Artikel & Kataloge', <Package className="size-4 flex-none" />, { page: 'catalog' }, area === 'catalog')}
+      {!collapsed && <div className="navh max-[1100px]:hidden">Ansichten</div>}
+      {!collapsed &&
+        DOCUMENT_VIEWS.map((view) => (
+          <button
+            key={view}
+            type="button"
+            className="nav max-[1100px]:hidden"
+            aria-current={currentView === view ? 'page' : undefined}
+            onClick={() => navigate({ page: 'documents', filter: { view } })}
+          >
+            <span className={cn('st', VIEW_TONE[view])} aria-hidden="true" />
+            <span className="truncate">{DOCUMENT_VIEW_LABELS[view]}</span>
+            <span className="c">{counts[view] ?? ''}</span>
+          </button>
+        ))}
+      {!collapsed && (
+        <button
+          type="button"
+          className="nav text-ink-3 max-[1100px]:hidden"
+          title="Eigene Ansichten kommen später"
+          disabled
+          aria-disabled="true"
+        >
+          <Plus className="size-3.5 flex-none" aria-hidden="true" />
+          <span>Ansicht speichern</span>
+        </button>
+      )}
+      <div className="flex-1" />
+      {me.data?.role === 'admin' &&
+        item('Einstellungen', <SlidersHorizontal className="size-4 flex-none" />, { page: 'settings' }, area === 'settings')}
+      <button
+        type="button"
+        className={cn('nav text-ink-3 max-[1100px]:hidden', collapsed && 'size-10 justify-center p-0')}
+        onClick={toggle}
+        aria-label={collapsed ? 'Navigation ausklappen' : 'Navigation einklappen'}
+        title={collapsed ? 'Navigation ausklappen' : 'Navigation einklappen'}
+      >
+        {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+        {!collapsed && <span>Einklappen</span>}
+      </button>
+    </nav>
+  )
+}

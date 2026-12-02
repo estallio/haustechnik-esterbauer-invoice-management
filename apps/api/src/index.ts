@@ -1,20 +1,16 @@
 import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
-import { createDb } from './db/client.ts'
-import { runMigrations } from './db/migrate.ts'
+import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
 import { RenderLimiter } from './services/limiter.ts'
 import { LocalFileStorage } from './services/storage.ts'
 
 const env = loadEnv()
 
-if (env.RUN_MIGRATIONS) {
-  await runMigrations(env.DATABASE_URL)
-  console.log('Migrations applied')
-}
-
-const { db, close } = createDb(env.DATABASE_URL)
+const { db, close } = await openDatabase(env.DATABASE_URL, { migrate: env.RUN_MIGRATIONS })
+if (env.RUN_MIGRATIONS) console.log('Migrations applied')
+if (isPgliteUrl(env.DATABASE_URL)) console.log(`Development database (PGlite): ${env.DATABASE_URL}`)
 const auth = createAuth(db, env)
 const app = createApp({
   db,

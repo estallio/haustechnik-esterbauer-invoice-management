@@ -1,0 +1,386 @@
+// Query keys and query/mutation hooks per resource (TanStack Query). All server state lives here; components never
+// call `fetch` themselves.
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
+import { ApiError, api } from './client'
+import type {
+  AppSettings,
+  Article,
+  ArticleSearchResult,
+  Company,
+  Customer,
+  CustomerInput,
+  CustomerOverview,
+  CustomerUpdateInput,
+  DocumentChecksResult,
+  DocumentDeleteResult,
+  DocumentListResult,
+  DocumentResult,
+  DocumentSummary,
+  DocumentType,
+  DocumentUpdateInput,
+  FileInfo,
+  Me,
+  NumberRanges,
+  NumberRangesUpdate,
+  Paged,
+  PriceComparison,
+  Site,
+  SiteInput,
+  StoredDocument,
+  Supplier,
+} from './types'
+
+// ---------- Keys ----------
+
+export interface DocumentListParams {
+  type?: DocumentType
+  status?: string
+  customerId?: string
+  q?: string
+  dateFrom?: string
+  dateTo?: string
+}
+
+export const qk = {
+  me: ['me'] as const,
+  documents: {
+    all: ['documents'] as const,
+    list: (params: DocumentListParams) => ['documents', 'list', params] as const,
+    detail: (id: string) => ['documents', 'detail', id] as const,
+    checks: (id: string) => ['documents', 'checks', id] as const,
+  },
+  customers: {
+    all: ['customers'] as const,
+    list: (q: string) => ['customers', 'list', q] as const,
+    detail: (id: string) => ['customers', 'detail', id] as const,
+    overview: (id: string) => ['customers', 'overview', id] as const,
+    sites: (id: string) => ['customers', 'sites', id] as const,
+  },
+  files: {
+    all: ['files'] as const,
+    of: (owner: FileOwner) => ['files', owner.kind, owner.id] as const,
+  },
+  settings: {
+    company: ['settings', 'company'] as const,
+    numberRanges: ['settings', 'number-ranges'] as const,
+    app: ['settings', 'app'] as const,
+  },
+  catalog: {
+    suppliers: ['catalog', 'suppliers'] as const,
+    search: (q: string, supplierId: string | undefined) => ['catalog', 'search', q, supplierId ?? null] as const,
+    article: (supplierId: string, articleNo: string) => ['catalog', 'article', supplierId, articleNo] as const,
+    compare: (supplierId: string, articleNo: string) => ['catalog', 'compare', supplierId, articleNo] as const,
+  },
+}
+
+export type FileOwner = { kind: 'customer' | 'document'; id: string }
+const ownerPath = (owner: FileOwner) =>
+  `/api/${owner.kind === 'customer' ? 'customers' : 'documents'}/${encodeURIComponent(owner.id)}/files`
+
+// ---------- Session ----------
+
+/** Current user, `null` when not signed in. */
+export const meQuery = queryOptions({
+  queryKey: qk.me,
+  queryFn: async () => {
+    // Better Auth answers 200 with `null` without a session (no 401 noise in the console), then the role from /api/me.
+    const session = await api.get<{ user: { id: string } } | null>('/api/auth/get-session')
+    if (!session) return null
+    try {
+      return await api.get<Me>('/api/me')
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return null
+      throw error
+    }
+  },
+  staleTime: 5 * 60_000,
+  meta: { silent: true },
+})
+
+export const useMe = () => useQuery(meQuery)
+
+export function useSignIn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { email: string; password: string; rememberMe: boolean }) => api.post('/api/auth/sign-in/email', input),
+    onSuccess: async () => {
+      // Fresh start for the new session (the router's guard loads `me` again).
+      client.removeQueries()
+      await client.fetchQuery(meQuery)
+    },
+    meta: { silent: true },
+  })
+}
+
+export async function signOut(client: QueryClient): Promise<void> {
+  try {
+    await api.post('/api/auth/sign-out', {})
+  } finally {
+    client.clear()
+    client.setQueryData(qk.me, null)
+  }
+}
+
+// ---------- Documents ----------
+
+const PAGE = 200
+
+export function useDocumentList(params: DocumentListParams, options: { enabled?: boolean } = {}) {
+  return useInfiniteQuery({
+    queryKey: qk.documents.list(params),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<DocumentListResult>('/api/documents', { ...params, limit: PAGE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined),
+    placeholderData: keepPreviousData,
+    enabled: options.enabled ?? true,
+  })
+}
+
+/** One page (up to 200) of documents – for counts and small lists. */
+export const documentPageQuery = (params: DocumentListParams & { limit?: number }) =>
+  queryOptions({
+    queryKey: [...qk.documents.list(params), 'page', params.limit ?? PAGE],
+    queryFn: ({ signal }) => api.get<DocumentListResult>('/api/documents', { ...params, limit: params.limit ?? PAGE }, signal),
+  })
+
+export const documentQuery = (id: string) =>
+  queryOptions({
+    queryKey: qk.documents.detail(id),
+    queryFn: ({ signal }) => api.get<DocumentResult>(`/api/documents/${encodeURIComponent(id)}`, undefined, signal),
+  })
+
+export const useDocument = (id: string | null | undefined) => useQuery({ ...documentQuery(id ?? ''), enabled: Boolean(id) })
+
+export const useDocumentChecks = (id: string | null | undefined) =>
+  useQuery({
+    queryKey: qk.documents.checks(id ?? ''),
+    queryFn: ({ signal }) => api.get<DocumentChecksResult>(`/api/documents/${encodeURIComponent(id ?? '')}/checks`, undefined, signal),
+    enabled: Boolean(id),
+  })
+
+function useDocumentsInvalidation() {
+  const client = useQueryClient()
+  /** `deletedId`: not refetched (it is gone; its tab is being closed). */
+  return (deletedId?: string) =>
+    Promise.all([
+      client.invalidateQueries({
+        queryKey: qk.documents.all,
+        predicate: (q) => !deletedId || !(q.queryKey[1] !== 'list' && q.queryKey[2] === deletedId),
+      }),
+      client.invalidateQueries({ queryKey: qk.customers.all }),
+      client.invalidateQueries({ queryKey: qk.files.all }),
+    ])
+}
+
+export function useCreateDocument() {
+  const invalidate = useDocumentsInvalidation()
+  return useMutation({
+    mutationFn: (input: { type: DocumentType; customerId?: string; siteId?: string }) => api.post<DocumentResult>('/api/documents', input),
+    onSuccess: () => invalidate(),
+  })
+}
+
+export function useUpdateDocument() {
+  const invalidate = useDocumentsInvalidation()
+  return useMutation({
+    mutationFn: ({ id, ...input }: DocumentUpdateInput & { id: string }) =>
+      api.patch<DocumentResult>(`/api/documents/${encodeURIComponent(id)}`, input),
+    onSuccess: () => invalidate(),
+  })
+}
+
+export function useDuplicateDocument() {
+  const invalidate = useDocumentsInvalidation()
+  return useMutation({
+    mutationFn: (id: string) => api.post<DocumentResult>(`/api/documents/${encodeURIComponent(id)}/duplicate`, {}),
+    onSuccess: () => invalidate(),
+  })
+}
+
+export function useConvertOffer() {
+  const invalidate = useDocumentsInvalidation()
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.post<{ invoice: StoredDocument; offer: StoredDocument }>(`/api/documents/${encodeURIComponent(id)}/convert`, { selection: {} }),
+    onSuccess: () => invalidate(),
+  })
+}
+
+export function useDeleteDocument() {
+  const invalidate = useDocumentsInvalidation()
+  return useMutation({
+    mutationFn: ({ id, confirm }: { id: string; confirm?: boolean }) =>
+      api.delete<DocumentDeleteResult>(`/api/documents/${encodeURIComponent(id)}`, confirm ? { confirm: 'true' } : undefined),
+    onSuccess: (_result, { id }) => invalidate(id),
+    // 409 `confirmation_required` is handled by the dialog.
+    meta: { silent: true },
+  })
+}
+
+// ---------- Customers ----------
+
+export const useCustomers = (q: string) =>
+  useQuery({
+    queryKey: qk.customers.list(q),
+    queryFn: ({ signal }) => api.get<Paged<Customer>>('/api/customers', { q, limit: 200 }, signal),
+    placeholderData: keepPreviousData,
+  })
+
+export const customerQuery = (id: string) =>
+  queryOptions({
+    queryKey: qk.customers.detail(id),
+    queryFn: ({ signal }) => api.get<Customer>(`/api/customers/${encodeURIComponent(id)}`, undefined, signal),
+  })
+
+export const useCustomer = (id: string | null | undefined) => useQuery({ ...customerQuery(id ?? ''), enabled: Boolean(id) })
+
+export const useCustomerOverview = (id: string | null | undefined) =>
+  useQuery({
+    queryKey: qk.customers.overview(id ?? ''),
+    queryFn: ({ signal }) => api.get<CustomerOverview>(`/api/customers/${encodeURIComponent(id ?? '')}/overview`, undefined, signal),
+    enabled: Boolean(id),
+  })
+
+export const useSites = (customerId: string) =>
+  useQuery({
+    queryKey: qk.customers.sites(customerId),
+    queryFn: ({ signal }) => api.get<{ items: Site[] }>(`/api/customers/${encodeURIComponent(customerId)}/sites`, undefined, signal),
+  })
+
+export function useCreateCustomer() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CustomerInput) => api.post<Customer>('/api/customers', input),
+    onSuccess: () => client.invalidateQueries({ queryKey: qk.customers.all }),
+  })
+}
+
+export function useUpdateCustomer(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CustomerUpdateInput) => api.patch<Customer>(`/api/customers/${encodeURIComponent(id)}`, input),
+    onSuccess: () => client.invalidateQueries({ queryKey: qk.customers.all }),
+  })
+}
+
+export function useDeleteCustomer() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.delete<Customer>(`/api/customers/${encodeURIComponent(id)}`),
+    onSuccess: () =>
+      Promise.all([client.invalidateQueries({ queryKey: qk.customers.all }), client.invalidateQueries({ queryKey: qk.documents.all })]),
+  })
+}
+
+export function useSiteMutations(customerId: string) {
+  const client = useQueryClient()
+  const base = `/api/customers/${encodeURIComponent(customerId)}/sites`
+  const onSuccess = () => client.invalidateQueries({ queryKey: qk.customers.all })
+  return {
+    create: useMutation({ mutationFn: (input: SiteInput) => api.post<Site>(base, input), onSuccess }),
+    update: useMutation({
+      mutationFn: ({ siteId, ...input }: SiteInput & { siteId: string }) => api.patch<Site>(`${base}/${encodeURIComponent(siteId)}`, input),
+      onSuccess,
+    }),
+    remove: useMutation({ mutationFn: (siteId: string) => api.delete<Site>(`${base}/${encodeURIComponent(siteId)}`), onSuccess }),
+  }
+}
+
+// ---------- Files ----------
+
+export const useFiles = (owner: FileOwner | null) =>
+  useQuery({
+    queryKey: owner ? qk.files.of(owner) : ['files', 'none'],
+    queryFn: ({ signal }) => api.get<{ items: FileInfo[] }>(ownerPath(owner!), undefined, signal),
+    enabled: owner !== null,
+  })
+
+export function useFileMutations(owner: FileOwner) {
+  const client = useQueryClient()
+  const onSuccess = () =>
+    Promise.all([client.invalidateQueries({ queryKey: qk.files.all }), client.invalidateQueries({ queryKey: qk.customers.all })])
+  return {
+    upload: useMutation({
+      mutationFn: (file: File) => {
+        const form = new FormData()
+        form.append('file', file, file.name)
+        return api.post<FileInfo>(ownerPath(owner), form)
+      },
+      onSuccess,
+    }),
+    remove: useMutation({ mutationFn: (fileId: string) => api.delete<FileInfo>(`/api/files/${encodeURIComponent(fileId)}`), onSuccess }),
+  }
+}
+
+// ---------- Settings ----------
+
+export const useCompanySettings = () =>
+  useQuery({
+    queryKey: qk.settings.company,
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.get<Company>('/api/settings/company', undefined, signal)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'company_not_configured') return null
+        throw error
+      }
+    },
+  })
+
+export const useNumberRanges = () =>
+  useQuery({
+    queryKey: qk.settings.numberRanges,
+    queryFn: ({ signal }) => api.get<NumberRanges>('/api/settings/number-ranges', undefined, signal),
+  })
+
+export const useAppSettings = () =>
+  useQuery({ queryKey: qk.settings.app, queryFn: ({ signal }) => api.get<AppSettings>('/api/settings/app', undefined, signal) })
+
+export function useSettingsMutations() {
+  const client = useQueryClient()
+  return {
+    company: useMutation({
+      mutationFn: (input: Company) => api.put<Company>('/api/settings/company', input),
+      onSuccess: (data) => client.setQueryData(qk.settings.company, data),
+    }),
+    numberRanges: useMutation({
+      mutationFn: (input: NumberRangesUpdate) => api.put<NumberRanges>('/api/settings/number-ranges', input),
+      onSuccess: (data) => client.setQueryData(qk.settings.numberRanges, data),
+    }),
+    app: useMutation({
+      mutationFn: (input: Partial<AppSettings>) => api.put<AppSettings>('/api/settings/app', input),
+      onSuccess: (data) => client.setQueryData(qk.settings.app, data),
+    }),
+  }
+}
+
+// ---------- Catalog ----------
+
+export const useSuppliers = () =>
+  useQuery({ queryKey: qk.catalog.suppliers, queryFn: ({ signal }) => api.get<{ items: Supplier[] }>('/api/suppliers', undefined, signal) })
+
+export const useArticleSearch = (q: string, supplierId: string | undefined) =>
+  useQuery({
+    queryKey: qk.catalog.search(q, supplierId),
+    queryFn: ({ signal }) => api.get<ArticleSearchResult>('/api/catalog/articles', { q, supplierId, limit: 100 }, signal),
+    enabled: q.trim().length >= 2,
+    placeholderData: keepPreviousData,
+  })
+
+export const useArticle = (ref: { supplierId: string; articleNo: string } | null) =>
+  useQuery({
+    queryKey: ref ? qk.catalog.article(ref.supplierId, ref.articleNo) : ['catalog', 'article', 'none'],
+    queryFn: ({ signal }) => api.get<Article>('/api/catalog/article', ref!, signal),
+    enabled: ref !== null,
+  })
+
+export const usePriceComparison = (ref: { supplierId: string; articleNo: string } | null) =>
+  useQuery({
+    queryKey: ref ? qk.catalog.compare(ref.supplierId, ref.articleNo) : ['catalog', 'compare', 'none'],
+    queryFn: ({ signal }) => api.get<PriceComparison>('/api/catalog/compare', ref!, signal),
+    enabled: ref !== null,
+  })
+
+export type { DocumentSummary }

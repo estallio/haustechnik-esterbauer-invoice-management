@@ -15,6 +15,10 @@ pnpm --filter @hte/api db:generate --name <name>   # neue Migration nach Schema-
 pnpm --filter @hte/api user:create --email … --name … [--role admin|user]   # Benutzer anlegen (siehe unten)
 ```
 
+**Ohne Docker (nur Entwicklung):** `pnpm --filter @hte/api seed:dev` und `pnpm --filter @hte/api dev:local` – eingebettete
+PGlite-Datenbank (`DATABASE_URL=pglite:./data/pglite`), Port 3300, Testbenutzer und Testdaten. Details:
+[`apps/app/README.md`](../app/README.md). `pglite:` wird mit `NODE_ENV=production` abgelehnt.
+
 Der PDF-Dienst (`apps/pdf`) muss für PDFs erreichbar sein (`PDF_SERVICE_URL`, Standard `http://localhost:3001`).
 Ohne hinterlegte Firmendaten (`PUT /api/settings/company`) kann kein PDF erstellt werden.
 

@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
 import { createApp } from '../src/app.ts'
@@ -27,7 +28,8 @@ export async function createTestApp(
     files?: Partial<FilesConfig>
   } = {},
 ) {
-  const client = new PGlite()
+  // pg_trgm as in production (migration 0008 creates the catalog trigram index).
+  const client = new PGlite({ extensions: { pg_trgm } })
   const pgDb = drizzle(client, { schema })
   await migrate(pgDb, { migrationsFolder })
   const db = pgDb as unknown as Db

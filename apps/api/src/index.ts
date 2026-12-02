@@ -5,6 +5,7 @@ import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { loadEnv } from './env.ts'
 import { RenderLimiter } from './services/limiter.ts'
+import { LocalFileStorage } from './services/storage.ts'
 
 const env = loadEnv()
 
@@ -24,13 +25,18 @@ const app = createApp({
     timeoutMs: env.PDF_TIMEOUT_MS,
     limiter: new RenderLimiter({ concurrency: env.PDF_CONCURRENCY }),
   },
+  files: {
+    storage: new LocalFileStorage(env.FILE_STORAGE_DIR),
+    maxBytes: Math.round(env.FILE_MAX_MB * 1024 * 1024),
+    agentMaxBytes: Math.round(env.AGENT_FILE_MAX_MB * 1024 * 1024),
+  },
 })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`API listening on http://localhost:${info.port}`)
 })
 
-/** Longest wait for running requests (e.g. an export with PDF render) before exiting anyway. */
+/** Longest wait for running requests (e.g. an issue with PDF render) before exiting anyway. */
 const SHUTDOWN_GRACE_MS = 25_000
 let shuttingDown = false
 

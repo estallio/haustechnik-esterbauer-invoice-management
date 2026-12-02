@@ -29,7 +29,9 @@ const isDefaultOfferIntro = (text: string) => text.trim() === '' || text.trim() 
  * - Die Rechnung enthält keine Alternativen.
  * - Einleitung: leer oder Standard-Angebotstext → Standard-Rechnungstext, sonst unverändert.
  * - Überschrift „Angebot“ wird zu „Rechnung“, wenn sie unverändert war; Fußtext = Rechnungs-Standardtext.
+ * - Kunde, Standort, Leistungszeitraum, USt., Belegrabatt werden übernommen.
  * - Alle Elemente bekommen neue IDs; `sourceDocumentId` verweist auf das Angebot.
+ * - Ein Angebot kann beliebig oft umgewandelt werden (keine Teilrechnungslogik).
  * Wirft einen Fehler, wenn die Auswahl auf unbekannte Positionen oder Alternativen verweist.
  */
 export function convertOfferToInvoice(
@@ -80,6 +82,7 @@ export function convertOfferToInvoice(
     date: options.date ?? isoDateInTimeZone(now),
     servicePeriod: offer.servicePeriod,
     customer: { ...offer.customer },
+    site: offer.site ? { ...offer.site } : null,
     subject: offer.subject,
     projectName: offer.projectName,
     headline,
@@ -92,6 +95,6 @@ export function convertOfferToInvoice(
     sourceDocumentId: offer.id,
     createdAt: now,
     updatedAt: now,
-    exportedAt: null,
+    issuedAt: null,
   })
 }

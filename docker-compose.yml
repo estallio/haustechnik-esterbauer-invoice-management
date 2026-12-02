@@ -46,12 +46,17 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
-      # Only the first account can sign up (becomes admin); more users: `docker compose exec api pnpm user:create`.
-      AUTH_SIGN_UP_ENABLED: ${AUTH_SIGN_UP_ENABLED:-false}
+      # No sign-up: users are created with `docker compose exec -it api pnpm user:create` (the first one becomes admin).
       RUN_MIGRATIONS: 'true'
       PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://pdf:3001}
       PDF_TIMEOUT_MS: ${PDF_TIMEOUT_MS:-20000}
       PDF_CONCURRENCY: ${PDF_CONCURRENCY:-4}
+      # Files (uploads, issued PDFs) on the volume `files-data`; metadata in the database.
+      FILE_STORAGE_DIR: /data/files
+      FILE_MAX_MB: ${FILE_MAX_MB:-20}
+      AGENT_FILE_MAX_MB: ${AGENT_FILE_MAX_MB:-5}
+    volumes:
+      - files-data:/data/files
     # Bound to localhost by default (reverse proxy in front). To expose it on all interfaces set API_BIND=0.0.0.0.
     ports:
       - '${API_BIND:-127.0.0.1}:${API_PORT:-3000}:3000'
@@ -123,5 +128,7 @@ services:
 
 volumes:
   db-data:
+  # Uploaded files and issued PDFs (retention: back up together with the database).
+  files-data:
   # caddy-data:
   # caddy-config:

@@ -18,6 +18,12 @@ pnpm --filter @hte/api user:create --email … --name … [--role admin|user]   
 Der PDF-Dienst (`apps/pdf`) muss für PDFs erreichbar sein (`PDF_SERVICE_URL`, Standard `http://localhost:3001`).
 Ohne hinterlegte Firmendaten (`PUT /api/settings/company`) kann kein PDF erstellt werden.
 
+**Dateien** (Anhänge, ausgestellte PDFs) liegen im Dateispeicher `FILE_STORAGE_DIR` (Standard `./data/files`, in Docker
+das Volume `files-data` unter `/data/files`), die Metadaten in der Tabelle `files`. Grenzen: `FILE_MAX_MB` (Standard 20)
+je Datei, `AGENT_FILE_MAX_MB` (Standard 5) für Agents. Der Speicher ist eine kleine Schnittstelle
+(`src/services/storage.ts`: `put`/`get`/`delete`, `LocalFileStorage`); ein S3-kompatibler Speicher kann später als
+weitere Implementierung dazukommen. Datenbank **und** Dateispeicher gemeinsam sichern.
+
 **Umgebung.** Datenbank per `DATABASE_URL` (Sonderzeichen im Passwort prozent-kodieren) oder einzeln per
 `DATABASE_HOST`/`DATABASE_PORT`/`DATABASE_USER`/`DATABASE_PASSWORD`/`DATABASE_NAME` (kodiert die API selbst; so macht
 es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solange Platzhalter aus `.env.example`
@@ -27,14 +33,14 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
 
 ## Benutzer und Rollen
 
-- **Registrierung geschlossen** (`AUTH_SIGN_UP_ENABLED=false`, Standard): Nur das allererste Konto kann sich über
-  `POST /api/auth/sign-up/email` registrieren und wird **Administrator**. Weitere Benutzer legt man per CLI an:
+- **Keine Registrierung**: `/api/auth/sign-up/email` ist abgeschaltet (`disableSignUp`). Benutzer legt man per CLI an:
   `pnpm --filter @hte/api user:create --email anna@example.com --name "Anna" [--role admin|user]` (im Container
-  `docker compose exec -it api pnpm user:create …`). Das Passwort wird verdeckt abgefragt, per `--password-stdin` oder
-  `HTE_USER_PASSWORD` übergeben (nie als Argument). `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers.
-- **Rollen** `admin` / `user` (Spalte `user.role`, bei der Registrierung nicht wählbar). Nur Administratoren dürfen
-  Firmendaten, Nummernkreise und App-Einstellungen ändern, Altdaten importieren sowie exportierte Rechnungen löschen
-  oder umnummerieren. Sonst 403 `forbidden`. `GET /api/me` liefert `role` und `authMethod`.
+  `docker compose exec -it api pnpm user:create …`). Der erste Benutzer einer Installation wird **Administrator**. Das
+  Passwort wird verdeckt abgefragt, per `--password-stdin` oder `HTE_USER_PASSWORD` übergeben (nie als Argument).
+  `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers.
+- **Rollen** `admin` / `user` (Spalte `user.role`, nie per Anfrage setzbar). Nur Administratoren dürfen Firmendaten,
+  Nummernkreise und App-Einstellungen ändern, Altdaten importieren sowie ausgestellte Rechnungen löschen oder
+  umnummerieren (mit Bestätigung). Sonst 403 `forbidden`. `GET /api/me` liefert `role` und `authMethod`.
 - **API-Schlüssel** (`@better-auth/api-key`) für Agents: angemeldet `POST /api/auth/api-key/create` mit
   `{ "name": "Claude" }` → `{ key: "hte_…" }` (nur einmal sichtbar; Liste/Löschen unter `/api/auth/api-key/*`). Senden
   als `x-api-key: hte_…` oder `Authorization: Bearer hte_…`. Jeder Schlüssel hat den Scope `agent` und unterliegt auf
@@ -46,67 +52,86 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
 - **Frei bearbeitbar + Prüfungen**: Speichern scheitert nur an strukturell ungültigen Eingaben, an einer Nummer, die
   ein anderer Beleg hat (409), oder an einer veralteten Version (409). Alles andere melden die Prüfungen
   (`runChecks` aus `@hte/shared`: `{ code, severity: info|warning|error, message, path? }`). Sie stehen in jeder
-  Antwort zu Belegen (`checks`); Fehler (`error`) verhindern nur den Export.
-- **Nummern**: Angebote bekommen ihre Nummer beim Anlegen, Rechnungen erst beim **Export** (je Belegart einstellbar:
-  `assignOn: 'create' | 'export'` im Nummernkreis). Nummern bleiben manuell änderbar; eine gesetzte Nummer ist für
-  ihren Beleg reserviert (`document_numbers`). **Exportierte Nummern sind verbraucht** (`issued_numbers`, § 11 UStG):
-  Sie werden nie wieder vergeben – auch nicht nach Löschen oder Umnummerieren – und zählen für die nächste Nummer.
-- **Export** (`POST …/export`, `src/services/export.ts`) in drei Schritten, ohne lange Sperren: (1) kurze Transaktion:
-  Prüfungen (Fehler → 422 `export_blocked` mit `checks`), Rechnungsdatum vor heute → Exportdatum (Hinweis
-  `DATE_SET_TO_EXPORT_DATE`), nächste Nummer reservieren (falls keine); (2) PDF rendern (Zeitlimit 20 s, höchstens
-  `PDF_CONCURRENCY` gleichzeitig, sonst 503 `busy`); (3) kurze Transaktion: Status `DRAFT` → `SENT` („Beim Kunden“ /
-  „Wartet auf Zahlung“), `exportedAt` (erster Export), Nummer als verbraucht vermerken, **PDF speichern**
-  (`document_exports`), Protokolleintrag. Schlägt das PDF fehl, wird Schritt 1 zurückgenommen (Nummer, Datum, Version) –
-  keine Nummer verbraucht. Wurde der Beleg währenddessen geändert: 409.
-- **PDF** (`GET …/pdf`): bei exportierten Belegen das gespeicherte PDF des letzten Exports (so wie ausgestellt, Header
-  `X-Pdf-Source: stored`), sonst bzw. mit `?preview=true` eine neue Vorschau des aktuellen Stands (`preview`).
-- **Rechnungsstatus**: `SENT`/`PAID`/`CANCELLED` erst nach dem Export (sonst 422 `status_requires_export` mit der
-  Prüfung `STATUS_REQUIRES_EXPORT`); zurück auf `DRAFT` geht immer. Angebote haben diese Regel nicht.
-- **Exportierte Rechnungen löschen/umnummerieren** bleibt möglich, aber nur mit `confirm: true` (PATCH-Body bzw.
+  Antwort zu Belegen (`checks`); Fehler (`error`) verhindern nur das Ausstellen.
+- **Ausstellen** (Rechnung ausstellen, `POST …/issue`, `src/services/issue.ts`): erzeugt das **endgültige PDF** und
+  **fixiert** es (Datei `kind: issued_pdf`, unveränderlich), vergibt die Nummer, falls keine gesetzt ist. Drei Schritte
+  ohne lange Sperren: (1) kurze Transaktion: Prüfungen (Fehler → 422 `issue_blocked` mit `checks`), Rechnungsdatum vor
+  heute → Ausstellungsdatum (Hinweis `DATE_SET_TO_ISSUE_DATE`), nächste Nummer reservieren (falls keine); (2) PDF rendern
+  (Zeitlimit 20 s, höchstens `PDF_CONCURRENCY` gleichzeitig, sonst 503 `busy`); (3) kurze Transaktion: Status `DRAFT` →
+  `SENT`, `issuedAt` (erstes Ausstellen), Nummer als verbraucht vermerken, PDF als Datei speichern, Protokolleintrag.
+  Schlägt das PDF fehl, wird Schritt 1 zurückgenommen – keine Nummer verbraucht. Wurde der Beleg währenddessen geändert:
+  409. Erneutes Ausstellen speichert ein weiteres PDF (die früheren bleiben).
+- **PDF**: `GET …/preview.pdf` = **Vorschau** des aktuellen Stands, für jeden Beleg in jedem Zustand; stellt nie aus,
+  speichert nichts (Dateiname `…_Vorschau.pdf`). `GET …/pdf` = das beim Ausstellen **fixierte PDF** (404 mit Hinweis auf
+  die Vorschau, wenn nie ausgestellt).
+- **Nummern**: Angebote bekommen ihre Nummer beim Anlegen, Rechnungen erst beim **Ausstellen** (je Belegart einstellbar:
+  `assignOn: 'create' | 'issue'` im Nummernkreis). Nummern bleiben manuell änderbar; eine gesetzte Nummer ist für ihren
+  Beleg reserviert (`document_numbers`). **Ausgestellte Nummern sind verbraucht** (`issued_numbers`, § 11 UStG): Sie
+  werden nie wieder vergeben – auch nicht nach Löschen oder Umnummerieren – und zählen für die nächste Nummer.
+- **Status frei setzbar** (auch `SENT`/`PAID`/`CANCELLED` ohne Ausstellen). Ist eine Rechnung als „Wartet auf Zahlung“
+  oder „Bezahlt“ markiert, aber nicht ausgestellt, meldet die Prüfung `STATUS_NOT_ISSUED` eine **Warnung**.
+- **Leistungszeitraum** optional: fehlt er auf einer Rechnung, gibt es nur die Warnung `SERVICE_PERIOD_MISSING`.
+- **Ausgestellte Rechnungen löschen/umnummerieren** bleibt möglich, aber nur mit `confirm: true` (PATCH-Body bzw.
   `DELETE …?confirm=true&reason=…`) und als Administrator; ohne Bestätigung 409 `confirmation_required` mit der
-  Fehler-Prüfung `EXPORTED_INVOICE_DELETE`/`EXPORTED_INVOICE_RENUMBER` (Empfehlung: stornieren + Gutschrift). Die alte
+  Fehler-Prüfung `ISSUED_INVOICE_DELETE`/`ISSUED_INVOICE_RENUMBER` (Empfehlung: stornieren + Gutschrift). Die alte
   Nummer bleibt gesperrt (`NUMBER_RETIRED`).
-- **Protokoll** (`audit_log`, nur anfügen – UPDATE/DELETE/TRUNCATE lehnt ein Trigger ab): Export, Umnummerieren und
-  Löschen exportierter Belege (mit Begründung, Benutzer, Agent/Mensch; beim Löschen eine Kopie des Belegs für die
-  Aufbewahrung), importierte Nummern.
-- **Agent-Regeln** (MCP-Tools immer, REST mit API-Schlüssel): nur Entwürfe anlegen (Status `DRAFT`, Nummern vom
-  System), nur nie exportierte Entwürfe ändern, keine Nummern, Status nur `DRAFT`, nicht löschen, keine Einstellungen,
-  kein Import; exportieren nur, wenn ein Administrator `agentsMayExport` aktiviert (`PUT /api/settings/app`). Geprüft
-  in derselben Transaktion wie die Änderung. Verstöße: 403 `forbidden` bzw. MCP-Tool-Fehler.
-- **Eingaben**: Request-Body höchstens 1 MB (Import 50 MB, sonst 413). Menge ±1.000.000, Einzelpreis ±10 Mio. €,
-  Rabatt ±999,99 %, Belegsumme ≤ 10 Mrd. € – darüber 422 statt Überlauf. Die Freitextsuche (`q`) durchsucht nur Titel
-  und Texte der Positionen/Alternativen, keine JSON-Schlüssel.
-- **Teilrechnungen**: Ein Angebot kann beliebig oft umgewandelt werden; es bleibt nach der ersten Umwandlung
-  `INVOICED`. Antworten zu Angeboten enthalten `invoicing` (Rechnungen aus dem Angebot, verrechneter Betrag ohne
-  stornierte Rechnungen, Rest).
-- **Löschen ist endgültig** (Belege und Kunden). Die Nummernreservierung verschwindet mit dem Beleg; wird eine nie
-  exportierte Nummer frei, meldet die Antwort `NUMBER_FREED` („Rechnungsnummer 2027-018 wird frei – Lücke im
-  Nummernkreis.“), bei exportierten `NUMBER_RETIRED`.
-  Rechnungen eines gelöschten Angebots bleiben (Verweis → `null`), Belege eines gelöschten Kunden behalten ihre
-  Kundendaten.
+- **Protokoll** (`audit_log`, nur anfügen – UPDATE/DELETE/TRUNCATE lehnt ein Trigger ab): Ausstellen (`issue`, mit
+  Datei-ID und SHA-256 des PDFs), Umnummerieren und Löschen ausgestellter Belege (mit Begründung, Benutzer,
+  Agent/Mensch; beim Löschen eine Kopie des Belegs für die Aufbewahrung), importierte Nummern. Einträge von vor der
+  Umbenennung heißen `export`.
+- **Agent-Regeln** (MCP-Tools immer, REST mit API-Schlüssel): nur Entwürfe anlegen (Status `DRAFT`, Nummern vom System);
+  nur **nie ausgestellte Entwürfe** ändern und löschen; keine Nummern, Status nur `DRAFT`; Dateien anhängen, aber nicht
+  umbenennen/löschen; keine Kunden/Standorte löschen, keine Einstellungen, kein Import; ausstellen nur, wenn ein
+  Administrator `agentsMayIssue` aktiviert (`PUT /api/settings/app`). Geprüft in derselben Transaktion wie die Änderung.
+  Verstöße: 403 `forbidden` bzw. MCP-Tool-Fehler.
+- **Eingaben**: Request-Body höchstens 1 MB (Import 50 MB; Datei-Uploads `FILE_MAX_MB` + Rand; `/mcp` passend zu
+  `AGENT_FILE_MAX_MB` in Base64; sonst 413). Menge ±1.000.000, Einzelpreis ±10 Mio. €, Rabatt ±999,99 %, Belegsumme
+  ≤ 10 Mrd. € – darüber 422 statt Überlauf. Die Freitextsuche (`q`) durchsucht nur Titel und Texte der
+  Positionen/Alternativen, keine JSON-Schlüssel.
+- **Angebot → Rechnung**: erzeugt einfach einen Rechnungsentwurf (Angebot → „Verrechnet“); mehrfaches Umwandeln ist
+  möglich, ohne Teilrechnungslogik.
+- **Übergang der Steuerschuld** (`reverseCharge`, § 19 Abs. 1a UStG) ist **erweitert/ausgeblendet**: Standard `false`,
+  dann ändert sich nichts; nur bei Bedarf setzen (USt. 0, UID des Empfängers Pflicht, Hinweis im PDF). Unabhängig davon
+  ist die UID des Empfängers bei Rechnungen über 10.000 € brutto an Unternehmen ein Fehler (`RECIPIENT_UID_MISSING`).
+- **Standorte** (Baustellen/Adressen) je Kunde. Belege verknüpfen einen Standort (`siteId`) und speichern eine
+  Momentaufnahme (`site`, wie `customer`; derzeit nicht im PDF). `siteId` ohne `customerId` setzt auch den Kunden; ein
+  Standort eines anderen Kunden ist 422; wird der Kunde gewechselt, fällt ein fremder Standort weg.
+- **Dateien** je Beleg und je Kunde (Upload multipart, Liste, Download, Umbenennen, Löschen). Erlaubt: PDF, Bilder (JPEG,
+  PNG, WebP, GIF, HEIC), Text/CSV, E-Mail, ZIP, Word/Excel/OpenDocument; PDF und Bilder werden inline ausgeliefert, alles
+  andere als Download (`nosniff`). Ausgestellte PDFs (`issued_pdf`) sind unveränderlich (403 bei Umbenennen/Löschen).
+- **Löschen ist endgültig** (Belege, Kunden, Standorte, Dateien). Ein gelöschter Beleg nimmt seine Nummernreservierung
+  und seine hochgeladenen Dateien mit; wird eine nie ausgestellte Nummer frei, meldet die Antwort `NUMBER_FREED`
+  („Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.“), bei ausgestellten `NUMBER_RETIRED`. **Ausgestellte
+  PDFs bleiben** zur Aufbewahrung (BAO) erhalten – zusammen mit dem Protokoll; sie erscheinen in keiner Liste mehr, sind
+  aber per Datei-ID (`GET /api/files/{id}`, ID aus dem Protokolleintrag `issue`) abrufbar. Rechnungen eines gelöschten
+  Angebots bleiben (Verweis → `null`); Belege eines gelöschten Kunden behalten ihre Kunden- und Standortdaten; Kunden
+  nehmen ihre Standorte und Dateien mit.
 - **Kundennummern** kommen aus dem Nummernkreis `CUSTOMER` (Standard `K-{SEQ:4}`), sind änderbar und eindeutig (409).
 
 ## REST
 
-OpenAPI: `GET /openapi.json`. Anmeldung über Better Auth (`/api/auth/*`), danach Session-Cookie oder Bearer-Token.
+OpenAPI: `GET /openapi.json`. Anmeldung über Better Auth (`/api/auth/sign-in/email`), danach Session-Cookie oder
+Bearer-Token.
 
 | Bereich       | Endpunkte                                                                                       |
 | ------------- | ----------------------------------------------------------------------------------------------- |
 | System        | `GET /health`, `GET /api/me`                                                                    |
-| Belege        | `GET/POST /api/documents`, `GET/PATCH/DELETE /api/documents/{id}`, `POST …/duplicate`, `POST …/convert`, `POST …/export`, `GET …/checks`, `GET …/pdf` |
-| Kunden        | `GET/POST /api/customers`, `GET/PATCH/DELETE /api/customers/{id}`                               |
+| Belege        | `GET/POST /api/documents`, `GET/PATCH/DELETE /api/documents/{id}`, `POST …/duplicate`, `POST …/convert`, `POST …/issue`, `GET …/checks`, `GET …/pdf` (ausgestellt), `GET …/preview.pdf` (Vorschau), `POST …/group-items`, `POST …/copy-items` |
+| Kunden        | `GET/POST /api/customers`, `GET/PATCH/DELETE /api/customers/{id}`, `GET …/overview`, `GET/POST …/sites`, `PATCH/DELETE …/sites/{siteId}` |
+| Dateien       | `GET/POST /api/documents/{id}/files`, `GET/POST /api/customers/{id}/files` (Upload `multipart/form-data`, Feld `file`, optional `filename`), `GET/PATCH/DELETE /api/files/{fileId}`, `GET /api/files/{fileId}/content` |
+| Auswertungen  | `GET /api/number-gaps?type=&year=`, `GET /api/items/search?q=&kinds=&documentType=&customerId=&limit=` |
 | Einstellungen | `GET/PUT /api/settings/company`, `GET/PUT /api/settings/number-ranges`, `GET/PUT /api/settings/app` |
 | Import        | `POST /api/import/legacy`                                                                       |
 
-Antworten zu Belegen: `{ document, checks, invoicing }` (GET, POST, PATCH, duplicate), convert
-`{ invoice, offer, checks, invoicing }`, export zusätzlich `pdf: { filename, sizeBytes, downloadPath, base64 }`,
-DELETE `{ document, checks }`, `GET …/checks` `{ checks, exportable }`.
+Antworten zu Belegen: `{ document, checks }` (GET, POST, PATCH, duplicate, group-items, copy-items), convert
+`{ invoice, offer, checks }`, issue zusätzlich `file` (das fixierte PDF), DELETE `{ document, checks }`,
+`GET …/checks` `{ checks, issuable }`. Der Belegrabatt wird per PATCH (`discountPercent`) gesetzt.
 
 Fehler (überall gleich, auch 401 und ungültiges JSON): `{ error, message, issues?, details?, checks? }` mit deutscher
 `message`; Statuscodes 400 (`invalid_json`), 401 (`unauthorized`), 403 (`forbidden`), 404, 409 (Nummer vergeben,
-Version veraltet, `confirmation_required`), 413 (`payload_too_large`), 422 (ungültig; `export_blocked`,
-`status_requires_export` mit `checks`), 429 (API-Schlüssel), 502 (PDF-Dienst), 503 (`busy`). Ausnahme: die Endpunkte
-von Better Auth unter `/api/auth/*` antworten in deren Format (`{ code, message }`).
+Version veraltet, `confirmation_required`), 413 (`payload_too_large`), 422 (ungültig; `issue_blocked` mit `checks`),
+429 (API-Schlüssel), 502 (PDF-Dienst), 503 (`busy`). Ausnahme: die Endpunkte von Better Auth unter `/api/auth/*`
+antworten in deren Format (`{ code, message }`).
 
 ## MCP-Server
 
@@ -126,27 +151,41 @@ KEY=$(curl -s -X POST http://localhost:3000/api/auth/api-key/create -b cookies.t
 claude mcp add --transport http haustechnik http://localhost:3000/mcp --header "Authorization: Bearer $KEY"
 ```
 
-**Regeln für Agents.** Siehe „Agent-Regeln“ oben: Entwürfe anlegen und nie exportierte Entwürfe ändern
-(`update_document` hat keine Felder für Nummer, Bestätigung oder andere Status); `export_document` nur mit
-`agentsMayExport`. Antworten enthalten die Prüfungen (`checks`, im Text als „Prüfungen:“), Angebote zusätzlich
-`invoicing`. Fehler kommen als Tool-Fehler mit deutscher Meldung (bei blockiertem Export inkl. der Prüfungen).
-Löschen gibt es per MCP nicht.
+**Regeln für Agents.** Siehe „Agent-Regeln“ oben: Entwürfe anlegen, nie ausgestellte Entwürfe ändern und löschen
+(`update_document` hat keine Felder für Nummer, Bestätigung oder andere Status); `issue_document` nur mit
+`agentsMayIssue`. Antworten enthalten die Prüfungen (`checks`, im Text als „Prüfungen:“). Fehler kommen als Tool-Fehler
+mit deutscher Meldung (bei blockiertem Ausstellen inkl. der Prüfungen). PDFs und Dateien kommen als eingebettete
+Ressource (Base64).
 
 | Tool                       | Zweck                                                                      |
 | -------------------------- | -------------------------------------------------------------------------- |
 | `search_documents`         | Belege suchen (Filter, Freitext, Paging)                                   |
-| `get_document`             | Beleg mit Positionen, Summen, Version, Prüfungen (Angebote: `invoicing`)   |
-| `create_document`          | Entwurf anlegen (Angebot/Rechnung)                                         |
+| `get_document`             | Beleg mit Positionen, Summen, Version, Prüfungen                           |
+| `create_document`          | Entwurf anlegen (Angebot/Rechnung; Kunde, Standort)                        |
 | `update_document`          | Felder ändern (`version` erforderlich)                                     |
 | `duplicate_document`       | Beleg als neuen Entwurf kopieren                                           |
-| `convert_offer_to_invoice` | Angebot → Rechnungsentwurf (auch mehrfach), Alternativen je Position wählen |
-| `check_document`           | Prüfungen eines Belegs, `exportable`                                       |
-| `export_document`          | Abschließen: Nummer, Status, Exportzeitpunkt, PDF (nur mit `agentsMayExport`) |
+| `delete_document`          | Nie ausgestellten Entwurf endgültig löschen                                |
+| `convert_offer_to_invoice` | Angebot → Rechnungsentwurf, Alternativen je Position wählen                |
+| `check_document`           | Prüfungen eines Belegs, `issuable`                                         |
+| `issue_document`           | Ausstellen: endgültiges PDF fixieren, Nummer, Status (nur mit `agentsMayIssue`) |
+| `preview_document_pdf`     | PDF-Vorschau des aktuellen Stands (jeder Beleg; stellt nicht aus)           |
+| `get_issued_pdf`           | Beim Ausstellen fixiertes PDF                                              |
 | `calculate_totals`         | Summen-Vorschau für Positionen, ohne zu speichern                          |
-| `get_document_pdf`         | Gespeichertes Export-PDF bzw. Vorschau (`preview`), eingebettet (Base64)   |
+| `set_document_discount`    | Belegrabatt setzen                                                         |
+| `convert_items_to_groups`  | Beleg ohne Gruppen in Gruppen umwandeln (Zuordnung oder eine Gruppe)       |
+| `copy_items`               | Gruppen/Positionen/Alternativen/Texte aus einem anderen Beleg übernehmen   |
+| `search_items`             | Positionen, Alternativen und Texte aller Belege suchen (Preise, Quelle)    |
+| `find_number_gaps`         | Fehlende, gelöschte und umnummerierte Nummern je Jahr                      |
 | `search_customers`         | Kundenstamm durchsuchen                                                    |
 | `get_customer`             | Kunde laden                                                                |
 | `create_customer`          | Kunde anlegen (Kundennummer automatisch)                                   |
+| `customer_overview`        | Kundenübersicht: Belege, offene Rechnungen, Summen, Standorte, Aktivität    |
+| `list_customer_sites`      | Standorte eines Kunden                                                     |
+| `create_customer_site`     | Standort anlegen                                                           |
+| `update_customer_site`     | Standort ändern                                                            |
+| `list_files`               | Dateien eines Belegs oder Kunden                                           |
+| `get_file`                 | Datei laden (Metadaten + Inhalt)                                           |
+| `attach_file`              | Datei als Base64 anhängen (Größe begrenzt)                                 |
 | `get_company_settings`     | Firmendaten                                                                |
 | `get_number_ranges`        | Nummernkreise (Angebote, Rechnungen, Kunden) und Zeitpunkt der Vergabe     |
 

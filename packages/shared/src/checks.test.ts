@@ -5,13 +5,11 @@ import sampleV2 from '../../../apps/pdf/templates/sample-v2.json' with { type: '
 import { documentFromSample } from './__fixtures__/sample.ts'
 import {
   checkDocumentDeletion,
-  exportDateCheck,
-  exportedInvoiceChangeCheck,
   freedNumberCheck,
   hasErrors,
-  offerOverbillingCheck,
+  issueDateCheck,
+  issuedInvoiceChangeCheck,
   runChecks,
-  statusRequiresExportCheck,
 } from './checks.ts'
 import type { Check, CheckContext } from './checks.ts'
 import { createEmptyDocument } from './defaults.ts'
@@ -71,15 +69,33 @@ describe('runChecks', () => {
     expect(find(offer, 'CUSTOMER_ADDRESS_MISSING')?.severity).toBe('warning')
   })
 
-  it('verlangt bei Rechnungen ein Leistungsdatum, bei Angeboten nicht', () => {
-    expect(find(runChecks(invoice({ servicePeriod: null })), 'SERVICE_PERIOD_MISSING')).toMatchObject({
-      severity: 'error',
-      path: ['servicePeriod'],
-    })
+  it('warnt bei Rechnungen ohne Leistungsdatum (optional, kein Fehler), bei Angeboten nicht', () => {
+    const checks = runChecks(invoice({ servicePeriod: null }))
+    expect(find(checks, 'SERVICE_PERIOD_MISSING')).toMatchObject({ severity: 'warning', path: ['servicePeriod'] })
+    expect(hasErrors(checks)).toBe(false)
     expect(codes(runChecks(DocumentSchema.parse({ ...invoice({ servicePeriod: null }), type: 'OFFER' })))).not.toContain(
       'SERVICE_PERIOD_MISSING',
     )
     expect(codes(runChecks(invoice({ servicePeriod: { kind: 'TEXT', text: 'KW 16–18/2027' } })))).toEqual([])
+  })
+
+  it('warnt, wenn eine Rechnung als versendet/bezahlt markiert, aber nicht ausgestellt ist', () => {
+    for (const status of ['SENT', 'PAID'] as const) {
+      const checks = runChecks(invoice({ status }), { company })
+      expect(checks).toEqual([
+        {
+          code: 'STATUS_NOT_ISSUED',
+          severity: 'warning',
+          message: expect.stringContaining('noch nicht ausgestellt'),
+          path: ['status'],
+        },
+      ])
+    }
+    expect(find(runChecks(invoice({ status: 'PAID' })), 'STATUS_NOT_ISSUED')?.message).toContain('„Bezahlt“')
+    // ausgestellt, Entwurf oder storniert: keine Warnung; Angebote: keine Warnung
+    expect(runChecks(invoice({ status: 'PAID', issuedAt: now }), { company })).toEqual([])
+    expect(runChecks(invoice({ status: 'CANCELLED' }), { company })).toEqual([])
+    expect(codes(runChecks(DocumentSchema.parse({ ...invoice(), type: 'OFFER', status: 'SENT' }), { company }))).toEqual([])
   })
 
   it('meldet fehlende Positionen, Gruppenregel und leere Gruppen', () => {
@@ -217,19 +233,19 @@ describe('runChecks', () => {
 describe('checkDocumentDeletion / freedNumberCheck', () => {
   const used = ['2027-016', '2027-017', '2027-019']
 
-  it('meldet beim Löschen einer exportierten Rechnung, dass die Nummer gesperrt bleibt', () => {
-    const exported = invoice({ number: '2027-018', exportedAt: now })
-    expect(checkDocumentDeletion(exported, { pattern: P, usedNumbers: used })).toEqual([
+  it('meldet beim Löschen einer ausgestellten Rechnung, dass die Nummer gesperrt bleibt', () => {
+    const issued = invoice({ number: '2027-018', issuedAt: now })
+    expect(checkDocumentDeletion(issued, { pattern: P, usedNumbers: used })).toEqual([
       {
         code: 'NUMBER_RETIRED',
         severity: 'info',
-        message: 'Rechnungsnummer 2027-018 wurde bereits exportiert und bleibt gesperrt – sie wird nicht erneut vergeben.',
+        message: 'Rechnungsnummer 2027-018 wurde bereits ausgestellt und bleibt gesperrt – sie wird nicht erneut vergeben.',
         path: ['number'],
       },
     ])
   })
 
-  it('warnt beim Löschen einer nicht exportierten Rechnung mit Nummer vor der Lücke', () => {
+  it('warnt beim Löschen einer nicht ausgestellten Rechnung mit Nummer vor der Lücke', () => {
     expect(checkDocumentDeletion(invoice({ number: '2027-018' }), { pattern: P, usedNumbers: used })).toEqual([
       { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.', path: ['number'] },
     ])
@@ -312,28 +328,21 @@ describe('Schwellen, Übergang der Steuerschuld, USt. 0', () => {
 })
 
 describe('Prüfungen der API', () => {
-  it('Status nach Export, exportierte Rechnungen ändern, Exportdatum, Überverrechnung', () => {
-    expect(statusRequiresExportCheck('PAID')).toMatchObject({ code: 'STATUS_REQUIRES_EXPORT', severity: 'error', message: expect.stringContaining('„Bezahlt“') })
-    expect(exportedInvoiceChangeCheck('delete', '2027-018')).toMatchObject({
-      code: 'EXPORTED_INVOICE_DELETE',
+  it('ausgestellte Rechnungen ändern, Ausstellungsdatum', () => {
+    expect(issuedInvoiceChangeCheck('delete', '2027-018')).toMatchObject({
+      code: 'ISSUED_INVOICE_DELETE',
       severity: 'error',
       message: expect.stringContaining('stornieren'),
     })
-    expect(exportedInvoiceChangeCheck('renumber', '2027-018')).toMatchObject({ code: 'EXPORTED_INVOICE_RENUMBER', path: ['number'] })
-    expect(exportDateCheck('2027-03-01', '2027-03-12')).toMatchObject({
-      code: 'DATE_SET_TO_EXPORT_DATE',
+    expect(issuedInvoiceChangeCheck('renumber', '2027-018')).toMatchObject({ code: 'ISSUED_INVOICE_RENUMBER', path: ['number'] })
+    expect(issueDateCheck('2027-03-01', '2027-03-12')).toMatchObject({
+      code: 'DATE_SET_TO_ISSUE_DATE',
       severity: 'info',
-      message: 'Das Rechnungsdatum wurde beim Export vom 01.03.2027 auf den 12.03.2027 (Ausstellungsdatum) gesetzt.',
-    })
-    expect(offerOverbillingCheck({ offerNumber: '2027-001', offerGrossCents: 10_000, invoicedGrossCents: 10_000 })).toBeNull()
-    expect(offerOverbillingCheck({ offerNumber: '2027-001', offerGrossCents: 10_000, invoicedGrossCents: 10_001 })).toMatchObject({
-      code: 'OFFER_OVERBILLED',
-      severity: 'warning',
-      message: expect.stringContaining('Angebot 2027-001'),
+      message: 'Das Rechnungsdatum wurde beim Ausstellen vom 01.03.2027 auf den 12.03.2027 (Ausstellungsdatum) gesetzt.',
     })
   })
 
-  it('meldet bei Umnummerierung einer exportierten Nummer „bleibt gesperrt“ statt „wird frei“', () => {
+  it('meldet bei Umnummerierung einer ausgestellten Nummer „bleibt gesperrt“ statt „wird frei“', () => {
     const used = [{ number: '2027-001' }, { number: '2027-005' }]
     const checks = runChecks(invoice({ number: '2027-006' }), {
       numbers: { pattern: P, usedNumbers: used, change: { previousNumber: '2027-002', previousNumberRetired: true } },

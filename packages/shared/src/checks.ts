@@ -1,6 +1,6 @@
 // Prüfungen (Checks) – Grundsatz „frei bearbeitbar + Prüfungen“: Fast alles bleibt frei bearbeitbar; statt zu
 // blockieren meldet `runChecks` Probleme mit Schweregrad Hinweis (`info`) / Warnung (`warning`) / Fehler (`error`).
-// Speichern scheitert nie an Prüfungen; Fehler verhindern höchstens den Export (siehe `hasErrors`).
+// Speichern scheitert nie an Prüfungen; Fehler verhindern höchstens das Ausstellen (siehe `hasErrors`).
 import { z } from 'zod'
 
 import { calculateDocumentTotals } from './calc.ts'
@@ -24,8 +24,11 @@ export const RECIPIENT_UID_THRESHOLD_CENTS = 1_000_000
  */
 export const SMALL_INVOICE_THRESHOLD_CENTS = 40_000
 
-/** Rechnungsstatus, die erst nach dem Export möglich sind (rechtlich „ausgestellt“). */
-export const INVOICE_STATUSES_REQUIRING_EXPORT: readonly InvoiceStatus[] = ['SENT', 'PAID', 'CANCELLED']
+/**
+ * Rechnungsstatus, die eine ausgestellte Rechnung erwarten lassen. Der Status ist frei setzbar; ohne Ausstellen gibt es
+ * die Warnung `STATUS_NOT_ISSUED`.
+ */
+export const INVOICE_STATUSES_EXPECTING_ISSUE: readonly InvoiceStatus[] = ['SENT', 'PAID']
 
 // Übergang der Steuerschuld: `toTypstData` übergibt `reverseCharge`, das Template druckt den Hinweis unter dem Summenblock.
 
@@ -52,18 +55,16 @@ export const CHECK_CODES = [
   'VAT_ZERO',
   'COMPANY_MISSING',
   'COMPANY_UID_MISSING',
-  /** Rechnungen aus einem Angebot übersteigen dessen Summe (Teilrechnungen). */
-  'OFFER_OVERBILLED',
-  /** Status SENT/PAID/CANCELLED bei einer nicht exportierten Rechnung. */
-  'STATUS_REQUIRES_EXPORT',
-  /** Exportierte Rechnung löschen bzw. umnummerieren: nur mit Bestätigung. */
-  'EXPORTED_INVOICE_DELETE',
-  'EXPORTED_INVOICE_RENUMBER',
-  /** Beim Export wurde das Rechnungsdatum auf das Exportdatum gesetzt. */
-  'DATE_SET_TO_EXPORT_DATE',
+  /** Rechnung ist als versendet/bezahlt markiert, wurde aber noch nicht ausgestellt (Warnung). */
+  'STATUS_NOT_ISSUED',
+  /** Ausgestellte Rechnung löschen bzw. umnummerieren: nur mit Bestätigung. */
+  'ISSUED_INVOICE_DELETE',
+  'ISSUED_INVOICE_RENUMBER',
+  /** Beim Ausstellen wurde das Rechnungsdatum auf das Ausstellungsdatum gesetzt. */
+  'DATE_SET_TO_ISSUE_DATE',
   /** Nummer wird frei (Beleg gelöscht oder Nummer entfernt). */
   'NUMBER_FREED',
-  /** Nummer eines exportierten Belegs bleibt gesperrt (wird nie erneut vergeben). */
+  /** Nummer eines ausgestellten Belegs bleibt gesperrt (wird nie erneut vergeben). */
   'NUMBER_RETIRED',
   // Nummernprüfungen aus `checkNumberChange`
   ...NUMBER_WARNING_CODES,
@@ -83,7 +84,7 @@ export type Check = z.infer<typeof CheckSchema>
 
 export interface CheckContext {
   /**
-   * Firmendaten (Absender). `null` = nicht hinterlegt → Fehler `COMPANY_MISSING` (kein Export möglich).
+   * Firmendaten (Absender). `null` = nicht hinterlegt → Fehler `COMPANY_MISSING` (kein Ausstellen möglich).
    * Fehlt der Schlüssel, werden die Firmendaten nicht geprüft.
    */
   company?: Company | null
@@ -97,7 +98,7 @@ export interface CheckContext {
      * Die Nummer wurde gerade geändert (oder vergeben): bisherige Nummer. Dann gelten alle Hinweise von
      * `checkNumberChange` (inkl. Reihenfolge und frei gewordener Nummer). Ohne Angabe wird die gespeicherte Nummer
      * geprüft (Format, Jahr, Lücke davor, Datumsreihenfolge). `previousNumberRetired`: die bisherige Nummer war
-     * exportiert und bleibt gesperrt (Hinweis `NUMBER_RETIRED` statt „wird frei“).
+     * ausgestellt und bleibt gesperrt (Hinweis `NUMBER_RETIRED` statt „wird frei“).
      */
     change?: { previousNumber: string | null; previousNumberRetired?: boolean }
   }
@@ -126,8 +127,8 @@ export function freedNumberCheck(input: {
   pattern: string
   /** Nummern der anderen Belege desselben Typs. */
   usedNumbers: Iterable<UsedNumberInput>
-  /** Der Beleg wurde bereits exportiert (PDF erzeugt/verschickt). */
-  exported?: boolean
+  /** Der Beleg wurde bereits ausgestellt (endgültiges PDF erzeugt). */
+  issued?: boolean
 }): Check {
   const { type, number } = input
   const label = NUMBER_LABELS[type]
@@ -136,42 +137,34 @@ export function freedNumberCheck(input: {
   if (higher === true) message = `${label} ${number} wird frei – Lücke im Nummernkreis.`
   else if (higher === false) message = `${label} ${number} wird frei und als nächste Nummer erneut vergeben.`
   else message = `${label} ${number} wird frei.`
-  if (input.exported) message += ` Der Beleg wurde bereits exportiert.`
+  if (input.issued) message += ` Der Beleg wurde bereits ausgestellt.`
   return { code: 'NUMBER_FREED', severity: type === 'INVOICE' ? 'warning' : 'info', message, path: ['number'] }
 }
 
-/** Hinweis: Die Nummer eines exportierten Belegs bleibt gesperrt und wird nie erneut vergeben. */
+/** Hinweis: Die Nummer eines ausgestellten Belegs bleibt gesperrt und wird nie erneut vergeben. */
 export function retiredNumberCheck(type: DocumentType, number: string): Check {
   return {
     code: 'NUMBER_RETIRED',
     severity: 'info',
-    message: `${NUMBER_LABELS[type]} ${number} wurde bereits exportiert und bleibt gesperrt – sie wird nicht erneut vergeben.`,
+    message: `${NUMBER_LABELS[type]} ${number} wurde bereits ausgestellt und bleibt gesperrt – sie wird nicht erneut vergeben.`,
     path: ['number'],
   }
 }
 
 /**
- * Prüfungen beim (endgültigen) Löschen eines Belegs: Wird eine Nummer frei? Die Nummer eines exportierten Belegs
+ * Prüfungen beim (endgültigen) Löschen eines Belegs: Wird eine Nummer frei? Die Nummer eines ausgestellten Belegs
  * wird nicht frei (`NUMBER_RETIRED`).
  */
 export function checkDocumentDeletion(
-  document: Pick<Document, 'type' | 'number' | 'exportedAt'>,
+  document: Pick<Document, 'type' | 'number' | 'issuedAt'>,
   context: { pattern: string; usedNumbers: Iterable<UsedNumberInput> },
 ): Check[] {
   if (!document.number) return []
-  if (document.exportedAt !== null) return [retiredNumberCheck(document.type, document.number)]
-  return [
-    freedNumberCheck({
-      type: document.type,
-      number: document.number,
-      pattern: context.pattern,
-      usedNumbers: context.usedNumbers,
-      exported: document.exportedAt !== null,
-    }),
-  ]
+  if (document.issuedAt !== null) return [retiredNumberCheck(document.type, document.number)]
+  return [freedNumberCheck({ type: document.type, number: document.number, pattern: context.pattern, usedNumbers: context.usedNumbers })]
 }
 
-/** Alle Prüfungen eines Belegs. Reihenfolge: Kunde, Leistungszeitraum, Positionen, Summen, Firma, Nummer. */
+/** Alle Prüfungen eines Belegs. Reihenfolge: Kunde, Leistungszeitraum, Status, Positionen, Summen, Firma, Nummer. */
 export function runChecks(document: Document, context: CheckContext = {}): Check[] {
   const checks: Check[] = []
   const add = (code: CheckCode, severity: CheckSeverity, message: string, path?: (string | number)[]) =>
@@ -227,9 +220,20 @@ export function runChecks(document: Document, context: CheckContext = {}): Check
   if (isInvoice && document.servicePeriod === null) {
     add(
       'SERVICE_PERIOD_MISSING',
-      'error',
-      'Das Leistungsdatum bzw. der Leistungszeitraum fehlt (Pflichtangabe auf Rechnungen).',
+      'warning',
+      'Das Leistungsdatum bzw. der Leistungszeitraum fehlt (gehört auf jede Rechnung; ohne Angabe gilt meist das Rechnungsdatum).',
       ['servicePeriod'],
+    )
+  }
+
+  // ---------- Status ----------
+  if (document.type === 'INVOICE' && document.issuedAt === null && INVOICE_STATUSES_EXPECTING_ISSUE.includes(document.status)) {
+    add(
+      'STATUS_NOT_ISSUED',
+      'warning',
+      `Die Rechnung ist als „${INVOICE_STATUS_LABELS[document.status]}“ markiert, wurde aber noch nicht ausgestellt ` +
+        '(kein endgültiges PDF, ggf. keine Rechnungsnummer). Bitte die Rechnung ausstellen.',
+      ['status'],
     )
   }
 
@@ -340,72 +344,37 @@ export function runChecks(document: Document, context: CheckContext = {}): Check
   return checks
 }
 
-// ---------- Prüfungen der API (Statuswechsel, Export, Löschen, Teilrechnungen) ----------
+// ---------- Prüfungen der API (Ausstellen, Löschen, Umnummerieren) ----------
 
 /**
- * Fehler: Rechnungsstatus „Wartet auf Zahlung“, „Bezahlt“ oder „Storniert“ ohne Export. Eine Rechnung gilt erst mit
- * dem Export (Nummer + PDF) als ausgestellt; die API lehnt den Statuswechsel davor ab (422).
- */
-export function statusRequiresExportCheck(status: InvoiceStatus): Check {
-  return {
-    code: 'STATUS_REQUIRES_EXPORT',
-    severity: 'error',
-    message:
-      `Der Status „${INVOICE_STATUS_LABELS[status]}“ ist erst nach dem Export möglich. Bitte die Rechnung exportieren ` +
-      '(vergibt die Rechnungsnummer, erzeugt das PDF und setzt „Wartet auf Zahlung“).',
-    path: ['status'],
-  }
-}
-
-/**
- * Fehler: Eine exportierte Rechnung soll gelöscht bzw. umnummeriert werden. Das ist nur mit ausdrücklicher
+ * Fehler: Eine ausgestellte Rechnung soll gelöscht bzw. umnummeriert werden. Das ist nur mit ausdrücklicher
  * Bestätigung möglich (die bisherige Nummer bleibt gesperrt); rechtlich sauber ist Stornieren + Gutschrift.
  */
-export function exportedInvoiceChangeCheck(action: 'delete' | 'renumber', number: string | null): Check {
+export function issuedInvoiceChangeCheck(action: 'delete' | 'renumber', number: string | null): Check {
   const label = number ? `Die Rechnung ${number}` : 'Die Rechnung'
   const what = action === 'delete' ? 'gelöscht' : 'umnummeriert'
   return {
-    code: action === 'delete' ? 'EXPORTED_INVOICE_DELETE' : 'EXPORTED_INVOICE_RENUMBER',
+    code: action === 'delete' ? 'ISSUED_INVOICE_DELETE' : 'ISSUED_INVOICE_RENUMBER',
     severity: 'error',
     message:
-      `${label} wurde bereits exportiert (ausgestellt) und kann nur mit ausdrücklicher Bestätigung ${what} werden ` +
+      `${label} wurde bereits ausgestellt und kann nur mit ausdrücklicher Bestätigung ${what} werden ` +
       '(`confirm: true`, optional mit Begründung; wird protokolliert, die Nummer bleibt gesperrt). Empfohlen: die Rechnung ' +
       'stornieren (Status „Storniert“) und eine Gutschrift bzw. neue Rechnung ausstellen.',
     path: action === 'delete' ? [] : ['number'],
   }
 }
 
-/** Hinweis: Beim Export wurde das (frühere) Rechnungsdatum auf das Exportdatum gesetzt. */
-export function exportDateCheck(previousDate: string, exportDate: string): Check {
+/** Hinweis: Beim Ausstellen wurde das (frühere) Rechnungsdatum auf das Ausstellungsdatum gesetzt. */
+export function issueDateCheck(previousDate: string, issueDate: string): Check {
   return {
-    code: 'DATE_SET_TO_EXPORT_DATE',
+    code: 'DATE_SET_TO_ISSUE_DATE',
     severity: 'info',
-    message: `Das Rechnungsdatum wurde beim Export vom ${formatDate(previousDate)} auf den ${formatDate(exportDate)} (Ausstellungsdatum) gesetzt.`,
+    message: `Das Rechnungsdatum wurde beim Ausstellen vom ${formatDate(previousDate)} auf den ${formatDate(issueDate)} (Ausstellungsdatum) gesetzt.`,
     path: ['date'],
   }
 }
 
-/**
- * Warnung, wenn die Rechnungen aus einem Angebot (ohne stornierte) zusammen mehr als die Angebotssumme ergeben
- * (Teilrechnungen: Überverrechnung). `null`, wenn nicht.
- */
-export function offerOverbillingCheck(input: {
-  offerNumber: string | null
-  offerGrossCents: number
-  invoicedGrossCents: number
-}): Check | null {
-  if (input.invoicedGrossCents <= input.offerGrossCents) return null
-  const offer = input.offerNumber ? `Angebot ${input.offerNumber}` : 'das Angebot'
-  return {
-    code: 'OFFER_OVERBILLED',
-    severity: 'warning',
-    message:
-      `Die Rechnungen aus ${offer} ergeben ${formatMoney(input.invoicedGrossCents)} brutto – ` +
-      `${formatMoney(input.invoicedGrossCents - input.offerGrossCents)} mehr als die Angebotssumme (${formatMoney(input.offerGrossCents)}).`,
-  }
-}
-
-/** true, wenn eine Prüfung den Export verhindert (Schweregrad `error`). */
+/** true, wenn eine Prüfung das Ausstellen verhindert (Schweregrad `error`). */
 export function hasErrors(checks: readonly Pick<Check, 'severity'>[]): boolean {
   return checks.some((check) => check.severity === 'error')
 }

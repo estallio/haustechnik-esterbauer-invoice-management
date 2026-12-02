@@ -6,8 +6,11 @@ import { createAuth } from '../src/auth.ts'
 import type { Db } from '../src/db/client.ts'
 import { migrationsFolder } from '../src/db/migrate.ts'
 import { schema } from '../src/db/client.ts'
-import type { PdfServiceConfig, ServiceContext } from '../src/services/context.ts'
+import type { FilesConfig, PdfServiceConfig, ServiceContext } from '../src/services/context.ts'
 import { RenderLimiter } from '../src/services/limiter.ts'
+import { MemoryFileStorage } from '../src/services/storage.ts'
+import { createUserAccount } from '../src/users.ts'
+import type { UserRole } from '../src/db/schema/index.ts'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
 
@@ -17,11 +20,11 @@ export const fakePdfFetch = (async () =>
 
 export async function createTestApp(
   overrides: {
-    signUpEnabled?: boolean
     pdfFetch?: typeof fetch
     pdfTimeoutMs?: number
     limiter?: RenderLimiter
     bodyLimits?: { default?: number; import?: number }
+    files?: Partial<FilesConfig>
   } = {},
 ) {
   const client = new PGlite()
@@ -33,7 +36,6 @@ export async function createTestApp(
     BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-123',
     BETTER_AUTH_URL: 'http://localhost:3000',
     WEB_ORIGIN: [TEST_ORIGIN],
-    AUTH_SIGN_UP_ENABLED: overrides.signUpEnabled ?? true,
   })
   const pdf: PdfServiceConfig = {
     url: 'http://pdf.test',
@@ -41,10 +43,12 @@ export async function createTestApp(
     limiter: overrides.limiter ?? new RenderLimiter({ concurrency: 4, maxQueue: 32 }),
     ...(overrides.pdfTimeoutMs ? { timeoutMs: overrides.pdfTimeoutMs } : {}),
   }
-  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf, ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}) })
-  /** Service context without user (services can be called directly in tests), with the (fake) PDF service. */
-  const ctx: ServiceContext = { db, userId: null, pdf }
-  return { app, db, auth, ctx, close: () => client.close() }
+  const storage = new MemoryFileStorage()
+  const files: FilesConfig = { storage, ...overrides.files }
+  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf, files, ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}) })
+  /** Service context without user (services can be called directly in tests), with the (fake) PDF service and storage. */
+  const ctx: ServiceContext = { db, userId: null, pdf, files }
+  return { app, db, auth, ctx, storage, close: () => client.close() }
 }
 
 /** Extracts "name=value" pairs from Set-Cookie headers for reuse as a Cookie header. */
@@ -61,14 +65,19 @@ export const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
+export const TEST_PASSWORD = 'correct-horse-battery'
+
+type TestApp = { app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }; auth: Awaited<ReturnType<typeof createTestApp>>['auth'] }
+
 /**
- * Signs up + in a test user and returns the Cookie header. The first user of an app becomes admin; with
- * `signUpEnabled: true` (default in tests) further users get the role `user`.
+ * Creates a test user like `user:create` (if it doesn't exist yet), signs in and returns the Cookie header. The first
+ * user of an app becomes admin; further users get `role` (default `user`).
  */
-export async function signIn(app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, email = 'test@example.com') {
-  const creds = { email, password: 'correct-horse-battery', name: 'Test' }
-  await app.request('/api/auth/sign-up/email', json(creds))
-  const res = await app.request('/api/auth/sign-in/email', json({ email: creds.email, password: creds.password }))
+export async function signIn(t: TestApp, email = 'test@example.com', role: UserRole = 'user') {
+  await createUserAccount(t.auth, { email, name: 'Test', password: TEST_PASSWORD, role }).catch((error: Error) => {
+    if (!error.message.includes('bereits')) throw error
+  })
+  const res = await t.app.request('/api/auth/sign-in/email', json({ email, password: TEST_PASSWORD }))
   return cookieHeader(res)
 }
 

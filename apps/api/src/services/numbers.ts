@@ -1,5 +1,5 @@
 // Number assignment. Document numbers are reserved in `document_numbers` (one row per type + number, bound to
-// its document; deleting the document frees it). Numbers of exported documents are additionally recorded in
+// its document; deleting the document frees it). Numbers of issued documents are additionally recorded in
 // `issued_numbers` and stay consumed forever (also after deletion or renumbering): they are never reserved for
 // another document and count for the next number. Customer numbers are unique on `customers.customer_number`.
 // All functions must run inside a transaction: they take a per-range advisory lock (serializes assignment) and
@@ -21,7 +21,7 @@ export async function lockNumberRange(tx: Db, type: NumberRangeType): Promise<vo
 
 /**
  * All used numbers of a type (optionally without one document): reserved numbers with document date plus consumed
- * numbers of exported documents (also deleted/renumbered ones; those of `exceptDocumentId` itself are left out).
+ * numbers of issued documents (also deleted/renumbered ones; those of `exceptDocumentId` itself are left out).
  */
 export async function usedNumbers(tx: Db, type: DocumentType, exceptDocumentId?: string): Promise<UsedNumber[]> {
   const reserved = await tx
@@ -54,7 +54,7 @@ async function issuedTo(tx: Db, type: DocumentType, number: string): Promise<{ d
   return row
 }
 
-/** Records the number of an exported document as consumed (idempotent; never deleted). */
+/** Records the number of an issued document as consumed (idempotent; never deleted). */
 export async function recordIssuedNumber(tx: Db, type: DocumentType, number: string, documentId: string): Promise<void> {
   await tx.insert(issuedNumbers).values({ type, number, documentId }).onConflictDoNothing()
 }
@@ -83,7 +83,7 @@ const duplicateError = (type: DocumentType, number: string) =>
 const issuedError = (type: DocumentType, number: string) =>
   new ServiceError(
     'number_conflict',
-    `Die Nummer ${number} wurde bereits für einen anderen (exportierten, inzwischen gelöschten oder umnummerierten) Beleg ausgestellt und wird nicht erneut vergeben.`,
+    `Die Nummer ${number} wurde bereits für einen anderen (ausgestellten, inzwischen gelöschten oder umnummerierten) Beleg ausgestellt und wird nicht erneut vergeben.`,
     { details: { type, number, issued: true } },
   )
 

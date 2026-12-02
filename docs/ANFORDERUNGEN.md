@@ -1,6 +1,12 @@
 # Anforderungen & Features
 
-Gesammelte Anforderungen (Stand 02.12.2026). Technische Entscheidungen und Roadmap: [MODERNISIERUNG.md](MODERNISIERUNG.md).
+Gesammelte Anforderungen (Stand 02.12.2026). Technische Entscheidungen und Roadmap: [MODERNISIERUNG.md](MODERNISIERUNG.md),
+Assistent: [AGENT-KONZEPT.md](AGENT-KONZEPT.md).
+
+**Grundsatz: einfach halten.** Die App wird vorerst von **einem Installateur** genutzt. Gebaut wird nur, was jetzt
+gebraucht wird; Spezialfälle (Teilrechnungen, Reverse Charge, Mehrbenutzer) erst, wenn sie wirklich vorkommen.
+Fast alles bleibt frei bearbeitbar; Probleme werden als **Prüfungen** (Hinweis / Warnung / Fehler) angezeigt statt
+blockiert. Fehler verhindern höchstens das Ausstellen, nie das Speichern.
 
 Design-Entwürfe (privat, claude.ai):
 
@@ -10,88 +16,84 @@ Design-Entwürfe (privat, claude.ai):
 
 ## 1. Belege (Angebote & Rechnungen)
 
-- Angebote und Rechnungen anlegen, bearbeiten, duplizieren, löschen; Rechnung aus Angebot erzeugen.
+- Angebote und Rechnungen anlegen, bearbeiten, duplizieren, löschen (endgültig); Rechnung aus Angebot erzeugen
+  (auch mehrfach möglich, ohne eigene Teilrechnungslogik).
 - Positionen mit Menge, Einheit, Einzelpreis, Gesamt; **Zusatztext** (mehrzeilig) je Position.
 - **Gruppen optional**: Belege mit Gruppen (Gruppensummen, Zusammenfassung) oder als einfache Liste ohne Gruppen.
-- **Alternativpositionen** je Position: werden angezeigt, zählen nicht zur Summe, mit Mehr-/Minderpreis.
-  Beim Umwandeln Angebot → Rechnung wird je Position angegeben, welche Alternative der Kunde gewählt hat (oder die
-  ursprüngliche Position); die gewählte Alternative ersetzt die Position, die Rechnung enthält keine Alternativen.
-- **Rabatte**: auf den ganzen Beleg (vor USt.) und individuell je Position; alle Summen berücksichtigen beide.
-- Variabler USt.-Satz (Standard 20 %).
-- Pflichtangaben für österreichische Rechnungen: fortlaufende Rechnungsnummer (Nummernkreise), Rechnungsdatum,
-  **Leistungsdatum/-zeitraum**, UID des Absenders. **UID des Empfängers** (ohne „UID:“-Präfix unter der Anschrift) nur bei Unternehmen (Kunde als Unternehmen
-  markiert), Pflicht ab 10.000 € brutto – fehlt sie, ist das ein Fehler (blockiert den Export). Kundennummer ist keine Pflichtangabe
-  (wird nur gedruckt, wenn vorhanden).
-- **Reverse Charge** (Übergang der Steuerschuld, § 19 Abs. 1a UStG, Bauleistungen an Unternehmen): Kennzeichen am
-  Beleg → USt. 0, UID des Empfängers Pflicht, Hinweis im PDF.
-- **Exportierte Rechnungen**: Nummer bleibt dauerhaft verbraucht (nie neu vergeben); Umnummerieren/Löschen nur durch
-  Admins mit ausdrücklicher Bestätigung, protokolliert; empfohlen wird Storno/Gutschrift. Das exportierte PDF wird
-  gespeichert. Status „Versendet/Bezahlt“ erst nach Export.
-- **Betreff** optional, wird im PDF als „Betreff: …“ gedruckt, wenn gesetzt.
-- **Projektbezeichnung** optional, nur intern für den Installateur (Suche/Liste), nicht im PDF.
-- Status in Klartext (z. B. In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt, überfällig) – offen: Zahlungserfassung
-  in der App oder aus der Buchhaltung.
-- **Nummern**: Rechnungsnummern werden erst beim **Export** (Abschließen/PDF erzeugen) automatisch aus dem
-  Nummernkreis vergeben – Entwürfe haben keine Nummer, gelöschte Entwürfe hinterlassen keine Lücken. Nummern bleiben
-  nachträglich bearbeitbar; eine vergebene/geänderte Nummer ist für diesen Beleg reserviert und für andere gesperrt.
-- **Teilrechnungen**: Ein Angebot kann mehrfach in Rechnungen umgewandelt werden.
-- **Löschen** ist endgültig (kein Papierkorb/Wiederherstellen).
-- **Kundennummern** werden automatisch aus einem eigenen Nummernkreis vergeben; sie werden nicht auf die Rechnung
-  gedruckt (keine Pflichtangabe).
-- **Grundsatz „frei bearbeitbar + Prüfungen“**: Fast alles bleibt frei bearbeitbar; statt zu blockieren gibt es
-  **Prüfungen (Checks)** mit Schweregrad Hinweis / Warnung / Fehler (z. B. fehlende Pflichtangaben, Nummernlücken,
-  UID bei Firmenkunden über 10.000 €). Fehler verhindern höchstens den Export, nie das Speichern.
-- Rabatte vorerst nur in Prozent (je Position/Alternative und auf den ganzen Beleg).
-- Offen: PDF nach dem Versenden fixieren; Autosave mit Versionen; Zahlungserfassung.
+- **Alternativpositionen** je Position: werden angezeigt, zählen nicht zur Summe, mit Mehr-/Minderpreis. Beim
+  Umwandeln Angebot → Rechnung wird je Position angegeben, welche Alternative der Kunde gewählt hat; sie ersetzt die
+  Position, die Rechnung enthält keine Alternativen.
+- **Rabatte** in Prozent: auf den ganzen Beleg (vor USt.) und je Position/Alternative.
+- Variabler USt.-Satz (Standard 20 %). Alle Beträge werden in ganzen Cent kaufmännisch gerundet (je Position).
+- **Betreff** optional (im PDF „Betreff: …“); **Projektbezeichnung** optional, nur intern.
+- **Rechnung ausstellen** (früher „Export“): erzeugt das endgültige PDF, **fixiert** es (gespeichert als Datei) und
+  vergibt die Rechnungsnummer aus dem Nummernkreis, falls noch keine gesetzt ist. Eine **PDF-Vorschau** ist jederzeit
+  möglich und ist kein Ausstellen.
+- **Nummern**: Angebote bekommen die Nummer beim Anlegen, Rechnungen beim Ausstellen. Nummern bleiben bearbeitbar; eine
+  Nummer gehört genau einem Beleg. Nummern ausgestellter Rechnungen werden nie neu vergeben; Umnummerieren/Löschen
+  ausgestellter Rechnungen nur durch Admins mit Bestätigung (protokolliert).
+- **Status** frei setzbar (In Arbeit, Beim Kunden, Wartet auf Zahlung, Bezahlt …); ist eine Rechnung als versendet
+  oder bezahlt markiert, aber nicht ausgestellt, gibt es eine Warnung.
+- Pflichtangaben für österreichische Rechnungen als Prüfungen: Rechnungsnummer, Rechnungsdatum, UID des Absenders,
+  **Leistungsdatum/-zeitraum optional** (Warnung, wenn er fehlt), **UID des Empfängers** bei Unternehmen ab 10.000 €
+  brutto (Fehler, wenn sie fehlt; gedruckt ohne „UID:“-Präfix). Kundennummer wird nicht gedruckt.
+- Reverse Charge ist technisch vorbereitet, aber ausgeblendet (nur bei Bedarf aktivieren).
+- Offen: Autosave mit Versionen; Zahlungserfassung.
 
 ## 2. PDF / Rechnungslayout
 
 - Typst-Vorlage (Variante I): Firmenkopf, Belegdaten rechts oben, Tabellenkopf mit runden Ecken auf jeder Seite,
-  **Übertrag** am Seitenende/-anfang, kleine Gruppensummen, Alternativen in gestrichelten Kästen ab der
-  Bezeichnungsspalte, Rabattanzeige („−10 % Rabatt“, „statt …“), Zusammenfassung über volle Breite, Summenblock.
-- Funktioniert mit und ohne Gruppen sowie mit alten Belegen ohne Rabattfelder.
-- Gleiches Template im Browser (WASM im Worker), in Tauri (Rust) und am Server (API/MCP).
+  **Übertrag**, kleine Gruppensummen, Alternativen in gestrichelten Kästen ab der Bezeichnungsspalte, Rabattanzeige,
+  Zusammenfassung über volle Breite, Summenblock. Funktioniert mit und ohne Gruppen.
+- Die Vorlage rechnet nicht selbst; sie druckt die Cent-Beträge aus der App-Berechnung.
+- Nach jeder Vorlagenänderung werden **beide** Beispiel-PDFs (mit/ohne Gruppen) erzeugt und geprüft
+  (`apps/pdf/render.sh`).
 - Offen: Exo SemiBold/Bold ergänzen; E-Rechnung (PDF/A, ZUGFeRD/XRechnung); Zahlungs-QR-Code (EPC).
 
-## 3. Kundenstamm
+## 3. Kunden & Dateien
 
-- Kunden als eigene Datensätze (statt Freitext im Beleg): Adressen/Baustellen, Kontakte, UID (VIES-Prüfung),
-  Konditionen, Belegverlauf, Umsatz/offene Posten.
-- Übernahme und Dublettenbereinigung aus Altdaten.
+- Kunden als eigene Datensätze mit automatischer **Kundennummer**, Merkmal „Unternehmen“ + UID, **mehrere Standorte**
+  (Baustellen/Adressen) je Kunde; Belege können einen Standort verwenden.
+- **Dateien** je Kunde und je Beleg ablegen und verwalten (Anhänge, ausgestellte PDFs). Ausgestellte PDFs bleiben
+  zur Aufbewahrung (BAO, 7 Jahre) erhalten, auch wenn der Beleg gelöscht wird.
 
-## 4. Lieferanten & Kataloge
+## 4. Lieferanten, Kataloge & Preise
 
-- Kataloge typischer österreichischer/deutscher Großhändler und Hersteller einbinden: **Datanorm**-Import,
-  Lieferanten-APIs, Webshops (Recherche läuft in eigener Session), aktuelle Preise.
-- Artikelsuche mit Artikelnummer, Lieferant, Einkaufs-/Verkaufspreis, Aufschlagsregeln; Übernahme in den Beleg.
-- Offen: konkrete Lieferanten, Datanorm-Versionen, Aufschlag je Warengruppe oder Lieferant, Kombination mit
-  Kundenrabatten.
+- Kataloge typischer österreichischer/deutscher Großhändler und Hersteller: **Datanorm**-Import, Lieferanten-APIs,
+  Webshops – Planung in eigener Session.
+- Artikelsuche mit Artikelnummer, Lieferant und **Einkaufspreis**; **kundenspezifische Verkaufspreise/Aufschläge**
+  (z. B. EK 10 €, Kunde A 15 €, Kunde B 12 €); Übernahme in den Beleg.
 
-## 5. Assistent / Agent (LLM)
+## 5. Assistent / Agent
 
-- **Chat-Assistent** in der Seitenleiste des Editors: Fragen in normaler Sprache, Antworten mit Begründung,
-  Übernehmen erst auf Klick (Vorschläge erscheinen gestrichelt im Beleg).
-- **Materialsuche**: Agent sucht schnell in Katalogen passende Teile und Artikelnummern
-  (z. B. „Material für Heizkörpertausch, 2 Heizkörper 600 × 1000“) und fügt sie als Gruppe ein (später).
-- **Vorschläge aus alten Belegen**: fehlende Positionen, übliche Preise, ähnliche Angebote.
-- **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht); Agents dürfen standardmäßig nur Entwürfe
-  anlegen.
-- Offen: Anrede „Sie“/„du“; Freitext-Fragen ans LLM vs. rein statistische Vorschläge.
+- **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
+  Aufnahme-Animation) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
+  zum Vergleich), passt die Ansicht an und führt Aktionen aus – Änderungen erst nach Bestätigung.
+- Fähigkeiten:
+  - fehlende/übersprungene Rechnungsnummern finden
+  - Status eines Kunden, offene Rechnungen, Standorte
+  - neues Angebot für einen Kunden aus Vorlagen/früheren Angeboten
+  - Belege ohne Gruppen in Gruppen umwandeln
+  - Positionen, Alternativen und Texte aus anderen Belegen suchen, vorschlagen und übernehmen
+  - Produkte in Katalogen suchen, Einkaufspreis beim Anbieter nennen, Verkaufspreise je Kunde vorschlagen
+  - Rabatt auf den ganzen Beleg setzen
+  - Entwürfe löschen
+- **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln
+  und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern, Ausstellen nur wenn
+  erlaubt).
 
 ## 6. Oberfläche
 
-- shadcn/ui + Tailwind 4, Layout „Variante 4 · Übersichtlich“: Navigation links, Arbeitsfläche Mitte, Kontextbereich
-  rechts (Details, Live-Vorschau, Assistent), kontextabhängige Befehlsleiste, Befehlssuche Strg K.
-- Editor mit Drag & Drop (dnd-kit), Katalogsuche direkt in der Zeile, Live-PDF-Vorschau mit Markierung der Position.
+- shadcn/ui + Tailwind 4, Layout „Variante 4 · Übersichtlich“: Navigation links, Arbeitsfläche Mitte (mit **Tabs** für
+  mehrere Belege/Kunden), Kontextbereich rechts (Details, Live-Vorschau, Assistent), kontextabhängige Befehlsleiste,
+  Befehlssuche Strg K.
+- Editor mit Drag & Drop (dnd-kit), Katalogsuche direkt in der Zeile, Live-PDF-Vorschau.
 - **Keine Pointer-/Hand-Cursor** in der gesamten App.
 - Web-App als Hauptplattform, Desktop-App mit **Tauri 2**.
-- Offen: Fensterrahmen in Tauri, mehrere Belege als Tabs, Löschen mit Rückgängig statt Rückfrage.
 
 ## 7. Plattform & Betrieb
 
-- Login mit **Better Auth**: nur der erste Benutzer registriert sich selbst (Admin), weitere per Befehl
-  (`pnpm --filter @hte/api user:create`); Rollen Admin/Benutzer. **API-Schlüssel für Agents** (MCP/REST) mit
-  eingeschränkten Rechten: nur nie exportierte Entwürfe bearbeiten, keine Nummern, Export nur wenn erlaubt.
-- Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Worker, Backup.
-- Daten zentral am Server; Synchronisation zwischen Browser und Desktop-App über die API; optional Offline-Cache.
-- Regelmäßige Backups. Import des alten JSON-Exports (Electron-App v1.x) ist vorbereitet, aber vorerst zurückgestellt.
+- Login mit **Better Auth**, **keine Registrierung**: Benutzer werden per Befehl angelegt
+  (`pnpm --filter @hte/api user:create`); Rollen Admin/Benutzer.
+- Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Agent-Server, Backup.
+- Regelmäßige Backups. Import der alten Daten (Electron-App v1.x) ist vorbereitet, aber zurückgestellt.

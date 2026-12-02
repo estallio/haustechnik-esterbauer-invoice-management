@@ -7,10 +7,10 @@ export type ServiceErrorCode =
   | 'forbidden'
   | 'rate_limited'
   | 'busy'
-  /** Deleting/renumbering an exported invoice without `confirm: true` (checks explain why). */
+  /** Deleting/renumbering an issued invoice without `confirm: true` (checks explain why). */
   | 'confirmation_required'
-  /** Invoice status SENT/PAID/CANCELLED before the export (check `STATUS_REQUIRES_EXPORT`). */
-  | 'status_requires_export'
+  /** File (or base64 content) larger than allowed. */
+  | 'payload_too_large'
   | 'not_found'
   | 'validation_error'
   | 'number_conflict'
@@ -18,8 +18,8 @@ export type ServiceErrorCode =
   | 'conflict'
   | 'company_not_configured'
   | 'pdf_service_error'
-  /** Export blocked by checks with severity `error` (the checks are attached). */
-  | 'export_blocked'
+  /** Issue blocked by checks with severity `error` (the checks are attached). */
+  | 'issue_blocked'
 
 export interface ValidationIssue {
   path: (string | number)[]
@@ -30,7 +30,7 @@ export class ServiceError extends Error {
   readonly code: ServiceErrorCode
   readonly details: Record<string, unknown> | undefined
   readonly issues: ValidationIssue[] | undefined
-  /** Document checks (e.g. why an export is blocked). */
+  /** Document checks (e.g. why issuing is blocked). */
   readonly checks: Check[] | undefined
 
   constructor(
@@ -49,7 +49,7 @@ export class ServiceError extends Error {
 
 export const notFound = (message: string) => new ServiceError('not_found', message)
 
-export type ErrorStatus = 401 | 403 | 404 | 409 | 422 | 429 | 502 | 503
+export type ErrorStatus = 401 | 403 | 404 | 409 | 413 | 422 | 429 | 502 | 503
 
 export function httpStatusOf(code: ServiceErrorCode): ErrorStatus {
   switch (code) {
@@ -64,10 +64,11 @@ export function httpStatusOf(code: ServiceErrorCode): ErrorStatus {
     case 'conflict':
     case 'confirmation_required':
       return 409
+    case 'payload_too_large':
+      return 413
     case 'validation_error':
     case 'company_not_configured':
-    case 'export_blocked':
-    case 'status_requires_export':
+    case 'issue_blocked':
       return 422
     case 'rate_limited':
       return 429

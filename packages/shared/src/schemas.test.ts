@@ -127,7 +127,7 @@ describe('Schemas', () => {
     const invoice = createEmptyDocument('INVOICE', { id: 'i1', now: '2027-12-31T23:30:00.000Z' })
     expect(invoice).toMatchObject({ id: 'i1', type: 'INVOICE', headline: 'Rechnung', headerText: '', footerText: DEFAULT_INVOICE_FOOTER_TEXT })
     expect(invoice.date).toBe('2028-01-01') // Wien, UTC+1
-    expect(invoice).toMatchObject({ number: null, exportedAt: null })
+    expect(invoice).toMatchObject({ number: null, issuedAt: null })
     const offer = createEmptyDocument('OFFER', { now: '2027-03-12T08:00:00.000Z' })
     expect(offer).toMatchObject({ headerText: DEFAULT_OFFER_HEADER_TEXT, footerText: DEFAULT_OFFER_FOOTER_TEXT })
   })

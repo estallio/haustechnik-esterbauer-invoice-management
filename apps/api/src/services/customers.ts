@@ -1,6 +1,6 @@
 // Customers (basic master data). Documents keep a snapshot of the customer; `customerId` links the record.
 // Customer numbers come from the `CUSTOMER` number range (e.g. `K-{SEQ:4}`), stay editable and are unique.
-// Deleting is permanent; documents keep their snapshot (the link is set to null).
+// Deleting is permanent (with the customer's sites and files); documents keep their snapshot (the link is set to null).
 import { randomId } from '@hte/shared'
 import type { CustomerSnapshot } from '@hte/shared'
 import { and, asc, count, eq, ilike, or } from 'drizzle-orm'
@@ -10,6 +10,7 @@ import { customers } from '../db/schema/index.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
+import { customerFileKeys, removeBlobs } from './files.ts'
 import { forbidAgent } from './permissions.ts'
 import { nextCustomerNumber } from './numbers.ts'
 import { CustomerInputSchema, CustomerListFilterSchema, CustomerUpdateInputSchema } from './schemas.ts'
@@ -83,10 +84,15 @@ export async function customerSnapshot(db: Db, id: string): Promise<CustomerSnap
   return { name: row.name, address: row.address, uid: row.uid, customerNumber: row.customerNumber, isBusiness: row.isBusiness }
 }
 
-/** Throws `not_found` (as validation error for the referencing document) if the customer doesn't exist. */
-export async function assertCustomerExists(db: Db, id: string): Promise<void> {
+/**
+ * Throws if the customer doesn't exist: a validation error (422) for references from documents, `not_found` (404)
+ * with `{ notFound: true }` (sub-resources such as sites).
+ */
+export async function assertCustomerExists(db: Db, id: string, options: { notFound?: boolean } = {}): Promise<void> {
   const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.id, id))
-  if (!row) throw new ServiceError('validation_error', `Kunde ${id} gibt es nicht.`, { details: { customerId: id } })
+  if (row) return
+  if (options.notFound) throw notFound(`Kunde ${id} nicht gefunden.`)
+  throw new ServiceError('validation_error', `Kunde ${id} gibt es nicht.`, { details: { customerId: id } })
 }
 
 /**
@@ -148,10 +154,18 @@ export async function updateCustomer(ctx: ServiceContext, id: string, input: Cus
   }
 }
 
-/** Deletes a customer permanently and returns its last state. Documents keep their customer snapshot. */
+/**
+ * Deletes a customer permanently with its sites and files and returns its last state. Documents keep their customer
+ * and site snapshots.
+ */
 export async function deleteCustomer(ctx: ServiceContext, id: string): Promise<Customer> {
   forbidAgent(ctx, 'Kunden löschen')
-  const [row] = await ctx.db.delete(customers).where(eq(customers.id, id)).returning()
-  if (!row) throw notFound(`Kunde ${id} nicht gefunden.`)
+  const { row, storageKeys } = await ctx.db.transaction(async (tx) => {
+    const storageKeys = await customerFileKeys(tx, id)
+    const [row] = await tx.delete(customers).where(eq(customers.id, id)).returning()
+    if (!row) throw notFound(`Kunde ${id} nicht gefunden.`)
+    return { row, storageKeys }
+  })
+  await removeBlobs(ctx, storageKeys)
   return toCustomer(row)
 }

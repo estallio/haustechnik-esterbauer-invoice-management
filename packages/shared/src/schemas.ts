@@ -162,6 +162,18 @@ export const ServicePeriodSchema = z.discriminatedUnion('kind', [
 ])
 export type ServicePeriod = z.infer<typeof ServicePeriodSchema>
 
+/**
+ * Standort (Baustelle/Adresse) eines Kunden, wie er zum Zeitpunkt des Belegs galt (Momentaufnahme, wie `customer`).
+ * Wird derzeit nicht gedruckt (nur Suche/Listen).
+ */
+export const SiteSnapshotSchema = z.object({
+  /** Bezeichnung, z. B. „Baustelle Leonding“. */
+  name: z.string(),
+  /** Anschrift, mehrzeilig. */
+  address: z.string().default(''),
+})
+export type SiteSnapshot = z.infer<typeof SiteSnapshotSchema>
+
 // ---------- Beleg ----------
 
 const DocumentBaseSchema = z.object({
@@ -169,8 +181,11 @@ const DocumentBaseSchema = z.object({
   /** Belegnummer; `null` bei Entwürfen ohne Nummer. Eindeutigkeit prüft DB/API. */
   number: z.string().min(1).nullable().default(null),
   date: IsoDateSchema,
+  /** Leistungsdatum/-zeitraum; optional (bei Rechnungen meldet eine Warnung, wenn er fehlt). */
   servicePeriod: ServicePeriodSchema.nullable().default(null),
   customer: CustomerSnapshotSchema,
+  /** Standort des Kunden (Momentaufnahme); `null` = keiner. */
+  site: SiteSnapshotSchema.nullable().default(null),
   /** Betreff; für Suche/Listen, im PDF gedruckt, wenn gesetzt. */
   subject: z.string().default(''),
   /** Interne Projektbezeichnung (z. B. „Berger Leonding Bad“); nur für Suche/Listen, nicht im PDF. */
@@ -184,21 +199,25 @@ const DocumentBaseSchema = z.object({
   /** Rabatt auf die Summe der Positionen (vor USt.) in Prozent. */
   discountPercent: DiscountPercentSchema.default(0),
   /**
+   * ERWEITERT / AUSGEBLENDET (nur bei Bedarf in der UI zeigen; Standard `false`, dann ändert sich nichts):
    * Übergang der Steuerschuld (Reverse Charge, § 19 Abs. 1a UStG – Bauleistungen an Unternehmer): Die USt. ist 0
    * (der Empfänger schuldet sie), die UID des Empfängers ist Pflicht, das PDF druckt
    * „Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG“. `vatRate` bleibt gespeichert, zählt aber nicht.
    */
-  reverseCharge: z.boolean().default(false),
+  reverseCharge: z
+    .boolean()
+    .default(false)
+    .describe('Erweitert (ausgeblendet): Übergang der Steuerschuld § 19 Abs. 1a UStG – USt. 0. Standard false; normalerweise weglassen.'),
   items: DocumentItemsSchema.default([]),
   /** Herkunft, z. B. das Angebot, aus dem eine Rechnung erzeugt wurde. */
   sourceDocumentId: IdSchema.nullable().default(null),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   /**
-   * Zeitpunkt des ersten Exports (Abschließen/PDF erzeugen); `null` = noch nicht exportiert. Wird vom System
-   * gesetzt. Löschen ist endgültig – es gibt kein `deletedAt`.
+   * Zeitpunkt des ersten Ausstellens (endgültiges PDF erzeugt und gespeichert, Nummer vergeben); `null` = noch nicht
+   * ausgestellt. Wird vom System gesetzt. Löschen ist endgültig – es gibt kein `deletedAt`.
    */
-  exportedAt: IsoDateTimeSchema.nullable().default(null),
+  issuedAt: IsoDateTimeSchema.nullable().default(null),
 })
 
 export const OfferSchema = DocumentBaseSchema.extend({

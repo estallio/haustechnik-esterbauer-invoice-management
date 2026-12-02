@@ -1,4 +1,4 @@
-// Bounds concurrent PDF renders (export + preview): at most `concurrency` at once, up to `maxQueue` callers wait
+// Bounds concurrent PDF renders (issue + preview): at most `concurrency` at once, up to `maxQueue` callers wait
 // (at most `maxWaitMs`); beyond that the call fails fast with `busy` (HTTP 503) instead of piling up.
 import { ServiceError } from './errors.ts'
 

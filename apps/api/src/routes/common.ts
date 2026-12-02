@@ -13,7 +13,7 @@ export const ErrorSchema = z
     message: z.string(),
     issues: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() })).optional(),
     details: z.record(z.string(), z.unknown()).optional(),
-    /** Document checks, e.g. the errors that block an export (`export_blocked`). */
+    /** Document checks, e.g. the errors that block issuing (`issue_blocked`). */
     checks: z.array(CheckSchema).optional(),
   })
   .meta({ id: 'Error' })
@@ -23,8 +23,8 @@ const errorDescriptions = {
   403: 'Keine Berechtigung (`forbidden`: nur Administratoren bzw. für Agents nicht erlaubt)',
   404: 'Nicht gefunden',
   409: 'Konflikt (Nummer vergeben, Version veraltet, `confirmation_required` mit `checks`)',
-  413: 'Anfrage zu groß (`payload_too_large`)',
-  422: 'Ungültige Eingabe, Status erst nach Export (`status_requires_export`) bzw. Export durch Prüfungen blockiert (`export_blocked` mit `checks`)',
+  413: 'Anfrage bzw. Datei zu groß (`payload_too_large`)',
+  422: 'Ungültige Eingabe bzw. Ausstellen durch Prüfungen blockiert (`issue_blocked` mit `checks`)',
   429: 'Zu viele Anfragen (API-Schlüssel)',
   502: 'PDF-Dienst fehlgeschlagen',
   503: 'PDF-Dienst ausgelastet (`busy`)',
@@ -67,11 +67,18 @@ export const security: Record<string, string[]>[] = [{ cookieAuth: [] }, { apiKe
  */
 export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } = {}): ServiceContext {
   const pdf = c.get('pdf')
+  const files = c.get('files')
   const actor = c.get('actor')
   return {
     db: c.get('db'),
     userId: c.get('user').id,
     actor: options.agent ? { ...actor, kind: 'agent' } : actor,
     ...(pdf ? { pdf } : {}),
+    ...(files ? { files } : {}),
   }
+}
+
+/** `Content-Disposition` with an ASCII fallback and the UTF-8 file name (RFC 6266). */
+export function contentDisposition(disposition: 'inline' | 'attachment', filename: string): string {
+  return `${disposition}; filename="${filename.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`
 }

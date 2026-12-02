@@ -53,7 +53,7 @@ const putRangesRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Nummernkreise ändern (Administratoren; Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; `assignOn`: create | export)',
+  summary: 'Nummernkreise ändern (Administratoren; Platzhalter {YYYY}, {YY}, {SEQ}, {SEQ:n}; `assignOn`: create | issue)',
   request: { body: jsonBody(NumberRangesUpdateSchema) },
   responses: { 200: jsonContent(NumberRangesOutSchema, 'Gespeichert'), ...errorResponses(422) },
 })
@@ -64,7 +64,7 @@ const getAppRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'App-Einstellungen (z. B. ob Agents exportieren dürfen)',
+  summary: 'App-Einstellungen (z. B. ob Agents ausstellen dürfen)',
   responses: { 200: jsonContent(AppSettingsSchema, 'App-Einstellungen') },
 })
 
@@ -74,7 +74,7 @@ const putAppRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'App-Einstellungen ändern (Administratoren), z. B. `agentsMayExport`',
+  summary: 'App-Einstellungen ändern (Administratoren), z. B. `agentsMayIssue`',
   request: { body: jsonBody(AppSettingsUpdateSchema) },
   responses: { 200: jsonContent(AppSettingsSchema, 'Gespeichert'), ...errorResponses(422) },
 })

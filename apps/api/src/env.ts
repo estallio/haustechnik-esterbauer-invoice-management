@@ -45,15 +45,16 @@ const envSchema = z
     RUN_MIGRATIONS: boolish.default(true),
     /** Base URL of the PDF render service (apps/pdf). */
     PDF_SERVICE_URL: z.url().default('http://localhost:3001'),
-    /** Timeout of one PDF render in ms (export and preview). */
+    /** Timeout of one PDF render in ms (issue and preview). */
     PDF_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(20_000),
-    /** PDF renders (export/preview) running at the same time; more are queued briefly, then answered with 503. */
+    /** PDF renders (issue/preview) running at the same time; more are queued briefly, then answered with 503. */
     PDF_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
-    /**
-     * Public e-mail/password sign-up. Default `false`: only the very first account can sign up (it becomes admin);
-     * further accounts are created with `pnpm --filter @hte/api user:create`.
-     */
-    AUTH_SIGN_UP_ENABLED: boolish.default(false),
+    /** Directory of the file storage (uploads, issued PDFs); in Docker a volume (`/data/files`). */
+    FILE_STORAGE_DIR: z.string().min(1).default('./data/files'),
+    /** Largest file (upload) in MB. */
+    FILE_MAX_MB: z.coerce.number().min(1).max(200).default(20),
+    /** Largest file agents may attach (MCP sends it Base64-encoded) in MB. */
+    AGENT_FILE_MAX_MB: z.coerce.number().min(1).max(50).default(5),
   })
   .superRefine((env, ctx) => {
     const hasUrl = env.DATABASE_URL !== undefined

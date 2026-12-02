@@ -9,7 +9,7 @@
 // Alle anderen Zeichen werden wörtlich übernommen, z. B. `R-{YYYY}/{SEQ:4}` → `R-2027/0018`.
 //
 // Zeitpunkt der Vergabe je Belegart (`assignOn`): beim Anlegen (`create`, Standard für Angebote) oder erst beim
-// Export (`export`, Standard für Rechnungen – Entwürfe haben keine Nummer, gelöschte Entwürfe hinterlassen keine
+// Ausstellen (`issue`, Standard für Rechnungen – Entwürfe haben keine Nummer, gelöschte Entwürfe hinterlassen keine
 // Lücken). Kundennummern werden immer beim Anlegen vergeben.
 import { z } from 'zod'
 
@@ -66,18 +66,18 @@ export const NumberPatternSchema = z.string().superRefine((pattern, ctx) => {
 export const NUMBER_RANGE_TYPES = ['OFFER', 'INVOICE', 'CUSTOMER'] as const
 export type NumberRangeType = (typeof NUMBER_RANGE_TYPES)[number]
 
-/** Wann ein Beleg seine Nummer bekommt: beim Anlegen oder erst beim Export. */
-export const NUMBER_ASSIGNMENTS = ['create', 'export'] as const
+/** Wann ein Beleg seine Nummer bekommt: beim Anlegen oder erst beim Ausstellen. */
+export const NUMBER_ASSIGNMENTS = ['create', 'issue'] as const
 export const NumberAssignmentSchema = z.enum(NUMBER_ASSIGNMENTS)
 export type NumberAssignment = z.infer<typeof NumberAssignmentSchema>
 
 export const DEFAULT_NUMBER_PATTERN = '{YYYY}-{SEQ:3}'
 export const DEFAULT_CUSTOMER_NUMBER_PATTERN = 'K-{SEQ:4}'
 
-/** Standard-Zeitpunkt der Nummernvergabe: Angebote beim Anlegen, Rechnungen beim Export. */
+/** Standard-Zeitpunkt der Nummernvergabe: Angebote beim Anlegen, Rechnungen beim Ausstellen. */
 export const DEFAULT_NUMBER_ASSIGNMENT: Readonly<Record<DocumentType, NumberAssignment>> = {
   OFFER: 'create',
-  INVOICE: 'export',
+  INVOICE: 'issue',
 }
 
 const documentRangeSchema = (assignOn: NumberAssignment) =>

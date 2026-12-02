@@ -107,14 +107,14 @@ export async function updateNumberRanges(ctx: ServiceContext, input: NumberRange
 
 // ---------- App settings ----------
 
-const DEFAULT_APP_SETTINGS: AppSettings = { agentsMayExport: false }
+const DEFAULT_APP_SETTINGS: AppSettings = { agentsMayIssue: false }
 
 export async function getAppSettings(ctx: Pick<ServiceContext, 'db'>): Promise<AppSettings> {
   const [row] = await ctx.db.select().from(appSettings).where(eq(appSettings.id, 1))
-  return row ? { agentsMayExport: row.agentsMayExport } : { ...DEFAULT_APP_SETTINGS }
+  return row ? { agentsMayIssue: row.agentsMayIssue } : { ...DEFAULT_APP_SETTINGS }
 }
 
-/** Changes app settings (admins only), e.g. `agentsMayExport`. */
+/** Changes app settings (admins only), e.g. `agentsMayIssue`. */
 export async function updateAppSettings(ctx: ServiceContext, input: AppSettingsUpdate): Promise<AppSettings> {
   requireAdmin(ctx, 'App-Einstellungen ändern')
   const update = parseOrThrow(AppSettingsUpdateSchema, input, 'App-Einstellungen')
@@ -122,7 +122,7 @@ export async function updateAppSettings(ctx: ServiceContext, input: AppSettingsU
   const updatedAt = nowOf(ctx)
   await ctx.db
     .insert(appSettings)
-    .values({ id: 1, agentsMayExport: next.agentsMayExport, updatedAt })
-    .onConflictDoUpdate({ target: appSettings.id, set: { agentsMayExport: next.agentsMayExport, updatedAt } })
+    .values({ id: 1, agentsMayIssue: next.agentsMayIssue, updatedAt })
+    .onConflictDoUpdate({ target: appSettings.id, set: { agentsMayIssue: next.agentsMayIssue, updatedAt } })
   return next
 }

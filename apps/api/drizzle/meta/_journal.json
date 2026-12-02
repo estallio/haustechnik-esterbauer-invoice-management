@@ -50,6 +50,13 @@
       "when": 1796211582036,
       "tag": "0006_audit_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796214034738,
+      "tag": "0007_issue_files_sites",
+      "breakpoints": true
     }
   ]
 }

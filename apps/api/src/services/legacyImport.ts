@@ -2,8 +2,8 @@
 // Documents keep their IDs and numbers; a number that is already taken is reported and the document is
 // imported without number. Documents whose ID already exists are skipped (re-import is idempotent); documents
 // deleted in the old app are always skipped (deleting is permanent).
-// Numbered documents of the old app were issued there: they are imported as exported (`exportedAt` = last change in
-// the old app) and their numbers are recorded as consumed (`issued_numbers`, audit log `import`).
+// Numbered documents of the old app were issued there: they are imported as issued (`issuedAt` = last change in the
+// old app, no stored PDF) and their numbers are recorded as consumed (`issued_numbers`, audit log `import`).
 // `dryRun` runs the same import in a transaction that is rolled back. Admins only.
 import { calculateDocumentTotals, importLegacyDump } from '@hte/shared'
 import { eq } from 'drizzle-orm'
@@ -62,12 +62,7 @@ export async function importLegacyDocuments(ctx: ServiceContext, input: LegacyIm
         })
         let number = document.number
         if (number && !(await tryReserve(tx, document.type, number, document.id))) {
-          let message = `Die Nummer ${number} ist bereits vergeben – Beleg ohne Nummer übernommen.`
-          if (document.type === 'INVOICE' && document.status !== 'DRAFT') {
-            // Without number it is not issued: invoice status SENT/PAID/CANCELLED requires the export.
-            await tx.update(documents).set({ status: 'DRAFT' }).where(eq(documents.id, document.id))
-            message += ' Status „In Arbeit“ (Rechnung ohne Nummer gilt nicht als ausgestellt).'
-          }
+          const message = `Die Nummer ${number} ist bereits vergeben – Beleg ohne Nummer übernommen (nicht ausgestellt).`
           report.numberConflicts.push({ legacyId, id: document.id, type: document.type, number, message })
           warnings.push(message)
           number = null
@@ -76,7 +71,7 @@ export async function importLegacyDocuments(ctx: ServiceContext, input: LegacyIm
           const issued = document.status !== 'DRAFT'
           await tx
             .update(documents)
-            .set({ number, ...(issued ? { exportedAt: new Date(document.updatedAt) } : {}) })
+            .set({ number, ...(issued ? { issuedAt: new Date(document.updatedAt) } : {}) })
             .where(eq(documents.id, document.id))
           if (issued) {
             await recordIssuedNumber(tx, document.type, number, document.id)

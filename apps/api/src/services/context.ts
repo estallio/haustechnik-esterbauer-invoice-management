@@ -1,11 +1,13 @@
 import type { Db } from '../db/client.ts'
 import type { UserRole } from '../db/schema/index.ts'
 import type { RenderLimiter } from './limiter.ts'
+import type { FileStorage } from './storage.ts'
 
 /**
  * Who performs an action:
  * - `user`: a person signed in with a session (cookie / bearer session token),
- * - `agent`: MCP tools (always) and REST requests with an API key – may only work on drafts (see `permissions.ts`),
+ * - `agent`: MCP tools (always) and REST requests with an API key – may only work on drafts that were never issued
+ *   (see `permissions.ts`),
  * - `system`: internal calls (CLI, tests) – no restrictions.
  */
 export interface Actor {
@@ -26,6 +28,16 @@ export interface ServiceContext {
   now?: () => Date
   /** PDF render service (apps/pdf). */
   pdf?: PdfServiceConfig
+  /** File storage (uploads, issued PDFs). */
+  files?: FilesConfig
+}
+
+export interface FilesConfig {
+  storage: FileStorage
+  /** Largest file in bytes (default 20 MB). */
+  maxBytes?: number
+  /** Largest file agents (MCP, API keys) may attach, in bytes (default 5 MB; MCP sends it Base64-encoded). */
+  agentMaxBytes?: number
 }
 
 export interface PdfServiceConfig {

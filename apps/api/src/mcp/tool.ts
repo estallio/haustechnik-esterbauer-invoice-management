@@ -29,6 +29,8 @@ export interface ToolConfig<I extends z.ZodObject, O extends z.ZodObject> {
   output: O
   /** Read-only tools never change data. Default: false. */
   readOnly?: boolean
+  /** Deletes data permanently (MCP hint for clients to confirm). Default: false. */
+  destructive?: boolean
 }
 
 /** German text of an error, incl. the machine-readable code, useful details (e.g. current version) and checks. */
@@ -60,7 +62,7 @@ export function defineTool<I extends z.ZodObject, O extends z.ZodObject>(
       // Fresh objects: schemas with `.meta({ id })` (OpenAPI components) would be emitted as `$ref` without `type: object`.
       inputSchema: z.object(config.input.shape),
       outputSchema: z.object(config.output.shape),
-      annotations: { readOnlyHint: config.readOnly ?? false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: config.readOnly ?? false, destructiveHint: config.destructive ?? false, openWorldHint: false },
     },
     (async (args: z.output<I>): Promise<CallToolResult> => {
       try {

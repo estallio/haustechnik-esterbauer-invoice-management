@@ -3,7 +3,7 @@ import type { Check } from '@hte/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
-import { auditLog, documentExports, documentNumbers, documents, issuedNumbers } from '../src/db/schema/index.ts'
+import { auditLog, documentNumbers, documents, files, issuedNumbers } from '../src/db/schema/index.ts'
 import {
   ServiceError,
   convertOffer,
@@ -11,15 +11,18 @@ import {
   createDocument,
   deleteDocument,
   duplicateDocument,
-  exportDocument,
+  issueDocument,
   getDocument,
   getDocumentChecks,
   getDocumentResult,
+  getFileInfo,
   listDocuments,
+  listFiles,
   toDomainDocument,
   updateCompanySettings,
   updateDocument,
   updateNumberRanges,
+  uploadFile,
 } from '../src/services/index.ts'
 import type { DocumentCreateInput } from '../src/services/index.ts'
 import { sampleOfferInput, sampleTotals } from './fixtures.ts'
@@ -39,7 +42,7 @@ async function expectServiceError(promise: Promise<unknown>, code: string) {
 
 const codes = (checks: Check[]) => checks.map((check) => check.code)
 
-/** Complete invoice (no checks), exportable once the company settings exist. */
+/** Complete invoice (no checks), issuable once the company settings exist. */
 const invoice = (overrides: Partial<Extract<DocumentCreateInput, { type: 'INVOICE' }>> = {}): DocumentCreateInput => ({
   type: 'INVOICE',
   date: '2027-03-01',
@@ -53,7 +56,7 @@ async function reservations(t: T, documentId: string) {
   return (await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, documentId))).map((r) => r.number)
 }
 
-describe('numbers: offers on create, invoices at export', () => {
+describe('numbers: offers on create, invoices when issued', () => {
   let t: T
   beforeAll(async () => {
     t = await createTestApp()
@@ -67,47 +70,56 @@ describe('numbers: offers on create, invoices at export', () => {
     const nextYear = await createDocument(t.ctx, { type: 'OFFER', date: '2028-01-02' })
     expect([a.document.number, b.document.number, nextYear.document.number]).toEqual(['2027-001', '2027-002', '2028-001'])
     expect(await reservations(t, a.document.id)).toEqual(['2027-001'])
-    expect(a.document).toMatchObject({ status: 'DRAFT', statusLabel: 'In Arbeit', version: 1, headline: 'Angebot', exportedAt: null })
+    expect(a.document).toMatchObject({ status: 'DRAFT', statusLabel: 'In Arbeit', version: 1, headline: 'Angebot', issuedAt: null })
     expect(a.document.headerText).toBe(DEFAULT_OFFER_HEADER_TEXT)
 
     const draft = await createDocument(t.ctx, invoice())
-    expect(draft.document).toMatchObject({ number: null, status: 'DRAFT', headline: 'Rechnung', exportedAt: null })
+    expect(draft.document).toMatchObject({ number: null, status: 'DRAFT', headline: 'Rechnung', issuedAt: null })
     expect(draft.document.footerText).toContain('Vielen Dank')
     expect(draft.checks).toEqual([])
-    expect(draft.invoicing).toBeNull()
     expect(await reservations(t, draft.document.id)).toEqual([])
   })
 
-  it('exports: assigns the next number, sets SENT and the export time, returns the PDF', async () => {
+  it('issues: assigns the next number, sets SENT and the issue time, freezes the PDF as file', async () => {
     const { document } = await createDocument(t.ctx, invoice())
-    const exported = await exportDocument(t.ctx, document.id, { version: 1 })
-    // Version: +1 for the number (committed before rendering), +1 for the export itself.
+    const exported = await issueDocument(t.ctx, document.id, { version: 1 })
+    // Version: +1 for the number (committed before rendering), +1 for issuing itself.
     expect(exported.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 3 })
-    expect(exported.document.exportedAt).not.toBeNull()
+    expect(exported.document.issuedAt).not.toBeNull()
     expect(exported.checks).toEqual([])
     expect(exported.pdf.filename).toBe('Rechnung_2027-001.pdf')
     expect(new TextDecoder().decode(exported.pdf.pdf.subarray(0, 5))).toBe('%PDF-')
+    expect(exported.file).toMatchObject({
+      kind: 'issued_pdf',
+      documentId: document.id,
+      customerId: null,
+      filename: 'Rechnung_2027-001.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: exported.pdf.pdf.length,
+      downloadPath: `/api/files/${exported.file.id}/content`,
+    })
+    expect(t.storage.blobs.size).toBe(1)
     expect(await reservations(t, document.id)).toEqual(['2027-001'])
 
-    // Re-export: same number, nothing changes (first export time stays), the new PDF is stored.
-    const again = await exportDocument(t.ctx, document.id)
-    expect(again.document).toMatchObject({ number: '2027-001', version: 3, exportedAt: exported.document.exportedAt })
-    await expectServiceError(exportDocument(t.ctx, document.id, { version: 1 }), 'version_conflict')
+    // Issue again: same number, nothing changes (first issue time stays), another frozen PDF is stored.
+    const again = await issueDocument(t.ctx, document.id)
+    expect(again.document).toMatchObject({ number: '2027-001', version: 3, issuedAt: exported.document.issuedAt })
+    await expectServiceError(issueDocument(t.ctx, document.id, { version: 1 }), 'version_conflict')
     expect(await t.db.select().from(issuedNumbers).where(eq(issuedNumbers.documentId, document.id))).toEqual([
       expect.objectContaining({ type: 'INVOICE', number: '2027-001' }),
     ])
     const log = await t.db.select().from(auditLog).where(eq(auditLog.documentId, document.id))
-    expect(log.map((entry) => [entry.action, entry.number, entry.details?.firstExport])).toEqual([
-      ['export', '2027-001', true],
-      ['export', '2027-001', false],
+    expect(log.map((entry) => [entry.action, entry.number, entry.details?.firstIssue])).toEqual([
+      ['issue', '2027-001', true],
+      ['issue', '2027-001', false],
     ])
-    expect(await t.db.select({ id: documentExports.id }).from(documentExports).where(eq(documentExports.documentId, document.id))).toHaveLength(2)
+    expect(await t.db.select({ id: files.id }).from(files).where(and(eq(files.documentId, document.id), eq(files.kind, 'issued_pdf')))).toHaveLength(2)
   })
 
   it('assigns unique, gapless numbers for concurrent exports (also of the same document)', async () => {
     const drafts = await Promise.all(Array.from({ length: 6 }, () => createDocument(t.ctx, invoice({ date: '2029-05-01' }))))
     const ids = drafts.map((d) => d.document.id)
-    const results = await Promise.all([...ids, ids[0]!, ids[1]!].map((id) => exportDocument(t.ctx, id)))
+    const results = await Promise.all([...ids, ids[0]!, ids[1]!].map((id) => issueDocument(t.ctx, id)))
     const byId = new Map(results.map((r) => [r.document.id, r.document.number]))
     expect([...byId.values()].sort()).toEqual(['2029-001', '2029-002', '2029-003', '2029-004', '2029-005', '2029-006'])
     expect(results.filter((r) => r.document.id === ids[0]).map((r) => r.document.number)).toEqual([byId.get(ids[0]!), byId.get(ids[0]!)])
@@ -125,13 +137,13 @@ describe('numbers: offers on create, invoices at export', () => {
     ])
     expect(await reservations(t, draft.document.id)).toEqual(['2027-010'])
     // Export keeps the manual number.
-    expect((await exportDocument(t.ctx, draft.document.id)).document.number).toBe('2027-010')
+    expect((await issueDocument(t.ctx, draft.document.id)).document.number).toBe('2027-010')
     // The next export continues after it.
     const next = await createDocument(t.ctx, invoice({ date: '2027-03-06' }))
-    expect((await exportDocument(t.ctx, next.document.id)).document.number).toBe('2027-011')
+    expect((await issueDocument(t.ctx, next.document.id)).document.number).toBe('2027-011')
     // Renumber an exported invoice afterwards: only with confirmation (error check otherwise); the old number stays consumed.
     const unconfirmed = await expectServiceError(updateDocument(t.ctx, next.document.id, { version: 3, number: '2027-002' }), 'confirmation_required')
-    expect(codes(unconfirmed.checks ?? [])).toEqual(['EXPORTED_INVOICE_RENUMBER'])
+    expect(codes(unconfirmed.checks ?? [])).toEqual(['ISSUED_INVOICE_RENUMBER'])
     expect(unconfirmed.checks?.[0]).toMatchObject({ severity: 'error', message: expect.stringContaining('stornieren') })
     const renumbered = await updateDocument(t.ctx, next.document.id, { version: 3, number: '2027-002', confirm: true, reason: 'Tippfehler' })
     expect(renumbered.document.number).toBe('2027-002')
@@ -141,7 +153,7 @@ describe('numbers: offers on create, invoices at export', () => {
     expect((await getDocumentResult(t.ctx, next.document.id)).checks).toEqual([])
     // 2027-011 is never reissued: the next export continues with 2027-012; nobody else may take 2027-011.
     const after = await createDocument(t.ctx, invoice({ date: '2027-03-07' }))
-    expect((await exportDocument(t.ctx, after.document.id)).document.number).toBe('2027-012')
+    expect((await issueDocument(t.ctx, after.document.id)).document.number).toBe('2027-012')
     const taken = await expectServiceError(createDocument(t.ctx, invoice({ number: '2027-011' })), 'number_conflict')
     expect(taken.message).toContain('nicht erneut vergeben')
     const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, next.document.id), eq(auditLog.action, 'renumber')))
@@ -151,7 +163,7 @@ describe('numbers: offers on create, invoices at export', () => {
   it('rejects a number taken by another document (409 via REST), also at create', async () => {
     await expectServiceError(createDocument(t.ctx, invoice({ number: '2027-001' })), 'number_conflict')
     const doc = await createDocument(t.ctx, invoice({ date: '2027-04-01' }))
-    const cookie = await signIn(t.app)
+    const cookie = await signIn(t)
     const res = await api(t.app, cookie)('PATCH', `/api/documents/${doc.document.id}`, { version: 1, number: '2027-010' })
     expect(res.status).toBe(409)
     expect(await res.json()).toMatchObject({ error: 'number_conflict', message: expect.stringContaining('2027-010') })
@@ -163,7 +175,7 @@ describe('numbers: offers on create, invoices at export', () => {
   it('removing a number of a draft frees it; the number of an exported invoice stays consumed', async () => {
     const doc = await createDocument(t.ctx, invoice({ date: '2031-02-01', number: '2031-001' }))
     const second = await createDocument(t.ctx, invoice({ date: '2031-02-02' }))
-    await exportDocument(t.ctx, second.document.id) // 2031-002
+    await issueDocument(t.ctx, second.document.id) // 2031-002
     const cleared = await updateDocument(t.ctx, doc.document.id, { version: 1, number: null })
     expect(cleared.document.number).toBeNull()
     expect(cleared.checks).toEqual([
@@ -175,25 +187,25 @@ describe('numbers: offers on create, invoices at export', () => {
     const removed = await updateDocument(t.ctx, second.document.id, { version: 3, number: null, confirm: true })
     expect(codes(removed.checks)).toEqual(['NUMBER_RETIRED'])
     const third = await createDocument(t.ctx, invoice({ date: '2031-02-03' }))
-    expect((await exportDocument(t.ctx, third.document.id)).document.number).toBe('2031-003')
+    expect((await issueDocument(t.ctx, third.document.id)).document.number).toBe('2031-003')
   })
 
   it('follows the per-type setting assignOn', async () => {
-    await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'create' }, OFFER: { assignOn: 'export' } })
+    await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'create' }, OFFER: { assignOn: 'issue' } })
     try {
       const inv = await createDocument(t.ctx, invoice({ date: '2032-01-10' }))
       expect(inv.document.number).toBe('2032-001')
       const offer = await createDocument(t.ctx, { ...sampleOfferInput(), date: '2032-01-10' })
       expect(offer.document.number).toBeNull()
-      const exported = await exportDocument(t.ctx, offer.document.id)
+      const exported = await issueDocument(t.ctx, offer.document.id)
       expect(exported.document).toMatchObject({ number: '2032-001', status: 'SENT', statusLabel: 'Beim Kunden' })
     } finally {
-      await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'export' }, OFFER: { assignOn: 'create' } })
+      await updateNumberRanges(t.ctx, { INVOICE: { assignOn: 'issue' }, OFFER: { assignOn: 'create' } })
     }
   })
 })
 
-describe('export blocking and rollback', () => {
+describe('issue blocking and rollback', () => {
   let pdfDown = false
   let t: T
   beforeAll(async () => {
@@ -205,57 +217,90 @@ describe('export blocking and rollback', () => {
   afterAll(() => t.close())
 
   it('is blocked by errors (422 with checks) and uses no number', async () => {
-    const { document } = await createDocument(t.ctx, invoice({ servicePeriod: null }))
+    const { document } = await createDocument(t.ctx, invoice({ items: [] }))
     // Saving works despite errors.
-    expect(codes((await getDocumentResult(t.ctx, document.id)).checks)).toEqual(['SERVICE_PERIOD_MISSING', 'COMPANY_MISSING'])
-    const blocked = await expectServiceError(exportDocument(t.ctx, document.id), 'export_blocked')
-    expect(blocked.message).toContain('Leistungsdatum')
-    expect(codes(blocked.checks ?? [])).toEqual(['SERVICE_PERIOD_MISSING', 'COMPANY_MISSING'])
+    expect(codes((await getDocumentResult(t.ctx, document.id)).checks)).toEqual(['NO_POSITIONS', 'COMPANY_MISSING'])
+    const blocked = await expectServiceError(issueDocument(t.ctx, document.id), 'issue_blocked')
+    expect(blocked.message).toContain('Ausstellen nicht möglich (2 Fehler)')
+    expect(codes(blocked.checks ?? [])).toEqual(['NO_POSITIONS', 'COMPANY_MISSING'])
 
-    const call = api(t.app, await signIn(t.app))
-    const res = await call('POST', `/api/documents/${document.id}/export`)
+    const call = api(t.app, await signIn(t))
+    const res = await call('POST', `/api/documents/${document.id}/issue`)
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({
-      error: 'export_blocked',
-      checks: [expect.objectContaining({ code: 'SERVICE_PERIOD_MISSING', severity: 'error' }), expect.objectContaining({ code: 'COMPANY_MISSING' })],
+      error: 'issue_blocked',
+      checks: [expect.objectContaining({ code: 'NO_POSITIONS', severity: 'error' }), expect.objectContaining({ code: 'COMPANY_MISSING' })],
     })
-    const checks = (await (await call('GET', `/api/documents/${document.id}/checks`)).json()) as { exportable: boolean; checks: Check[] }
-    expect(checks.exportable).toBe(false)
+    const checks = (await (await call('GET', `/api/documents/${document.id}/checks`)).json()) as { issuable: boolean; checks: Check[] }
+    expect(checks.issuable).toBe(false)
 
     await updateCompanySettings(t.ctx, company)
-    const fixed = await updateDocument(t.ctx, document.id, { version: 1, servicePeriod: { kind: 'TEXT', text: 'KW 9/2027' } })
+    const fixed = await updateDocument(t.ctx, document.id, {
+      version: 1,
+      items: [{ type: 'POSITION', title: 'Montage', quantity: 1, unit: 'HOURS', unitPriceCents: 6500 }],
+    })
     expect(fixed.checks).toEqual([])
-    expect(await getDocumentChecks(t.ctx, document.id)).toEqual({ checks: [], exportable: true })
+    expect(await getDocumentChecks(t.ctx, document.id)).toEqual({ checks: [], issuable: true })
     expect((await getDocument(t.ctx, document.id)).number).toBeNull()
 
-    // Warnings and infos don't block.
-    const warned = await createDocument(t.ctx, invoice({ items: [{ type: 'POSITION', title: 'Gratis', quantity: 1, unit: 'PIECES', unitPriceCents: 0 }] }))
-    expect(codes(warned.checks)).toEqual(['TOTAL_ZERO'])
-    expect((await exportDocument(t.ctx, warned.document.id)).document.number).toBe('2027-001')
+    // Warnings and infos don't block – e.g. a missing service period (optional) or a total of 0.
+    const warned = await createDocument(
+      t.ctx,
+      invoice({ servicePeriod: null, items: [{ type: 'POSITION', title: 'Gratis', quantity: 1, unit: 'PIECES', unitPriceCents: 0 }] }),
+    )
+    expect(warned.checks.map((check) => [check.code, check.severity])).toEqual([
+      ['SERVICE_PERIOD_MISSING', 'warning'],
+      ['TOTAL_ZERO', 'info'],
+    ])
+    expect((await issueDocument(t.ctx, warned.document.id)).document.number).toBe('2027-001')
   })
 
   it('rolls back number and status when the PDF service fails', async () => {
     const { document } = await createDocument(t.ctx, invoice({ date: '2027-06-01' }))
     pdfDown = true
     try {
-      await expectServiceError(exportDocument(t.ctx, document.id), 'pdf_service_error')
+      await expectServiceError(issueDocument(t.ctx, document.id), 'pdf_service_error')
     } finally {
       pdfDown = false
     }
-    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', exportedAt: null, version: 1 })
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', issuedAt: null, version: 1 })
     expect(await reservations(t, document.id)).toEqual([])
-    expect((await exportDocument(t.ctx, document.id)).document.number).toBe('2027-002')
+    expect(await t.db.select().from(files).where(eq(files.documentId, document.id))).toEqual([])
+    expect((await issueDocument(t.ctx, document.id)).document.number).toBe('2027-002')
   })
 
-  it('exports via REST with the PDF as Base64', async () => {
+  it('issues via REST; the issued PDF is frozen, a preview is always possible and never issues', async () => {
     const { document } = await createDocument(t.ctx, invoice({ date: '2027-07-01' }))
-    const res = await api(t.app, await signIn(t.app))('POST', `/api/documents/${document.id}/export`, { version: 1 })
+    const call = api(t.app, await signIn(t))
+    // Before issuing: no issued PDF (404 pointing to the preview), but a preview of the draft.
+    const none = await call('GET', `/api/documents/${document.id}/pdf`)
+    expect(none.status).toBe(404)
+    expect(await none.json()).toMatchObject({ error: 'not_found', message: expect.stringContaining('preview.pdf') })
+    const draftPreview = await call('GET', `/api/documents/${document.id}/preview.pdf`)
+    expect(draftPreview.status).toBe(200)
+    expect(draftPreview.headers.get('content-type')).toBe('application/pdf')
+    expect(draftPreview.headers.get('content-disposition')).toContain('Rechnung_Entwurf_Vorschau.pdf')
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', issuedAt: null, version: 1 })
+
+    const res = await call('POST', `/api/documents/${document.id}/issue`, { version: 1 })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { document: { number: string; status: string }; checks: unknown[]; pdf: Record<string, unknown> }
+    const body = (await res.json()) as { document: { number: string; status: string }; checks: unknown[]; file: { id: string; kind: string; downloadPath: string } }
     expect(body.document).toMatchObject({ number: '2027-003', status: 'SENT' })
     expect(body.checks).toEqual([])
-    expect(body.pdf).toMatchObject({ filename: 'Rechnung_2027-003.pdf', mimeType: 'application/pdf', downloadPath: `/api/documents/${document.id}/pdf` })
-    expect(Buffer.from(body.pdf.base64 as string, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
+    expect(body.file).toMatchObject({ kind: 'issued_pdf', filename: 'Rechnung_2027-003.pdf' })
+    expect(body).not.toHaveProperty('pdf')
+
+    const issued = await call('GET', `/api/documents/${document.id}/pdf?download=true`)
+    expect(issued.status).toBe(200)
+    expect(issued.headers.get('content-disposition')).toBe(`attachment; filename="Rechnung_2027-003.pdf"; filename*=UTF-8''Rechnung_2027-003.pdf`)
+    expect(Buffer.from(await issued.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-')
+    const asFile = await call('GET', body.file.downloadPath)
+    expect(asFile.status).toBe(200)
+    expect(asFile.headers.get('content-type')).toBe('application/pdf')
+    // Preview of an issued invoice: allowed, marked as preview, changes nothing.
+    const preview = await call('GET', `/api/documents/${document.id}/preview.pdf`)
+    expect(preview.headers.get('content-disposition')).toContain('Rechnung_2027-003_Vorschau.pdf')
+    expect((await getDocument(t.ctx, document.id)).version).toBe(3)
   })
 })
 
@@ -275,24 +320,24 @@ describe('delete (permanent)', () => {
     expect(await t.db.select().from(documents).where(eq(documents.id, draft.document.id))).toEqual([])
     await expectServiceError(deleteDocument(t.ctx, draft.document.id), 'not_found')
 
-    // The highest number of a never exported draft is assigned again after deleting it.
+    // The highest number of a never issued draft is assigned again after deleting it.
     const numbered = await createDocument(t.ctx, invoice({ number: '2027-001' }))
     const freed = await deleteDocument(t.ctx, numbered.document.id)
     expect(freed.checks).toEqual([
       { code: 'NUMBER_FREED', severity: 'warning', message: 'Rechnungsnummer 2027-001 wird frei und als nächste Nummer erneut vergeben.', path: ['number'] },
     ])
 
-    // Exported invoice: deleting needs confirmation; its number stays consumed (tombstone) and is never reissued.
+    // Issued invoice: deleting needs confirmation; its number stays consumed (tombstone) and is never reissued.
     const first = await createDocument(t.ctx, invoice())
-    await exportDocument(t.ctx, first.document.id) // 2027-001
+    await issueDocument(t.ctx, first.document.id) // 2027-001
     const unconfirmed = await expectServiceError(deleteDocument(t.ctx, first.document.id), 'confirmation_required')
-    expect(unconfirmed.checks).toEqual([expect.objectContaining({ code: 'EXPORTED_INVOICE_DELETE', severity: 'error' })])
+    expect(unconfirmed.checks).toEqual([expect.objectContaining({ code: 'ISSUED_INVOICE_DELETE', severity: 'error' })])
     const removed = await deleteDocument(t.ctx, first.document.id, { confirm: true, reason: 'Doppelt erfasst' })
     expect(removed.checks).toEqual([
       {
         code: 'NUMBER_RETIRED',
         severity: 'info',
-        message: 'Rechnungsnummer 2027-001 wurde bereits exportiert und bleibt gesperrt – sie wird nicht erneut vergeben.',
+        message: 'Rechnungsnummer 2027-001 wurde bereits ausgestellt und bleibt gesperrt – sie wird nicht erneut vergeben.',
         path: ['number'],
       },
     ])
@@ -301,7 +346,7 @@ describe('delete (permanent)', () => {
       expect.objectContaining({ type: 'INVOICE', documentId: null }),
     ])
     const again = await createDocument(t.ctx, invoice())
-    expect((await exportDocument(t.ctx, again.document.id)).document.number).toBe('2027-002')
+    expect((await issueDocument(t.ctx, again.document.id)).document.number).toBe('2027-002')
     await expectServiceError(updateDocument(t.ctx, again.document.id, { version: 3, number: '2027-001', confirm: true }), 'number_conflict')
     // Audit log keeps a snapshot of the deleted invoice; it is append-only.
     const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, first.document.id), eq(auditLog.action, 'delete')))
@@ -309,24 +354,40 @@ describe('delete (permanent)', () => {
     expect((entry?.details as { document: { id: string } }).document.id).toBe(first.document.id)
     await expect(t.db.update(auditLog).set({ reason: 'x' }).where(eq(auditLog.id, entry!.id))).rejects.toThrow()
     await expect(t.db.delete(auditLog)).rejects.toThrow()
+    // The issued PDF is kept (retention) and still readable by ID – but no listing shows it.
+    const [kept] = await t.db.select().from(files).where(eq(files.documentId, first.document.id))
+    expect(kept).toMatchObject({ kind: 'issued_pdf' })
+    expect(t.storage.blobs.has(kept!.storageKey)).toBe(true)
+    await expectServiceError(listFiles(t.ctx, { documentId: first.document.id }), 'not_found')
+    expect((await getFileInfo(t.ctx, kept!.id)).documentId).toBe(first.document.id)
   })
 
-  it('deletes an exported invoice via REST only with confirm=true and as admin', async () => {
+  it('deletes the uploads of a document with it', async () => {
+    const draft = await createDocument(t.ctx, invoice())
+    const upload = await uploadFile(t.ctx, { documentId: draft.document.id }, { filename: 'Foto.png', contentType: 'image/png', data: new Uint8Array([1, 2, 3]) })
+    const row = (await t.db.select().from(files).where(eq(files.id, upload.id)))[0]!
+    expect(t.storage.blobs.has(row.storageKey)).toBe(true)
+    await deleteDocument(t.ctx, draft.document.id)
+    expect(await t.db.select().from(files).where(eq(files.id, upload.id))).toEqual([])
+    expect(t.storage.blobs.has(row.storageKey)).toBe(false)
+  })
+
+  it('deletes an issued invoice via REST only with confirm=true and as admin', async () => {
     const a = await createDocument(t.ctx, invoice({ date: '2027-03-02' }))
     const b = await createDocument(t.ctx, invoice({ date: '2027-03-03' }))
-    await exportDocument(t.ctx, a.document.id) // 2027-003
-    await exportDocument(t.ctx, b.document.id) // 2027-004
-    const call = api(t.app, await signIn(t.app)) // first user: admin
+    await issueDocument(t.ctx, a.document.id) // 2027-003
+    await issueDocument(t.ctx, b.document.id) // 2027-004
+    const call = api(t.app, await signIn(t)) // first user: admin
     const stale = await call('DELETE', `/api/documents/${a.document.id}?version=1`)
     expect(stale.status).toBe(409)
     const unconfirmed = await call('DELETE', `/api/documents/${a.document.id}?version=3`)
     expect(unconfirmed.status).toBe(409)
     expect(await unconfirmed.json()).toMatchObject({
       error: 'confirmation_required',
-      checks: [{ code: 'EXPORTED_INVOICE_DELETE', severity: 'error', message: expect.stringContaining('Gutschrift') }],
+      checks: [{ code: 'ISSUED_INVOICE_DELETE', severity: 'error', message: expect.stringContaining('Gutschrift') }],
     })
     // A user without admin role may not, even with confirmation.
-    const plain = api(t.app, await signIn(t.app, 'user@example.com'))
+    const plain = api(t.app, await signIn(t, 'user@example.com'))
     const denied = await plain('DELETE', `/api/documents/${a.document.id}?version=3&confirm=true`)
     expect(denied.status).toBe(403)
     expect(await denied.json()).toMatchObject({ error: 'forbidden' })
@@ -476,7 +537,7 @@ describe('updates, totals, checks, locking', () => {
     const { document } = await createDocument(t.ctx, { ...sampleOfferInput(), status: 'SENT', projectName: 'Berger Bad' })
     const copy = await duplicateDocument(t.ctx, document.id, { date: '2027-06-01' })
     expect(copy.document.id).not.toBe(document.id)
-    expect(copy.document).toMatchObject({ status: 'DRAFT', date: '2027-06-01', projectName: 'Berger Bad', totals: sampleTotals, exportedAt: null })
+    expect(copy.document).toMatchObject({ status: 'DRAFT', date: '2027-06-01', projectName: 'Berger Bad', totals: sampleTotals, issuedAt: null })
     expect(copy.document.number).not.toBeNull()
     expect(copy.document.number).not.toBe(document.number)
     expect(copy.document.items.map((i) => i.title)).toEqual(document.items.map((i) => i.title))
@@ -486,7 +547,7 @@ describe('updates, totals, checks, locking', () => {
   })
 })
 
-describe('convert offer → invoice (partial invoices)', () => {
+describe('convert offer → invoice', () => {
   let t: T
   beforeAll(async () => {
     t = await createTestApp()
@@ -508,45 +569,22 @@ describe('convert offer → invoice (partial invoices)', () => {
     expect(inv.totals.grossCents).toBe(expected.grossCents)
     expect(inv.totals.grossCents).not.toBe(sampleTotals.grossCents)
     expect(result.offer).toMatchObject({ status: 'INVOICED', statusLabel: 'Verrechnet', version: 2 })
-    // Service period „KW 16–18/2027“ taken from the offer; the chosen alternatives cost more than the offer total.
-    expect(codes(result.checks)).toEqual(['COMPANY_MISSING', 'OFFER_OVERBILLED'])
+    // Service period „KW 16–18/2027“ taken from the offer.
+    expect(codes(result.checks)).toEqual(['COMPANY_MISSING'])
+    expect(result).not.toHaveProperty('invoicing')
     await expectServiceError(convertOffer(t.ctx, inv.id), 'validation_error')
   })
 
-  it('converts an offer several times and lists its invoices with the amount invoiced', async () => {
+  it('converts an offer several times – each time simply a new invoice, nothing is blocked or summed up', async () => {
     const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
     const first = await convertOffer(t.ctx, offer.id, { date: '2027-04-01' })
     expect(first.offer.version).toBe(2)
-    // Partial invoice: keep only the first group.
-    const firstItems = first.invoice.items.slice(0, 4).map(({ id: _id, ...item }) => item)
-    await updateDocument(t.ctx, first.invoice.id, { version: 1, items: firstItems as never })
     const second = await convertOffer(t.ctx, offer.id, { date: '2027-05-01' })
     expect(second.offer).toMatchObject({ status: 'INVOICED', version: 2 }) // unchanged after the first conversion
-    expect(second.invoicing.invoices.map((i) => i.id)).toEqual([first.invoice.id, second.invoice.id])
-    const firstGross = (await getDocument(t.ctx, first.invoice.id)).totals.grossCents
-    expect(second.invoicing).toMatchObject({
-      invoicedGrossCents: firstGross + sampleTotals.grossCents,
-      offerGrossCents: sampleTotals.grossCents,
-      remainingGrossCents: -firstGross,
-    })
-
-    // Over-billing: both invoices together exceed the offer total → warning on the offer and its invoices.
-    const overbilled = await getDocumentResult(t.ctx, offer.id)
-    expect(overbilled.checks.find((check) => check.code === 'OFFER_OVERBILLED')).toMatchObject({
-      severity: 'warning',
-      message: expect.stringContaining(`Die Rechnungen aus Angebot ${offer.number} ergeben`),
-    })
-    expect(codes((await getDocumentResult(t.ctx, first.invoice.id)).checks)).toContain('OFFER_OVERBILLED')
-
-    // Cancelled invoices don't count (cancelling requires the export).
-    await expectServiceError(updateDocument(t.ctx, second.invoice.id, { version: 1, status: 'CANCELLED' }), 'status_requires_export')
-    await updateCompanySettings(t.ctx, company)
-    const exported = await exportDocument(t.ctx, second.invoice.id)
-    await updateDocument(t.ctx, second.invoice.id, { version: exported.document.version, status: 'CANCELLED' })
+    expect(second.invoice.id).not.toBe(first.invoice.id)
+    expect([first.invoice.sourceDocumentId, second.invoice.sourceDocumentId]).toEqual([offer.id, offer.id])
     const result = await getDocumentResult(t.ctx, offer.id)
-    expect(result.invoicing).toMatchObject({ invoicedGrossCents: firstGross, remainingGrossCents: sampleTotals.grossCents - firstGross })
-    expect(result.invoicing?.invoices.map((i) => i.statusLabel)).toEqual(['In Arbeit', 'Storniert'])
-    expect(codes(result.checks)).not.toContain('OFFER_OVERBILLED')
+    expect(Object.keys(result).sort()).toEqual(['checks', 'document'])
   })
 
   it('uses the default invoice intro unless the offer has its own header text', async () => {
@@ -569,17 +607,16 @@ describe('convert offer → invoice (partial invoices)', () => {
 
   it('converts via REST, twice', async () => {
     const { document: offer } = await createDocument(t.ctx, sampleOfferInput())
-    const call = api(t.app, await signIn(t.app))
+    const call = api(t.app, await signIn(t))
     const res = await call('POST', `/api/documents/${offer.id}/convert`, { selection: { p21: 'p21b' }, date: '2027-05-03' })
     expect(res.status).toBe(201)
-    const body = (await res.json()) as { invoice: { number: string | null; type: string }; offer: { status: string }; invoicing: { invoices: unknown[] } }
+    const body = (await res.json()) as { invoice: { id: string; number: string | null; type: string }; offer: { status: string } }
     expect(body.invoice).toMatchObject({ type: 'INVOICE', number: null })
     expect(body.offer.status).toBe('INVOICED')
     const again = await call('POST', `/api/documents/${offer.id}/convert`)
     expect(again.status).toBe(201)
-    expect(((await again.json()) as typeof body).invoicing.invoices).toHaveLength(2)
-    const got = (await (await call('GET', `/api/documents/${offer.id}`)).json()) as { invoicing: { invoices: unknown[] }; checks: unknown[] }
-    expect(got.invoicing.invoices).toHaveLength(2)
+    expect(((await again.json()) as typeof body).invoice.id).not.toBe(body.invoice.id)
+    expect((await listDocuments(t.ctx, { type: 'INVOICE' })).items.filter((doc) => doc.sourceDocumentId === offer.id)).toHaveLength(2)
   })
 })
 
@@ -602,7 +639,7 @@ describe('list filters', () => {
     const result = await listDocuments(t.ctx)
     expect(result.total).toBe(3)
     expect(result.items.map((d) => d.date)).toEqual(['2027-03-12', '2027-02-20', '2027-01-15'])
-    expect(result.items[0]).toMatchObject({ type: 'OFFER', statusLabel: 'In Arbeit', projectName: 'Berger Leonding Bad', totals: sampleTotals, exportedAt: null })
+    expect(result.items[0]).toMatchObject({ type: 'OFFER', statusLabel: 'In Arbeit', projectName: 'Berger Leonding Bad', totals: sampleTotals, issuedAt: null })
     expect(result.items[0]).not.toHaveProperty('items')
     expect(await subjects({})).not.toContain('Gelöscht')
   })
@@ -634,7 +671,7 @@ describe('list filters', () => {
   })
 
   it('validates query parameters via REST', async () => {
-    const call = api(t.app, await signIn(t.app))
+    const call = api(t.app, await signIn(t))
     const ok = await call('GET', '/api/documents?type=INVOICE&netMinCents=13000&limit=1')
     expect(ok.status).toBe(200)
     expect(await ok.json()).toMatchObject({ total: 2, limit: 1 })
@@ -658,6 +695,51 @@ describe('migrations', () => {
       expect(row?.customer).not.toHaveProperty('customerId')
     } finally {
       await t.close()
+    }
+  })
+
+  it('0007 renames export to issue (columns, settings) and refuses to drop stored export PDFs', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { PGlite } = await import('@electric-sql/pglite')
+    const migrations = ['0000_auth_init.sql', '0001_domain.sql', '0002_customer_number_rename.sql', '0003_hard_delete.sql', '0004_export_numbering.sql', '0005_security_numbers_audit.sql', '0006_audit_append_only.sql']
+    const setup = async () => {
+      const client = new PGlite()
+      for (const file of migrations) {
+        const text = readFileSync(new URL(`../drizzle/${file}`, import.meta.url), 'utf8')
+        for (const statement of text.split('--> statement-breakpoint')) await client.exec(statement)
+      }
+      await client.exec(`
+        insert into documents (id, type, number, status, date, customer, vat_rate, exported_at) values
+          ('inv', 'INVOICE', '2027-001', 'SENT', '2027-01-02', '{"name":"x"}', 20, '2027-01-02T10:00:00Z');
+        insert into number_ranges (type, pattern, assign_on) values ('INVOICE', 'R-{SEQ}', 'export'), ('OFFER', '{YYYY}-{SEQ:3}', 'create');
+        insert into app_settings (id, agents_may_export) values (1, true);
+      `)
+      return client
+    }
+    const migrate = async (client: Awaited<ReturnType<typeof setup>>) => {
+      const text = readFileSync(new URL('../drizzle/0007_issue_files_sites.sql', import.meta.url), 'utf8')
+      for (const statement of text.split('--> statement-breakpoint')) await client.exec(statement)
+    }
+    const client = await setup()
+    try {
+      await migrate(client)
+      expect((await client.query('select id, issued_at is not null as issued, site, site_id from documents')).rows).toEqual([
+        { id: 'inv', issued: true, site: null, site_id: null },
+      ])
+      expect((await client.query('select type, assign_on from number_ranges order by type')).rows).toEqual([
+        { type: 'INVOICE', assign_on: 'issue' },
+        { type: 'OFFER', assign_on: 'create' },
+      ])
+      expect((await client.query('select agents_may_issue from app_settings')).rows).toEqual([{ agents_may_issue: true }])
+    } finally {
+      await client.close()
+    }
+    const withPdf = await setup()
+    try {
+      await withPdf.exec(`insert into document_exports (id, document_id, filename, pdf, size_bytes, sha256) values ('e1', 'inv', 'R.pdf', '\\x25504446', 4, 'x')`)
+      await expect(migrate(withPdf)).rejects.toThrow(/document_exports contains PDFs/)
+    } finally {
+      await withPdf.close()
     }
   })
 

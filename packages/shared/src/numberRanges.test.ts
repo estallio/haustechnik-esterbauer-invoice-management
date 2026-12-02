@@ -44,14 +44,14 @@ describe('Nummernmuster', () => {
     expect(NumberRangesSchema.safeParse({ OFFER: { pattern: 'x' }, INVOICE: { pattern: P }, CUSTOMER: { pattern: P } }).success).toBe(false)
   })
 
-  it('vergibt Angebotsnummern standardmäßig beim Anlegen, Rechnungsnummern beim Export, Kunden mit K-{SEQ:4}', () => {
+  it('vergibt Angebotsnummern standardmäßig beim Anlegen, Rechnungsnummern beim Ausstellen, Kunden mit K-{SEQ:4}', () => {
     expect(DEFAULT_NUMBER_RANGES).toEqual({
       OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
-      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'export' },
+      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'issue' },
       CUSTOMER: { pattern: 'K-{SEQ:4}' },
     })
     const parsed = NumberRangesSchema.parse({ OFFER: { pattern: P }, INVOICE: { pattern: P }, CUSTOMER: { pattern: 'K-{SEQ:4}' } })
-    expect([parsed.OFFER.assignOn, parsed.INVOICE.assignOn]).toEqual(['create', 'export'])
+    expect([parsed.OFFER.assignOn, parsed.INVOICE.assignOn]).toEqual(['create', 'issue'])
     expect(NumberRangesSchema.safeParse({ ...DEFAULT_NUMBER_RANGES, INVOICE: { pattern: P, assignOn: 'later' } }).success).toBe(false)
     expect(nextDocumentNumber('K-{SEQ:4}', ['K-0007', 'X-9999', null], '2027-01-01')).toBe('K-0008')
   })

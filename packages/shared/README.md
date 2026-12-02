@@ -13,15 +13,17 @@ pnpm --filter @hte/shared typecheck
 ## Modell (`schemas.ts`)
 
 - **Beleg** (`DocumentSchema`): diskriminierte Union aus `OfferSchema` (`type: 'OFFER'`) und `InvoiceSchema`
-  (`type: 'INVOICE'`). Felder: `id`, `number` (`null` bei Entwürfen), `date`, `servicePeriod`, `validUntil` (nur
-  Angebote), `customer`, `subject` (Betreff; im PDF, wenn gesetzt), `projectName` (interne Projektbezeichnung, nur
+  (`type: 'INVOICE'`). Felder: `id`, `number` (`null` bei Entwürfen), `date`, `servicePeriod` (optional), `validUntil`
+  (nur Angebote), `customer`, `site` (Standort, Momentaufnahme `{ name, address }` oder `null`), `subject` (Betreff; im PDF, wenn gesetzt), `projectName` (interne Projektbezeichnung, nur
   Suche/Listen, nicht im PDF), `headline`, `headerText`, `footerText`,
-  `vatRate` (Standard 20), `discountPercent` (Belegrabatt, Standard 0), `reverseCharge` (Übergang der
-  Steuerschuld, § 19 Abs. 1a UStG – Bauleistungen an Unternehmer; Standard `false`), `items`, `status`, `sourceDocumentId`
-  (z. B. Angebot einer Rechnung), `createdAt`, `updatedAt`, `exportedAt` (erster Export, vom System gesetzt).
+  `vatRate` (Standard 20), `discountPercent` (Belegrabatt, Standard 0), `reverseCharge` (**erweitert/ausgeblendet**:
+  Übergang der Steuerschuld, § 19 Abs. 1a UStG – Bauleistungen an Unternehmer; Standard `false`, dann ändert sich
+  nichts), `items`, `status`, `sourceDocumentId` (z. B. Angebot einer Rechnung), `createdAt`, `updatedAt`, `issuedAt`
+  (erstes Ausstellen – endgültiges PDF fixiert –, vom System gesetzt).
   Löschen ist endgültig – es gibt kein `deletedAt`.
 - **Status**: Angebot `DRAFT | SENT | ACCEPTED | REJECTED | INVOICED`, Rechnung `DRAFT | SENT | PAID | CANCELLED`.
-  Klartexte in `OFFER_STATUS_LABELS` / `INVOICE_STATUS_LABELS` (z. B. „Beim Kunden“, „Wartet auf Zahlung“).
+  Klartexte in `OFFER_STATUS_LABELS` / `INVOICE_STATUS_LABELS` (z. B. „Beim Kunden“, „Wartet auf Zahlung“). Status sind
+  frei setzbar; eine als versendet/bezahlt markierte, nicht ausgestellte Rechnung meldet `STATUS_NOT_ISSUED`.
 - **Elemente** (`items`): flache Liste aus Gruppen (`GROUP`) und Positionen (`POSITION`) wie in der alten App –
   eine Gruppe gilt bis zur nächsten. Gruppen sind optional; gibt es welche, soll das erste Element eine Gruppe sein
   (Prüfung `GROUP_NOT_FIRST`, kein Schemafehler). IDs sind innerhalb eines Belegs eindeutig (inkl. Alternativen).
@@ -30,9 +32,9 @@ pnpm --filter @hte/shared typecheck
   werden angezeigt, zählen aber nicht zur Summe.
 - **Kunde** (`customer`): Momentaufnahme `{ name, address, uid, customerNumber, isBusiness }` – kein Verweis auf einen Kundenstamm.
   `customerNumber` ist die im Belegkopf angezeigte Kundennummer (z. B. `K-0412`); das PDF-Template liest sie als `customerId`.
-- **Leistungszeitraum** (`servicePeriod`): `{ kind: 'DATE', date }`, `{ kind: 'RANGE', from, to }` oder
-  `{ kind: 'TEXT', text }` (z. B. „KW 16–18/2027“), oder `null`. Strukturiert, damit Rechnungen ein prüfbares
-  Leistungsdatum haben können; Freitext bleibt für Fälle wie Kalenderwochen möglich.
+- **Leistungszeitraum** (`servicePeriod`, optional): `{ kind: 'DATE', date }`, `{ kind: 'RANGE', from, to }` oder
+  `{ kind: 'TEXT', text }` (z. B. „KW 16–18/2027“), oder `null` (bei Rechnungen nur eine Warnung).
+- **Standort** (`site`): Momentaufnahme eines Kundenstandorts (Baustelle/Adresse) wie `customer`; derzeit nicht im PDF.
 - **Einheiten** (`units.ts`): `HOURS, LITRES, PIECES, METERS, UNIT, TOTAL, FLAT_RATE, SET` mit deutschen Texten
   inkl. Einzahl (`unitText('HOURS', 1)` → „Stunde“).
 - **Formate**: Kalenderdaten `YYYY-MM-DD`, Zeitstempel ISO 8601 mit Zeitzone. Beträge **in Cent** (Ganzzahl,
@@ -71,7 +73,7 @@ Positionen. Alternativen heißen A, B, C …
 
 Je ein Nummernkreis für Angebote, Rechnungen und Kunden (`DEFAULT_NUMBER_RANGES`): Belege `{YYYY}-{SEQ:3}` →
 `2027-018`, Kunden `K-{SEQ:4}` → `K-0412`. Bei Belegen legt `assignOn` fest, wann die Nummer vergeben wird:
-`create` (beim Anlegen, Standard für Angebote) oder `export` (beim Export, Standard für Rechnungen – Entwürfe haben
+`create` (beim Anlegen, Standard für Angebote) oder `issue` (beim Ausstellen, Standard für Rechnungen – Entwürfe haben
 keine Nummer). Platzhalter: `{YYYY}`, `{YY}`, `{SEQ}`, `{SEQ:n}` (mind. n Stellen); mit Jahr im Muster beginnt die
 Zählung jährlich bei 1. Die nächste Nummer ist die höchste vergebene laufende Nummer des Jahres + 1 – manuell
 vergebene höhere Nummern zählen also mit.
@@ -86,9 +88,18 @@ sagt, ob eine frei werdende Nummer eine Lücke hinterlässt.
 `convertOfferToInvoice(offer, { [positionId]: alternativeId | null })`: Die gewählte Alternative ersetzt ihre
 Position (mit eigenem Preis, Text und Rabatt), sonst bleibt die Position. Die Rechnung hat keine Alternativen,
 ist ein Entwurf ohne Nummer, bekommt neue IDs, Überschrift „Angebot“ → „Rechnung“ (falls unverändert) und den
-Rechnungs-Fußtext der alten App. Belegrabatt, USt., Kunde, Leistungszeitraum werden übernommen.
-Ein Angebot kann mehrfach umgewandelt werden (Teilrechnungen); den Angebotsstatus auf `INVOICED` zu setzen und die
-Rechnungen eines Angebots aufzulisten ist Sache des Aufrufers (API).
+Rechnungs-Fußtext der alten App. Belegrabatt, USt., Kunde, Standort, Leistungszeitraum werden übernommen.
+Ein Angebot kann mehrfach umgewandelt werden (jeweils eine weitere Rechnung, keine Teilrechnungslogik); den
+Angebotsstatus auf `INVOICED` zu setzen ist Sache des Aufrufers (API).
+
+## Elemente umbauen und übernehmen (`items.ts`)
+
+- `groupItems(items, { groups?, defaultTitle? })`: Beleg ohne Gruppen → mit Gruppen. `groups` = `[{ title, positionIds }]`;
+  ohne Angabe eine Gruppe mit allen Positionen, nicht zugeordnete Positionen in `defaultTitle` („Allgemein“). Positionen
+  behalten IDs und Reihenfolge; Gruppen stehen an der Stelle ihrer ersten Position. Fehler bei vorhandenen Gruppen,
+  fehlenden Positionen oder falscher Zuordnung.
+- `copyItems(source, { itemIds?, includeAlternatives? })`: kopiert Gruppen (samt Positionen), Positionen und
+  Alternativen (werden zu Positionen) mit neuen IDs, in der Reihenfolge von `itemIds` (ohne Angabe: alles).
 
 ## Altdaten (`legacy.ts`)
 
@@ -107,7 +118,7 @@ Rechnungen eines Angebots aufzulisten ist Sache des Aufrufers (API).
 
 Grundsatz „frei bearbeitbar + Prüfungen“: `runChecks(document, context)` liefert `{ code, severity, message, path? }`
 mit `severity` `info` (Hinweis) / `warning` (Warnung) / `error` (Fehler) und deutscher `message`. Speichern scheitert
-nie an Prüfungen; `hasErrors(checks)` = Export nicht möglich. `context`: `company` (`null` = fehlt), `numbers`
+nie an Prüfungen; `hasErrors(checks)` = Ausstellen nicht möglich. `context`: `company` (`null` = fehlt), `numbers`
 (`pattern`, `usedNumbers` der anderen Belege, optional `change: { previousNumber }` nach einer Nummernänderung).
 
 | Code                                         | Schweregrad                                              |
@@ -117,7 +128,8 @@ nie an Prüfungen; `hasErrors(checks)` = Export nicht möglich. `context`: `comp
 | `RECIPIENT_UID_MISSING`                      | Fehler (Rechnung > 10.000,00 € brutto an Unternehmen)    |
 | `REVERSE_CHARGE_UID_MISSING`                 | Fehler bei Rechnungen, Warnung bei Angeboten (`reverseCharge` ohne UID des Empfängers) |
 | `VAT_ZERO`                                   | Warnung (0 % USt. ohne Übergang der Steuerschuld)        |
-| `SERVICE_PERIOD_MISSING`                     | Fehler (nur Rechnungen)                                  |
+| `SERVICE_PERIOD_MISSING`                     | Warnung (nur Rechnungen; Leistungszeitraum ist optional) |
+| `STATUS_NOT_ISSUED`                          | Warnung (Rechnung „Wartet auf Zahlung“/„Bezahlt“, aber nicht ausgestellt) |
 | `NO_POSITIONS`                               | Fehler                                                   |
 | `GROUP_NOT_FIRST`                            | Warnung                                                  |
 | `EMPTY_GROUP`, `TOTAL_ZERO`                  | Hinweis                                                  |
@@ -126,7 +138,7 @@ nie an Prüfungen; `hasErrors(checks)` = Export nicht möglich. `context`: `comp
 | `COMPANY_MISSING`, `COMPANY_UID_MISSING`     | Fehler (Firmendaten fehlen / UID des Absenders bei Rechnungen; UID bei Kleinbetragsrechnungen nur Warnung) |
 | Nummer (`checkNumberChange`)                 | `DUPLICATE`/`EMPTY` Fehler, sonst Warnung (Rechnung) bzw. Hinweis (Angebot) |
 | `NUMBER_FREED`                               | Warnung (Rechnung) bzw. Hinweis (Angebot)                |
-| `NUMBER_RETIRED`                             | Hinweis: exportierte Nummer bleibt gesperrt (Löschen/Umnummerieren) |
+| `NUMBER_RETIRED`                             | Hinweis: ausgestellte Nummer bleibt gesperrt (Löschen/Umnummerieren) |
 
 Schwellen: **Kleinbetragsrechnung** (§ 11 Abs. 6 UStG) bis einschließlich 400,00 € brutto (`SMALL_INVOICE_THRESHOLD_CENTS`;
 nicht bei Übergang der Steuerschuld): Name/Anschrift des Empfängers und UID des Absenders sind dann nur Warnungen.
@@ -134,24 +146,18 @@ nicht bei Übergang der Steuerschuld): Name/Anschrift des Empfängers und UID de
 jeweils als Betrag (auch für Gutschriften).
 
 Ohne `change` wird die gespeicherte Nummer geprüft (ohne `OUT_OF_SEQUENCE`/`PREVIOUS_NUMBER_FREED`); mit
-`change.previousNumberRetired` (exportierte Nummer) kommt `NUMBER_RETIRED` statt „wird frei“.
+`change.previousNumberRetired` (ausgestellte Nummer) kommt `NUMBER_RETIRED` statt „wird frei“.
 `checkDocumentDeletion(document, { pattern, usedNumbers })` meldet beim Löschen die frei werdende Nummer, z. B.
-„Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.“, bei exportierten Belegen `NUMBER_RETIRED`.
+„Rechnungsnummer 2027-018 wird frei – Lücke im Nummernkreis.“, bei ausgestellten Belegen `NUMBER_RETIRED`.
 
 Prüfungen, die die API außerhalb von `runChecks` erzeugt (Funktionen hier, damit Texte und Codes an einer Stelle
-liegen): `statusRequiresExportCheck` (`STATUS_REQUIRES_EXPORT`, Fehler: Rechnungsstatus `SENT`/`PAID`/`CANCELLED`
-erst nach dem Export), `exportedInvoiceChangeCheck` (`EXPORTED_INVOICE_DELETE`/`EXPORTED_INVOICE_RENUMBER`, Fehler
-ohne Bestätigung; Empfehlung Storno + Gutschrift), `exportDateCheck` (`DATE_SET_TO_EXPORT_DATE`, Hinweis),
-`offerOverbillingCheck` (`OFFER_OVERBILLED`, Warnung: Rechnungen aus einem Angebot übersteigen dessen Summe).
+liegen): `issuedInvoiceChangeCheck` (`ISSUED_INVOICE_DELETE`/`ISSUED_INVOICE_RENUMBER`, Fehler ohne Bestätigung;
+Empfehlung Storno + Gutschrift), `issueDateCheck` (`DATE_SET_TO_ISSUE_DATE`, Hinweis).
 
 ## PDF (`typst.ts`)
-
-> **TODO (Übergang der Steuerschuld):** `reverseCharge` wird noch nicht gedruckt. `toTypstData` muss den Hinweis
-> „Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG“ (und USt. 0 / `effectiveVatRate`) übergeben, das Template
-> `apps/pdf/templates/invoice-v2.typ` ihn unter dem Summenblock ausgeben. Die Summen kommen bereits mit USt. 0 aus
-> `calculateDocumentTotals`. Siehe TODO in `checks.ts`.
 
 `toTypstData(document, company)` liefert `{ data, company }` – genau die beiden Eingaben des Templates
 `apps/pdf/templates/invoice-v2.typ` (Format wie `sample-v2.json` / `company.example.json`; auch der Request-Body
 des PDF-Dienstes, siehe `TypstInputSchema`). Euro als Zahl, Datum als `TT.MM.JJJJ`, Positionsnummern abgeleitet;
-leere optionale Felder und Rabatte von 0 entfallen. Das Template rechnet die Summen selbst – nach denselben Regeln.
+leere optionale Felder und Rabatte von 0 entfallen; bei `reverseCharge` gehen `reverseCharge: true` und USt. 0 mit, das
+Template druckt den Hinweis „Übergang der Steuerschuld gemäß § 19 Abs. 1a UStG“. Das Template rechnet die Summen selbst – nach denselben Regeln.

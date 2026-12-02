@@ -22,6 +22,8 @@ COPY packages/shared packages/shared
 COPY apps/api apps/api
 
 ENV NODE_ENV=production
+# File storage (volume `files-data`): owned by `node`, so a fresh named volume is writable.
+RUN mkdir -p /data/files && chown node:node /data/files
 WORKDIR /repo/apps/api
 USER node
 EXPOSE 3000

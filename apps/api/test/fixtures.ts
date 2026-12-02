@@ -6,7 +6,7 @@ import type { DocumentCreateInput } from '../src/services/schemas.ts'
 export function sampleOfferInput(): Extract<DocumentCreateInput, { type: 'OFFER' }> {
   const doc = documentFromSample(sampleV2)
   if (doc.type !== 'OFFER') throw new Error('sample-v2 is an offer')
-  const { id: _id, number: _n, createdAt: _c, updatedAt: _u, exportedAt: _e, sourceDocumentId: _s, ...input } = doc
+  const { id: _id, number: _n, createdAt: _c, updatedAt: _u, issuedAt: _e, sourceDocumentId: _s, ...input } = doc
   return input
 }
 

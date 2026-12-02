@@ -1,8 +1,20 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { requireSession } from '../middleware/require-session.ts'
+import { customerOverview } from '../services/analysis.ts'
 import { createCustomer, deleteCustomer, getCustomer, listCustomers, updateCustomer } from '../services/customers.ts'
-import { CustomerInputSchema, CustomerListResultSchema, CustomerSchema, CustomerUpdateInputSchema } from '../services/schemas.ts'
+import {
+  CustomerInputSchema,
+  CustomerListResultSchema,
+  CustomerOverviewSchema,
+  CustomerSchema,
+  CustomerUpdateInputSchema,
+  SiteInputSchema,
+  SiteListSchema,
+  SiteSchema,
+  SiteUpdateInputSchema,
+} from '../services/schemas.ts'
+import { createSite, deleteSite, listSites, updateSite } from '../services/sites.ts'
 import type { AppEnv } from '../types.ts'
 import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
@@ -65,9 +77,68 @@ const deleteRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Kunde endgültig löschen (Belege behalten ihre Kundendaten)',
+  summary: 'Kunde endgültig löschen (mit Standorten und Dateien; Belege behalten ihre Kundendaten)',
   request: { params: IdParamSchema },
   responses: { 200: jsonContent(CustomerSchema, 'Gelöscht'), ...errorResponses(404) },
+})
+
+const overviewRoute = createRoute({
+  method: 'get',
+  path: '/api/customers/{id}/overview',
+  tags,
+  security,
+  middleware,
+  summary: 'Kundenübersicht: Belege je Status, offene Rechnungen, Summen, Standorte, letzte Aktivität',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(CustomerOverviewSchema, 'Übersicht'), ...errorResponses(404) },
+})
+
+const SiteParamsSchema = IdParamSchema.extend({
+  siteId: z.string().min(1).openapi({ param: { name: 'siteId', in: 'path' } }),
+})
+
+const listSitesRoute = createRoute({
+  method: 'get',
+  path: '/api/customers/{id}/sites',
+  tags,
+  security,
+  middleware,
+  summary: 'Standorte des Kunden',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(SiteListSchema, 'Standorte'), ...errorResponses(404) },
+})
+
+const createSiteRoute = createRoute({
+  method: 'post',
+  path: '/api/customers/{id}/sites',
+  tags,
+  security,
+  middleware,
+  summary: 'Standort anlegen (Baustelle/Adresse)',
+  request: { params: IdParamSchema, body: jsonBody(SiteInputSchema) },
+  responses: { 201: jsonContent(SiteSchema, 'Angelegt'), ...errorResponses(404, 422) },
+})
+
+const updateSiteRoute = createRoute({
+  method: 'patch',
+  path: '/api/customers/{id}/sites/{siteId}',
+  tags,
+  security,
+  middleware,
+  summary: 'Standort ändern (Belege behalten ihre Momentaufnahme)',
+  request: { params: SiteParamsSchema, body: jsonBody(SiteUpdateInputSchema) },
+  responses: { 200: jsonContent(SiteSchema, 'Geändert'), ...errorResponses(404, 422) },
+})
+
+const deleteSiteRoute = createRoute({
+  method: 'delete',
+  path: '/api/customers/{id}/sites/{siteId}',
+  tags,
+  security,
+  middleware,
+  summary: 'Standort endgültig löschen (Belege behalten ihre Momentaufnahme)',
+  request: { params: SiteParamsSchema },
+  responses: { 200: jsonContent(SiteSchema, 'Gelöscht'), ...errorResponses(404) },
 })
 
 export function registerCustomers(app: OpenAPIHono<AppEnv>) {
@@ -80,4 +151,17 @@ export function registerCustomers(app: OpenAPIHono<AppEnv>) {
     c.json(await updateCustomer(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),
   )
   app.openapi(deleteRoute, async (c) => c.json(await deleteCustomer(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(overviewRoute, async (c) => c.json(await customerOverview(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(listSitesRoute, async (c) => c.json(await listSites(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(createSiteRoute, async (c) =>
+    c.json(await createSite(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 201),
+  )
+  app.openapi(updateSiteRoute, async (c) => {
+    const { id, siteId } = c.req.valid('param')
+    return c.json(await updateSite(serviceContext(c), id, siteId, c.req.valid('json')), 200)
+  })
+  app.openapi(deleteSiteRoute, async (c) => {
+    const { id, siteId } = c.req.valid('param')
+    return c.json(await deleteSite(serviceContext(c), id, siteId), 200)
+  })
 }

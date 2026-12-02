@@ -69,7 +69,7 @@ describe('convertOfferToInvoice', () => {
       sourceDocumentId: offer.id,
       createdAt: '2027-05-02T09:00:00.000Z',
       updatedAt: '2027-05-02T09:00:00.000Z',
-      exportedAt: null,
+      issuedAt: null,
     })
     expect('validUntil' in invoice).toBe(false)
     // eigene Überschrift bleibt
@@ -118,5 +118,11 @@ describe('convertOfferToInvoice', () => {
     const offer = { ...sampleOffer(), reverseCharge: true }
     expect(convertOfferToInvoice(offer, {}, options).reverseCharge).toBe(true)
     expect(convertOfferToInvoice(sampleOffer(), {}, options).reverseCharge).toBe(false)
+  })
+
+  it('übernimmt den Standort', () => {
+    const site = { name: 'Baustelle Leonding', address: 'Bahnweg 2\n4060 Leonding' }
+    expect(convertOfferToInvoice({ ...sampleOffer(), site }, {}, options).site).toEqual(site)
+    expect(convertOfferToInvoice(sampleOffer(), {}, options).site).toBeNull()
   })
 })

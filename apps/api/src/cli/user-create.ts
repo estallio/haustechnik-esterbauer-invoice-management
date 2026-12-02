@@ -1,4 +1,5 @@
-// Creates (or with --update changes) a user – the HTTP sign-up is closed once the first user exists.
+// Creates (or with --update changes) a user – the only way to create users (there is no sign-up). The first user
+// of an installation becomes admin.
 //
 //   pnpm --filter @hte/api user:create --email anna@example.com --name "Anna Muster" [--role admin|user]
 //   docker compose exec api node --import tsx src/cli/user-create.ts --email … --name …

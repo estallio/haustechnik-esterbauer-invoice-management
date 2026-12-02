@@ -6,15 +6,18 @@ import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
+import { registerAnalysis } from './routes/analysis.ts'
 import { registerCustomers } from './routes/customers.ts'
 import { registerDocuments } from './routes/documents.ts'
+import { registerFiles } from './routes/files.ts'
 import { registerHealth } from './routes/health.ts'
 import { registerImport } from './routes/import.ts'
 import { registerMcp } from './routes/mcp.ts'
 import { registerMe } from './routes/me.ts'
 import { registerSettings } from './routes/settings.ts'
-import type { PdfServiceConfig } from './services/context.ts'
+import type { FilesConfig, PdfServiceConfig } from './services/context.ts'
 import { ServiceError, httpStatusOf } from './services/errors.ts'
+import { DEFAULT_AGENT_FILE_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, base64RequestBytes } from './services/files.ts'
 import type { AppEnv } from './types.ts'
 
 export type AppDeps = {
@@ -24,7 +27,9 @@ export type AppDeps = {
   webOrigins: string[]
   /** PDF render service (apps/pdf); without it the PDF route answers 502. */
   pdf?: PdfServiceConfig
-  /** Request body limits in bytes (default: 1 MB, legacy import 50 MB). */
+  /** File storage and limits (uploads, issued PDFs). */
+  files?: FilesConfig
+  /** Request body limits in bytes (default: 1 MB, legacy import 50 MB; uploads and MCP: derived from the file limits). */
   bodyLimits?: { default?: number; import?: number }
 }
 
@@ -48,7 +53,10 @@ function httpErrorCode(err: HTTPException): string {
   return 'http_error'
 }
 
-export function createApp({ db, auth, webOrigins, pdf, bodyLimits = {} }: AppDeps) {
+/** Room for multipart/JSON framing around a file. */
+const ENVELOPE_BYTES = 256 * 1024
+
+export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     // Uniform JSON body for request validation failures.
     defaultHook: (result, c) => {
@@ -71,13 +79,22 @@ export function createApp({ db, auth, webOrigins, pdf, bodyLimits = {} }: AppDep
     c.set('db', db)
     c.set('auth', auth)
     c.set('pdf', pdf)
+    c.set('files', files)
     await next()
   })
 
-  // Global request body limit: 1 MB, only the legacy import may send more.
+  // Request body limits: 1 MB by default; the legacy import, file uploads and MCP (files as Base64) may send more.
   const defaultLimit = limitBody(bodyLimits.default ?? DEFAULT_BODY_LIMIT)
   const importLimit = limitBody(bodyLimits.import ?? IMPORT_BODY_LIMIT)
-  app.use('*', (c, next) => (c.req.path.startsWith('/api/import/') ? importLimit : defaultLimit)(c, next))
+  const uploadLimit = limitBody((files?.maxBytes ?? DEFAULT_FILE_MAX_BYTES) + ENVELOPE_BYTES)
+  const mcpLimit = limitBody(Math.max(bodyLimits.default ?? DEFAULT_BODY_LIMIT, base64RequestBytes(files?.agentMaxBytes ?? DEFAULT_AGENT_FILE_MAX_BYTES)))
+  app.use('*', (c, next) => {
+    const path = c.req.path
+    if (path.startsWith('/api/import/')) return importLimit(c, next)
+    if (c.req.method === 'POST' && /^\/api\/(documents|customers)\/[^/]+\/files$/.test(path)) return uploadLimit(c, next)
+    if (path === '/mcp') return mcpLimit(c, next)
+    return defaultLimit(c, next)
+  })
 
   app.use(
     '*',
@@ -91,13 +108,15 @@ export function createApp({ db, auth, webOrigins, pdf, bodyLimits = {} }: AppDep
     }),
   )
 
-  // Better Auth: /api/auth/sign-up/email, /sign-in/email, /get-session, /sign-out, ...
+  // Better Auth: /api/auth/sign-in/email, /get-session, /sign-out, /api-key/*, ... (no sign-up: users via CLI)
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
   registerHealth(app)
   registerMe(app)
   registerDocuments(app)
   registerCustomers(app)
+  registerFiles(app)
+  registerAnalysis(app)
   registerSettings(app)
   registerImport(app)
   registerMcp(app)
@@ -123,7 +142,9 @@ export function createApp({ db, auth, webOrigins, pdf, bodyLimits = {} }: AppDep
       { name: 'system', description: 'Health and meta' },
       { name: 'auth', description: 'Session info (Better Auth endpoints live under /api/auth/*)' },
       { name: 'documents', description: 'Angebote und Rechnungen' },
-      { name: 'customers', description: 'Kundenstamm' },
+      { name: 'customers', description: 'Kundenstamm und Standorte' },
+      { name: 'files', description: 'Dateien je Beleg und Kunde (inkl. ausgestellter PDFs)' },
+      { name: 'analysis', description: 'Auswertungen für den Assistenten (Nummernlücken, Positionssuche)' },
       { name: 'settings', description: 'Firmendaten, Nummernkreise, App-Einstellungen' },
       { name: 'import', description: 'Import der Altdaten' },
     ],

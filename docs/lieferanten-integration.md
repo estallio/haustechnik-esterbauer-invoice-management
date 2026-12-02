@@ -1,0 +1,271 @@
+# Lieferanten-Integration: Kataloge, Preise, Webshops
+
+Stand: 02.12.2026 · Detailplan zu **Schritt 6 – Kataloge** in [MODERNISIERUNG.md](MODERNISIERUNG.md)
+
+## 1. Ziel
+
+Die App soll den Arbeitsablauf des Installateurs übernehmen:
+
+> Produkt überlegen → schauen, was es gibt → Preise bei den Händlern vergleichen → Preis ins Angebot übernehmen
+
+Bisher passiert das in mehreren Webshops und Katalogen. Künftig läuft es in **einer Suche im Editor**. Pro Position
+zeigt die App den **günstigsten Händler** an. Den Preis setzt der Installateur selbst: Listenpreis, mit Rabatt oder
+ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen.
+
+## 2. Entscheidungen
+
+| Thema | Entscheidung |
+|---|---|
+| Händler | IMPEX, SHT (Frauenthal), Holter, GC-Gruppe, Weinmann & Schanz |
+| Datenbasis | **Datanorm-Dateien und Rabattgruppen der Händler.** Liegen für die Altsoftware bereits vor |
+| Händlervergleich | Pro Position wird der günstigste Händler angezeigt. **Kein** Bewertungsmodell für die Zuordnung, **keine** Bestelloptimierung (MILP/OR-Tools) |
+| Katalogpreise | Werden **nicht** verändert. Preise werden nur in der Angebots- bzw. Rechnungsposition angepasst |
+| Preislogik | Individuell pro Position, ohne festen Aufschlag. Möglich sind Listenpreis, unsichtbarer Rabatt, sichtbarer Rabatt und eigener Preis (siehe Abschnitt 6) |
+| Live-Preise | Ein Webshop-Adapter pro Händler mit dem Login des Installateurs. **Kein Chrome**: Login über HTTP, Daten von den JSON-Endpunkten des Shops. Wird ein Shop umgebaut, zeigt die App einen Fehler |
+| Katalog-Scraping | **Nein.** Der Shop wird nur pro Suche oder Position abgefragt, nicht vollständig ausgelesen |
+| IDS-Connect / Open Masterdata | Später möglich, **jetzt nicht bauen** |
+| Software | Keine Handwerker-Komplettsoftware, kein SaaS, keine kostenpflichtigen Vermittler wie SHK-Connect |
+
+## 3. Händler und Zugänge
+
+| Händler | Datanorm | Was öffentlich bekannt ist |
+|---|---|---|
+| **IMPEX** (Steyr) | Öffentlich unter [impex.at/downloads](https://www.impex.at/downloads/): Vollstand und Änderungen als ZIP, ohne Login | Keine Angaben zu weiteren Schnittstellen |
+| **SHT** (Frauenthal Handel Gruppe) | Liegt dem User vor | Shop sht.at, App mySHTmobil. Keine Schnittstellen öffentlich dokumentiert |
+| **Holter** (Wels) | Liegt dem User vor | Bestellsystem HOLTER Online. In AGB (04/2026) und Nutzungsbedingungen (2018) steht kein Verbot automatischer Zugriffe |
+| **GC-Gruppe** | Liegt dem User vor. Laut GC Datanorm 4.0 | [gc-gruppe.de/schnittstellen](https://www.gc-gruppe.de/schnittstellen) nennt zusätzlich IDS 2.5, OCI, UGL, Open Masterdata, BMEcat. Für Österreich nicht ausdrücklich bestätigt |
+| **Weinmann & Schanz** | Gegen eine [Nutzungserklärung](https://www.weinmann-schanz.de/de/de/download/anforderung-datanorm.html), die Daten sind vertraulich zu behandeln | IDS-Connect wird angeboten. Belieferung nach Österreich unklar |
+
+Für Kunden fallen nach aktuellem Wissen **keine Kosten** an. Eine schriftliche Preisliste dazu wurde nicht gefunden.
+
+## 4. Testdaten (IMPEX, Stand 17.11.2026)
+
+Am 02.12.2026 von der öffentlichen Download-Seite geladen und analysiert.
+
+**Format**
+- Datanorm **4.0**: Kopfsatz mit `04EUR`, Felder durch `;` getrennt, Zeilenende CRLF.
+- Zeichensatz **CP850** (DOS). Nur so werden Umlaute korrekt.
+
+**Vollstand** (`Artikelstamm-per-17.11.2026.zip`, 18 MB, entpackt 158 MB)
+
+| Satzart | Anzahl | Inhalt |
+|---|---|---|
+| A | 723.531 | Artikel. Preis in Cent, Rabattgruppe, Hauptwarengruppe, Mengeneinheit (fast immer `Stk`) |
+| B | 723.531 | Zusatzdaten. Bei 489.123 Artikeln (~68 %) mit EAN |
+| D, T | 199.885 / 322.560 | Lang- und Zusatztexte, teils italienisch |
+| Z | 2.484 | Aktionspreise mit Zeitraum „von–bis“ |
+
+- Die Datei enthält **1.207 Rabattgruppen** und **63 Hauptwarengruppen**.
+- `datanorm.wrg` enthält die Namen der Warengruppen.
+- Alle Preise haben Preiskennzeichen `1` und Preiseinheit `0`. Das ist nach meinem Verständnis der **Listenpreis pro 1 Stück**; gegen die Spezifikation noch nicht geprüft.
+
+**Änderungsdatei** (`Aenderungen-per-17.11.2026.zip`, 160 KB)
+- 2.931 A-Sätze: 2.215 neue oder geänderte (`N`), 716 Löschungen (`L`).
+- Dazu Z-Sätze mit `N` (neu) und `A` (Änderung).
+
+**Folgerung**
+- Ohne Login gibt es nur Listenpreise. Einkaufspreise entstehen erst mit den **Rabattdateien des Users**.
+- Deren Format ist noch unbekannt: Datanorm-Rabattsätze, Excel/CSV oder ein händlereigenes Format.
+- Der Import muss Vollstand und Änderungen verarbeiten, CP850 lesen und Aktionspreise mit Datum berücksichtigen.
+
+## 5. Architektur
+
+```
+             ┌────────── worker ──────────┐
+ Datanorm ──►│ Import-Adapter je Format    │──► articles / article_texts / promo_prices
+ ZIP/Datei   │ (DN4, DN5, CSV)             │
+ Rabatte ───►│ Konditionen-Import          │──► discount_groups (pro Händler)
+             │ Update-Abruf (zeitgesteuert)│
+             └────────────────────────────┘
+                                                  ▼
+ Editor / Agent ──► searchArticles · comparePrices · fetchLivePrice · setPositionPrice
+                                                  ▲
+             ┌────────── worker ──────────┐       │
+ Webshop ◄──►│ Shop-Adapter je Händler     │───────┘  (Live-Preis auf Anfrage, mit Cache)
+ (Login)     │ HTTP-Login, Cookie-Session  │
+             └────────────────────────────┘
+```
+
+Grundsatz aus MODERNISIERUNG.md: Jede Funktion gibt es **einmal als Service**. REST, MCP-Tools, UI und Agent
+nutzen dieselbe Schicht.
+
+### 5.1 Artikelindex (PostgreSQL)
+
+- Fünf Händler mit je ~0,7 Mio. Artikeln ergeben **3–4 Mio. Zeilen**. Für PostgreSQL mit `pg_trgm` und
+  Volltextsuche ist das unproblematisch.
+- Suche über Kurztext, Artikelnummer, EAN und Hersteller, gefiltert nach Warengruppe und Händler.
+- **Händlervergleich:** gleiche Artikel werden über die **EAN** zusammengeführt, ersatzweise über die
+  **Hersteller-Artikelnummer**. Wie gut das trifft, messen wir erst an echten Dateien mehrerer Händler.
+- Was nicht eindeutig zuzuordnen ist, erscheint als eigener Treffer. Raten wir nicht.
+
+### 5.2 Import
+
+- Der **Formatleser** verarbeitet Datanorm 4 zuerst; Datanorm 5 und CSV kommen, wenn ein Händler sie liefert.
+- **Vollstand:** in eine Staging-Tabelle laden und danach die Daten des Händlers in einer Transaktion
+  austauschen. So bleibt die Suche während des Imports nutzbar.
+- **Änderungen:** `N` = einfügen oder ersetzen, `L` = als gelöscht markieren. Artikel werden nicht hart gelöscht,
+  weil alte Positionen darauf verweisen.
+- Jeder Import wird **protokolliert**: Datei, Datum, Anzahl, Fehler. Danach zeigt die App, was sich geändert hat:
+  neue, gelöschte und teurer gewordene Artikel.
+- **Konditionen:** Die Rabattgruppen pro Händler ergeben den Einkaufspreis, berechnet als
+  Listenpreis × (1 − Rabatt). Das Format wird festgelegt, sobald die Rabattdateien des Users vorliegen.
+
+### 5.3 Automatische Updates
+
+| Stufe | Wie | Für |
+|---|---|---|
+| 1. Hochladen | ZIP in die App ziehen. Die App erkennt Händler, Version und Vollstand/Änderung selbst | alle, als Rückfall immer verfügbar |
+| 2. Öffentliche URL | Die Download-Seite wird täglich geprüft. Bei neuer Datei: laden, importieren, Änderungen melden | IMPEX |
+| 3. Mit Login | Der Shop-Adapter (5.4) lädt die Datei aus dem Kundenbereich | Händler mit Login-Download |
+| 4. Vom Händler geliefert | Abruf per E-Mail-Postfach oder FTP | falls ein Händler das anbietet; stabiler als Stufe 3 |
+
+### 5.4 Webshop-Adapter (Live-Preis, Produktsuche)
+
+Für jeden Händler gibt es ein kleines Modul mit einer festen Schnittstelle:
+
+```ts
+interface ShopAdapter {
+  login(credentials): Promise<Session>          // HTTP-Formular-Login, Cookies speichern
+  search(query): Promise<ShopHit[]>             // optional
+  getPrice(articleNo): Promise<LivePrice>       // Nettopreis, Verfügbarkeit, Zeitpunkt
+  downloadCatalog?(): Promise<File>             // für Stufe 3 in 5.3
+  selfTest(): Promise<void>                     // täglich einen bekannten Artikel abfragen
+}
+```
+
+- **Technik:** `fetch`/undici mit Cookie-Jar (z. B. `tough-cookie`). Token aus HTML liest bei Bedarf `cheerio`.
+  **Kein Headless-Chrome.**
+- Nur wenn ein Login ohne JavaScript nicht geht, kommt ein leichter Headless-Browser wie **Lightpanda** zum
+  Einsatz, und zwar nur für den Login.
+- **Session:** Die Cookies werden gespeichert. Leitet der Shop zur Login-Seite um oder antwortet mit 401, loggt
+  sich der Adapter einmal neu ein und versucht es erneut. Klappt es dann nicht, kommt eine **klare
+  Fehlermeldung**; der Datanorm-Preis bleibt sichtbar.
+- **Zugangsdaten** gibt der User in der App ein. Sie werden verschlüsselt in der Datenbank gespeichert, mit
+  AES-GCM und einem Schlüssel aus der Umgebung. Sie stehen nicht im Code, nicht im Chat und nicht in Logs.
+- **Rücksichtsvoll abfragen:** nur auf Anfrage, also pro Position oder Suche. Höchstens ein paar Anfragen pro
+  Sekunde, Ergebnisse einige Stunden zwischenspeichern, kein Massenabruf.
+- **Täglicher Selbsttest:** Er zeigt einen kaputten Adapter, bevor man ihn im Angebot braucht.
+- **Endpunkte finden:** Der User loggt sich selbst im Shop ein und sucht einen Artikel. Die Netzwerk-Requests
+  werden mitgelesen (Browser oder HAR-Export). Daraus entsteht der Adapter.
+- **Grenzen:** Captchas und Zwei-Faktor-Login werden nicht automatisch gelöst. Bei so einem Shop bleibt nur
+  Datanorm.
+
+## 6. Preislogik pro Position
+
+Für die Rechnung gibt es heute pro Position Einzelpreis und Rabatt in %. Dazu kommt eine **Preisherkunft**:
+
+| Feld (neu) | Inhalt | Sichtbar für Kunden |
+|---|---|---|
+| `article` | Verweis auf Händler und Artikelnummer (optional) | nein |
+| `listPriceCents` | Listenpreis zum Zeitpunkt der Übernahme (Momentaufnahme) | nur bei sichtbarem Rabatt |
+| `purchasePriceCents` | Einkaufspreis (Liste minus Händlerrabatt oder Live-Preis) | **nie** |
+| `priceSource`, `priceDate` | z. B. „Datanorm Holter 17.11.2026“ oder „Live Holter 02.12.2026 14:05“ | nein |
+
+Vier Arten, den Preis zu setzen, alle über das bestehende Modell aus `unitPriceCents` und `discountPercent`.
+Beispiel: Liste 1.000 €, Einkauf 600 €.
+
+| Variante | Einzelpreis | Rabatt % | Kunde sieht | Intern |
+|---|---|---|---|---|
+| Listenpreis übernehmen | 1.000 € | 0 | 1.000 € | Marge 400 € (40 %) |
+| Unsichtbarer Rabatt 10 % | 900 € | 0 | 900 € | 10 % unter Liste, Marge 300 € (33 %) |
+| Sichtbarer Rabatt 10 % | 1.000 € | 10 | 1.000 € − 10 % = 900 € | Marge 300 € (33 %) |
+| Eigener Preis | 900 € | 0 | 900 € | 10 % unter Liste, Marge 300 € (33 %) |
+
+- **Marge** heißt hier Verkaufspreis minus Einkaufspreis, in € und in % vom Verkaufspreis. Sie steht nur im
+  Editor, **nie im PDF**.
+- Eine neue Prüfung im bestehenden Checks-System, z. B. „Marge unter X %“ oder „Verkauf unter Einkauf“, ist nur ein
+  **Hinweis** und blockiert nichts.
+- **Günstigster Händler:** Der Editor zeigt pro Position die Einkaufspreise aller Händler mit demselben Artikel;
+  der günstigste ist markiert. Ein Klick wechselt den Händler. Der Verkaufspreis ändert sich dabei **nicht**
+  automatisch.
+- **Angebot → Rechnung:** Die Preisherkunft wird mitkopiert. Eine Aktualisierung auf den neuen Datanorm-Stand
+  macht man nur auf Wunsch.
+
+## 7. Agent und MCP-Werkzeuge
+
+Diese Werkzeuge werden in Schritt 5 und 6 über die Service-Schicht angelegt:
+
+| Werkzeug | Zweck |
+|---|---|
+| `searchArticles` | Artikelsuche im lokalen Index, gefiltert nach Händler und Warengruppe |
+| `comparePrices` | Einkaufspreise aller Händler für einen Artikel |
+| `fetchLivePrice` | Aktueller Preis über einen Shop-Adapter |
+| `setPositionPrice` | Setzt den Preis einer Position: `list`, `hiddenDiscount`, `visibleDiscount` oder `custom` |
+| `importCatalog` / `catalogStatus` | Import anstoßen, Stand und Fehler abfragen |
+
+Beispiele für Aufträge im Chat:
+- „Nimm überall Listenpreis minus 10 %, unsichtbar.“
+- „Wo liegt die Marge unter 15 %?“
+- „Ist der Holter-Preis noch aktuell?“
+
+## 8. Phasen
+
+1. **Datanorm-Import und Suche** mit den IMPEX-Testdaten:
+   - Leser für Datanorm 4, CP850, Vollstand und Änderungen.
+   - Tabellen, Suche und Übernahme in eine Position mit Listenpreis und Preisherkunft.
+   - Tests mit Ausschnitten der echten Datei.
+2. **Konditionen und Händlervergleich:**
+   - Rabattdateien importieren, Einkaufspreis und Marge im Editor anzeigen.
+   - Zuordnung über EAN, günstigsten Händler anzeigen.
+   - Die vier Preis-Varianten aus Abschnitt 6.
+   - *Braucht die Dateien des Users.*
+3. **Automatische Updates:** Hochladen, IMPEX-Abruf, Importprotokoll und Änderungsübersicht.
+4. **Erster Shop-Adapter** (Holter oder IMPEX):
+   - Endpunkte gemeinsam mit dem User ermitteln.
+   - Live-Preis auf Knopfdruck, Selbsttest, Fehleranzeige.
+   - Danach weitere Händler nach demselben Muster.
+5. **Agent:** die MCP-Werkzeuge aus Abschnitt 7 im Mastra-Agenten (siehe AGENT-KONZEPT.md).
+6. *Später:* IDS-Connect / Open Masterdata, falls ein Händler es freischaltet.
+
+Phase 1 lässt sich schon vor dem neuen Editor als API und MCP-Werkzeug bauen und testen. Die Übernahme in die
+Position braucht den Editor aus Schritt 3.
+
+## 9. Offene Punkte
+
+| Was | Von wem | Gebraucht ab |
+|---|---|---|
+| Datanorm- und Rabattdateien aller Händler (z. B. Import-Ordner der Altsoftware) | User | Phase 2 |
+| Format der Rabattdateien | aus den Dateien | Phase 2 |
+| Wie oft kommen Updates pro Händler, und gibt es Abruf per E-Mail/FTP? | Händler bzw. Kontaktperson | Phase 3 |
+| Mit Login: Download-Ort der Datanorm-Datei im Kundenbereich | User und Browser-Sitzung | Phase 3 |
+| Shop-Endpunkte für Preis und Suche | User loggt sich ein, Requests mitlesen | Phase 4 |
+| Bedeutung von Preiskennzeichen und B-Satz-Feldern gegen die Datanorm-4-Spezifikation prüfen | Entwicklung | Phase 1 |
+| Belieferung nach Österreich durch Weinmann & Schanz | User | — |
+
+### Kurze Anfrage an die Kontaktpersonen (optional)
+
+> Grüß Sie,
+>
+> wir stellen unsere Angebots- und Rechnungssoftware auf eine eigene Lösung um und übernehmen dafür weiterhin Ihre
+> Datanorm-Daten und unsere Rabattgruppen. Drei kurze Fragen dazu:
+>
+> 1. Können Sie uns die Datanorm-Updates automatisch zukommen lassen (z. B. per E-Mail oder FTP), oder gibt es eine
+>    feste Download-Adresse?
+> 2. Wie oft werden Artikelstamm und Rabatte aktualisiert?
+> 3. Ist es in Ordnung, wenn unsere Software einzelne aktuelle Preise mit unserem Kunden-Login aus Ihrem Webshop
+>    abruft (nur bei Bedarf, kein Massenabruf)?
+>
+> Danke und freundliche Grüße
+> Haustechnik Esterbauer
+
+## 10. Rechtliches und Risiken
+
+- **Datenbankschutz** (§§ 76c, 76d UrhG): Das systematische Auslesen eines ganzen Shops ist riskant. Einzelne
+  Abfragen auf Anfrage mit dem eigenen Login sind eine **Grauzone**, aber deutlich unkritischer. Frage 3 der Anfrage
+  oben schafft Klarheit.
+- **Vertraulichkeit:** Datanorm und Konditionen (z. B. bei W&S) bleiben auf dem eigenen Server und gehen nicht an
+  Dritte.
+- **Wartung:** Shop-Adapter brechen bei Umbauten. Das wird durch Selbsttest und Fehlermeldung abgefangen; Datanorm
+  bleibt die verlässliche Basis.
+- **Kontosperre:** Eine Sperre bei auffälligem Abrufverhalten wird durch niedrige Abfragerate, Cache und Abruf nur
+  auf Anfrage vermieden.
+
+## Quellen
+
+- IMPEX Downloads: https://www.impex.at/downloads/
+- GC-Gruppe Schnittstellen: https://www.gc-gruppe.de/schnittstellen
+- Weinmann & Schanz Datanorm-Anforderung: https://www.weinmann-schanz.de/de/de/download/anforderung-datanorm.html
+- ITEK IDS-Connect: https://www.itek.de/en/beratung/standardisierung/ids-connect
+- ITEK Open Masterdata: https://www.itek.de/en/beratung/standardisierung/open-masterdata
+- Datanorm-Spezifikation: Fachbuch Krammer Verlag (Hinweis: https://schiessl-kaelte.com/de_DE/download/asset?id=40003);
+  inoffizieller Leitfaden: https://www.digistore24.com/product/158669

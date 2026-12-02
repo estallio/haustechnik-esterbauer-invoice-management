@@ -2,7 +2,7 @@ import { toTypstData } from '@hte/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { legacyDexieExport, legacyRxdbDump } from '../../../packages/shared/src/__fixtures__/legacyDocuments.ts'
-import { createCustomer, createDocument, deleteCustomer, getDocument, listDocuments, toDomainDocument, updateCustomer, updateNumberRanges } from '../src/services/index.ts'
+import { createCustomer, createDocument, deleteCustomer, getDocument, getDocumentResult, listDocuments, toDomainDocument, updateCustomer, updateNumberRanges } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
 import { eq } from 'drizzle-orm'
 import { issuedNumbers } from '../src/db/schema/index.ts'
@@ -41,11 +41,23 @@ describe('auth required', () => {
         '/api/documents/{id}',
         '/api/documents/{id}/duplicate',
         '/api/documents/{id}/convert',
-        '/api/documents/{id}/export',
+        '/api/documents/{id}/issue',
         '/api/documents/{id}/checks',
         '/api/documents/{id}/pdf',
+        '/api/documents/{id}/preview.pdf',
+        '/api/documents/{id}/group-items',
+        '/api/documents/{id}/copy-items',
+        '/api/documents/{id}/files',
         '/api/customers',
         '/api/customers/{id}',
+        '/api/customers/{id}/overview',
+        '/api/customers/{id}/sites',
+        '/api/customers/{id}/sites/{siteId}',
+        '/api/customers/{id}/files',
+        '/api/files/{fileId}',
+        '/api/files/{fileId}/content',
+        '/api/number-gaps',
+        '/api/items/search',
         '/api/settings/company',
         '/api/settings/number-ranges',
         '/api/import/legacy',
@@ -55,8 +67,11 @@ describe('auth required', () => {
     expect(doc.components.securitySchemes.cookieAuth).toBeDefined()
     expect(doc.components.securitySchemes.apiKey).toMatchObject({ type: 'apiKey', in: 'header', name: 'x-api-key' })
     expect(Object.keys(doc.components.schemas)).toEqual(
-      expect.arrayContaining(['Document', 'DocumentCreateInput', 'DocumentResult', 'Check', 'ExportResult', 'OfferInvoicing', 'Customer', 'Error']),
+      expect.arrayContaining(['Document', 'DocumentCreateInput', 'DocumentResult', 'Check', 'IssueResult', 'File', 'CustomerSite', 'Customer', 'Error']),
     )
+    expect(Object.keys(doc.components.schemas)).not.toContain('OfferInvoicing')
+    const paths = doc.paths as Record<string, { post?: { requestBody?: { content?: Record<string, unknown> } } }>
+    expect(Object.keys(paths['/api/documents/{id}/files']?.post?.requestBody?.content ?? {})).toEqual(['multipart/form-data'])
   })
 })
 
@@ -65,7 +80,7 @@ describe('customers and settings (REST)', () => {
   let call: ReturnType<typeof api>
   beforeAll(async () => {
     t = await createTestApp()
-    call = api(t.app, await signIn(t.app))
+    call = api(t.app, await signIn(t))
   })
   afterAll(() => t.close())
 
@@ -110,7 +125,7 @@ describe('customers and settings (REST)', () => {
   it('reads and validates number ranges; new pattern is used for new numbers', async () => {
     expect(await (await call('GET', '/api/settings/number-ranges')).json()).toEqual({
       OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
-      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'export' },
+      INVOICE: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'issue' },
       CUSTOMER: { pattern: 'K-{SEQ:4}' },
     })
     const bad = await call('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{YYYY}' } })
@@ -120,7 +135,7 @@ describe('customers and settings (REST)', () => {
     const ok = await call('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{YY}/{SEQ:4}' }, CUSTOMER: { pattern: 'KD{SEQ:3}' } })
     expect(await ok.json()).toEqual({
       OFFER: { pattern: '{YYYY}-{SEQ:3}', assignOn: 'create' },
-      INVOICE: { pattern: 'R-{YY}/{SEQ:4}', assignOn: 'export' },
+      INVOICE: { pattern: 'R-{YY}/{SEQ:4}', assignOn: 'issue' },
       CUSTOMER: { pattern: 'KD{SEQ:3}' },
     })
     const created = await call('POST', '/api/documents', {
@@ -133,7 +148,7 @@ describe('customers and settings (REST)', () => {
     expect(created.status).toBe(201)
     const draft = (await created.json()) as { document: { id: string; number: string | null } }
     expect(draft.document.number).toBeNull()
-    const exported = await call('POST', `/api/documents/${draft.document.id}/export`)
+    const exported = await call('POST', `/api/documents/${draft.document.id}/issue`)
     expect(exported.status).toBe(200)
     expect(((await exported.json()) as { document: { number: string } }).document.number).toBe('R-27/0001')
     expect(await (await call('POST', '/api/customers', { name: 'Neuer Kunde' })).json()).toMatchObject({ customerNumber: 'KD001' })
@@ -207,7 +222,7 @@ describe('legacy import', () => {
   afterAll(() => t.close())
 
   it('reports a dry run without writing', async () => {
-    const call = api(t.app, await signIn(t.app))
+    const call = api(t.app, await signIn(t))
     const res = await call('POST', '/api/import/legacy', { dump: legacyDexieExport, dryRun: true })
     expect(res.status).toBe(200)
     const report = (await res.json()) as { dryRun: boolean; imported: { legacyId: string; number: string | null; warnings: string[] }[]; skipped: unknown[] }
@@ -235,13 +250,14 @@ describe('legacy import', () => {
     ])
     const imported = await getDocument(t.ctx, 'OFFER-old0')
     expect(imported).toMatchObject({ number: '2020-001', date: '2020-09-13', vatRate: 20, totals: { netCents: 120_000, grossCents: 144_000 } })
-    // Numbered legacy documents were issued in the old app: exported, number consumed.
-    expect(imported.exportedAt).not.toBeNull()
+    // Numbered legacy documents were issued in the old app: issued, number consumed.
+    expect(imported.issuedAt).not.toBeNull()
     expect(await t.db.select().from(issuedNumbers).where(eq(issuedNumbers.documentId, 'OFFER-old0'))).toEqual([
       expect.objectContaining({ type: 'OFFER', number: '2020-001' }),
     ])
-    // Without its number (conflict) the legacy invoice can't stay „Wartet auf Zahlung“: draft again.
-    expect(await getDocument(t.ctx, 'INVOICE-abc123')).toMatchObject({ number: null, status: 'DRAFT', exportedAt: null })
+    // Without its number (conflict) the legacy invoice isn't issued; its status stays (warning STATUS_NOT_ISSUED).
+    expect(await getDocument(t.ctx, 'INVOICE-abc123')).toMatchObject({ number: null, status: 'SENT', issuedAt: null })
+    expect((await getDocumentResult(t.ctx, 'INVOICE-abc123')).checks.map((check) => check.code)).toContain('STATUS_NOT_ISSUED')
     const again = await importLegacyDocuments(t.ctx, { dump: legacyRxdbDump })
     expect(again.imported).toEqual([])
     expect(again.skipped.map((s) => s.reason)).toEqual([expect.stringContaining('bereits vorhanden'), expect.stringContaining('bereits vorhanden')])
@@ -264,13 +280,13 @@ describe('PDF', () => {
   let call: ReturnType<typeof api>
   beforeAll(async () => {
     t = await createTestApp({ pdfFetch: fakeFetch })
-    call = api(t.app, await signIn(t.app))
+    call = api(t.app, await signIn(t))
   })
   afterAll(() => t.close())
 
   it('needs company settings', async () => {
     const { document } = await createDocument(t.ctx, sampleOfferInput())
-    const res = await call('GET', `/api/documents/${document.id}/pdf`)
+    const res = await call('GET', `/api/documents/${document.id}/preview.pdf`)
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({ error: 'company_not_configured' })
     expect(calls).toHaveLength(0)
@@ -279,10 +295,10 @@ describe('PDF', () => {
   it('renders through the PDF service', async () => {
     await call('PUT', '/api/settings/company', company)
     const { document } = await createDocument(t.ctx, { ...sampleOfferInput(), subject: 'Heizungstausch', projectName: 'intern' })
-    const res = await call('GET', `/api/documents/${document.id}/pdf?download=true`)
+    const res = await call('GET', `/api/documents/${document.id}/preview.pdf?download=true`)
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/pdf')
-    expect(res.headers.get('content-disposition')).toContain(`attachment; filename="Angebot_${document.number}.pdf"`)
+    expect(res.headers.get('content-disposition')).toContain(`attachment; filename="Angebot_${document.number}_Vorschau.pdf"`)
     expect(new TextDecoder().decode((await res.arrayBuffer()).slice(0, 5))).toBe('%PDF-')
     const last = calls.at(-1)!
     expect(last.url).toBe('http://pdf.test/render')
@@ -294,7 +310,7 @@ describe('PDF', () => {
   it('maps PDF service errors to 502', async () => {
     upstreamStatus = 422
     const { document } = await createDocument(t.ctx, sampleOfferInput())
-    const res = await call('GET', `/api/documents/${document.id}/pdf`)
+    const res = await call('GET', `/api/documents/${document.id}/preview.pdf`)
     expect(res.status).toBe(502)
     expect(await res.json()).toMatchObject({ error: 'pdf_service_error', message: 'PDF-Erstellung fehlgeschlagen: Feld fehlt' })
     upstreamStatus = 200

@@ -1,5 +1,5 @@
-// Append-only audit log (table `audit_log`; UPDATE/DELETE are rejected by triggers): exports, renumbering and
-// deletion of exported documents, imported issued numbers.
+// Append-only audit log (table `audit_log`; UPDATE/DELETE are rejected by triggers): issues, renumbering and
+// deletion of issued documents, imported issued numbers. (Entries written before the rename say `export`.)
 import type { DocumentType } from '@hte/shared'
 import { auditLog } from '../db/schema/index.ts'
 import type { AuditAction } from '../db/schema/index.ts'

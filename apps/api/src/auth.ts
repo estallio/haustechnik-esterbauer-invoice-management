@@ -1,7 +1,6 @@
 import { apiKey } from '@better-auth/api-key'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { bearer } from 'better-auth/plugins'
 import { count } from 'drizzle-orm'
 import type { Db } from './db/client.ts'
@@ -9,10 +8,7 @@ import { schema } from './db/client.ts'
 import type { UserRole } from './db/schema/index.ts'
 import type { Env } from './env.ts'
 
-export type AuthConfig = Pick<
-  Env,
-  'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'WEB_ORIGIN' | 'AUTH_SIGN_UP_ENABLED' | 'NODE_ENV'
->
+export type AuthConfig = Pick<Env, 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'WEB_ORIGIN' | 'NODE_ENV'>
 
 /** Prefix of API keys (`hte_…`); also accepted as `Authorization: Bearer hte_…`. */
 export const API_KEY_PREFIX = 'hte_'
@@ -20,20 +16,16 @@ export const API_KEY_PREFIX = 'hte_'
 /** Permissions of every API key: scope `agent` (agent restrictions, see `services/permissions.ts`). */
 export const AGENT_KEY_PERMISSIONS = { scope: ['agent'] }
 
-const SIGN_UP_PATH = '/sign-up/email'
-
 async function userCount(db: Db): Promise<number> {
   const [row] = await db.select({ value: count() }).from(schema.user)
   return row?.value ?? 0
 }
 
+/**
+ * Better Auth: e-mail/password sign-in, sessions, API keys. There is no sign-up: users are created with
+ * `pnpm --filter @hte/api user:create` (`users.ts`); the first user becomes admin.
+ */
 export function createAuth(db: Db, config: AuthConfig) {
-  /**
-   * Public sign-up is open only while no user exists (the first account becomes admin) or if
-   * `AUTH_SIGN_UP_ENABLED=true`. Further accounts: `pnpm --filter @hte/api user:create` (bypasses this check).
-   */
-  const signUpAllowed = async () => config.AUTH_SIGN_UP_ENABLED || (await userCount(db)) === 0
-
   return betterAuth({
     appName: 'Haustechnik Esterbauer',
     secret: config.BETTER_AUTH_SECRET,
@@ -42,31 +34,23 @@ export function createAuth(db: Db, config: AuthConfig) {
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     emailAndPassword: {
       enabled: true,
+      // No public registration (`/api/auth/sign-up/email` answers with an error).
+      disableSignUp: true,
       minPasswordLength: 10,
     },
     user: {
       additionalFields: {
-        // `admin` | `user`; never settable via sign-up (input: false). See databaseHooks below.
+        // `admin` | `user`; set by `user:create` (input: false: never from a request). See databaseHooks below.
         role: { type: 'string', required: false, defaultValue: 'user', input: false },
       },
-    },
-    hooks: {
-      before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === SIGN_UP_PATH && !(await signUpAllowed())) {
-          throw new APIError('FORBIDDEN', {
-            code: 'SIGN_UP_DISABLED',
-            message: 'Die Registrierung ist geschlossen. Neue Benutzer legt ein Administrator an (pnpm --filter @hte/api user:create).',
-          })
-        }
-      }),
     },
     databaseHooks: {
       user: {
         create: {
           before: async (user, ctx) => {
+            // Users are created by the CLI only (no endpoint context); refuse anything coming in over HTTP.
+            if (ctx?.path) return false
             const existing = await userCount(db)
-            // Second guard right before the insert (sign-up only; the CLI creates users without an endpoint context).
-            if (ctx?.path === SIGN_UP_PATH && !config.AUTH_SIGN_UP_ENABLED && existing > 0) return false
             const role: UserRole = existing === 0 || (user as { role?: unknown }).role === 'admin' ? 'admin' : 'user'
             return { data: { ...user, role } }
           },

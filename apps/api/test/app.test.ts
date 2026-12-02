@@ -47,6 +47,8 @@ describe('system', () => {
 
 describe('auth', () => {
   const creds = { email: 'anna@example.com', password: 'correct-horse-battery', name: 'Anna' }
+  const signUp = (app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, email: string, extra = {}) =>
+    app.request('/api/auth/sign-up/email', json({ email, password: 'correct-horse-battery', name: email, ...extra }))
 
   it('rejects protected route without a session', async () => {
     const res = await t.app.request('/api/me')
@@ -54,14 +56,22 @@ describe('auth', () => {
     expect(await res.json()).toEqual({ error: 'unauthorized', message: 'Nicht angemeldet' })
   })
 
-  it('signs up, signs in and authenticates with the session cookie', async () => {
-    const signUp = await t.app.request('/api/auth/sign-up/email', json(creds))
-    expect(signUp.status).toBe(200)
+  it('has no sign-up – not even for the first user of an installation', async () => {
+    const fresh = await createTestApp()
+    try {
+      const res = await signUp(fresh.app, 'first@example.com')
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect((await signUp(fresh.app, 'x@example.com', { role: 'admin' })).status).toBeGreaterThanOrEqual(400)
+      const signedIn = await fresh.app.request('/api/auth/sign-in/email', json({ email: 'first@example.com', password: 'correct-horse-battery' }))
+      expect(signedIn.status).toBe(401)
+    } finally {
+      await fresh.close()
+    }
+  })
 
-    const signIn = await t.app.request(
-      '/api/auth/sign-in/email',
-      json({ email: creds.email, password: creds.password }),
-    )
+  it('signs in a user created by user:create and authenticates with the session cookie', async () => {
+    await createUserAccount(t.auth, { ...creds, role: 'user' })
+    const signIn = await t.app.request('/api/auth/sign-in/email', json({ email: creds.email, password: creds.password }))
     expect(signIn.status).toBe(200)
     const cookie = cookieHeader(signIn)
     expect(cookie).toContain('session_token')
@@ -81,61 +91,35 @@ describe('auth', () => {
   })
 })
 
-describe('auth with sign-up disabled (default)', () => {
-  const signUp = (app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, email: string) =>
-    app.request('/api/auth/sign-up/email', json({ email, password: 'correct-horse-battery', name: email }))
-
-  it('allows only the first sign-up (admin); further users come from user:create', async () => {
-    const closed = await createTestApp({ signUpEnabled: false })
+describe('user:create', () => {
+  it('creates users with roles, rejects duplicates and short passwords, updates role and password', async () => {
+    const t2 = await createTestApp()
     try {
-      const first = await signUp(closed.app, 'first@example.com')
-      expect(first.status).toBe(200)
-      expect(((await first.json()) as { user: { role: string } }).user.role).toBe('admin')
-      const second = await signUp(closed.app, 'second@example.com')
-      expect(second.status).toBe(403)
-      expect(await second.json()).toMatchObject({ code: 'SIGN_UP_DISABLED' })
-      // role can't be chosen at sign-up
-      const sneaky = await closed.app.request(
-        '/api/auth/sign-up/email',
-        json({ email: 'x@example.com', password: 'correct-horse-battery', name: 'X', role: 'admin' }),
-      )
-      expect(sneaky.status).toBeGreaterThanOrEqual(400)
-
-      // CLI path (user:create): bypasses the closed sign-up
-      const created = await createUserAccount(closed.auth, { email: 'Berta@Example.com', name: 'Berta', password: 'correct-horse-battery', role: 'user' })
+      expect(await createUserAccount(t2.auth, { email: 'a@example.com', name: 'A', password: 'correct-horse-battery', role: 'user' })).toMatchObject({
+        role: 'admin', // first user of an installation
+      })
+      const created = await createUserAccount(t2.auth, { email: 'Berta@Example.com', name: 'Berta', password: 'correct-horse-battery', role: 'user' })
       expect(created).toMatchObject({ email: 'berta@example.com', role: 'user', created: true })
-      await expect(createUserAccount(closed.auth, { email: 'berta@example.com', name: 'B', password: 'correct-horse-battery', role: 'user' })).rejects.toThrow(
+      await expect(createUserAccount(t2.auth, { email: 'berta@example.com', name: 'B', password: 'correct-horse-battery', role: 'user' })).rejects.toThrow(
         'bereits',
       )
-      await expect(createUserAccount(closed.auth, { email: 'c@example.com', name: 'C', password: 'short', role: 'user' })).rejects.toThrow('mindestens 10')
-      const signedIn = await closed.app.request('/api/auth/sign-in/email', json({ email: 'berta@example.com', password: 'correct-horse-battery' }))
+      await expect(createUserAccount(t2.auth, { email: 'c@example.com', name: 'C', password: 'short', role: 'user' })).rejects.toThrow('mindestens 10')
+      const signedIn = await t2.app.request('/api/auth/sign-in/email', json({ email: 'berta@example.com', password: 'correct-horse-battery' }))
       expect(signedIn.status).toBe(200)
-      const me = await closed.app.request('/api/me', { headers: { cookie: cookieHeader(signedIn) } })
+      const me = await t2.app.request('/api/me', { headers: { cookie: cookieHeader(signedIn) } })
       expect(await me.json()).toMatchObject({ role: 'user' })
 
       // --update: promote + new password
-      expect(await updateUserAccount(closed.auth, { email: 'berta@example.com', role: 'admin', password: 'another-long-password' })).toMatchObject({
+      expect(await updateUserAccount(t2.auth, { email: 'berta@example.com', role: 'admin', password: 'another-long-password' })).toMatchObject({
         role: 'admin',
         created: false,
       })
-      const again = await closed.app.request('/api/auth/sign-in/email', json({ email: 'berta@example.com', password: 'another-long-password' }))
+      const again = await t2.app.request('/api/auth/sign-in/email', json({ email: 'berta@example.com', password: 'another-long-password' }))
       expect(again.status).toBe(200)
-      const me2 = await closed.app.request('/api/me', { headers: { cookie: cookieHeader(again) } })
+      const me2 = await t2.app.request('/api/me', { headers: { cookie: cookieHeader(again) } })
       expect(await me2.json()).toMatchObject({ role: 'admin' })
     } finally {
-      await closed.close()
-    }
-  })
-
-  it('makes a user created by the CLI on an empty installation admin', async () => {
-    const fresh = await createTestApp({ signUpEnabled: false })
-    try {
-      expect(await createUserAccount(fresh.auth, { email: 'a@example.com', name: 'A', password: 'correct-horse-battery', role: 'user' })).toMatchObject({
-        role: 'admin',
-      })
-      expect((await signUp(fresh.app, 'b@example.com')).status).toBe(403)
-    } finally {
-      await fresh.close()
+      await t2.close()
     }
   })
 })
@@ -144,12 +128,12 @@ describe('roles', () => {
   it('lets only admins change settings, number ranges and run imports', async () => {
     const t2 = await createTestApp()
     try {
-      const admin = api(t2.app, await signIn(t2.app, 'admin@example.com'))
-      const user = api(t2.app, await signIn(t2.app, 'user@example.com'))
+      const admin = api(t2.app, await signIn(t2, 'admin@example.com'))
+      const user = api(t2.app, await signIn(t2, 'user@example.com'))
       for (const [method, path, body] of [
         ['PUT', '/api/settings/company', company],
         ['PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{SEQ}' } }],
-        ['PUT', '/api/settings/app', { agentsMayExport: true }],
+        ['PUT', '/api/settings/app', { agentsMayIssue: true }],
         ['POST', '/api/import/legacy', { dump: [], dryRun: true }],
       ] as const) {
         const res = await user(method, path, body)
@@ -157,8 +141,8 @@ describe('roles', () => {
         expect(await res.json()).toMatchObject({ error: 'forbidden', message: expect.stringContaining('Administratoren') })
       }
       expect((await admin('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{SEQ}' } })).status).toBe(200)
-      expect(await (await admin('PUT', '/api/settings/app', { agentsMayExport: true })).json()).toEqual({ agentsMayExport: true })
-      expect(await (await user('GET', '/api/settings/app')).json()).toEqual({ agentsMayExport: true })
+      expect(await (await admin('PUT', '/api/settings/app', { agentsMayIssue: true })).json()).toEqual({ agentsMayIssue: true })
+      expect(await (await user('GET', '/api/settings/app')).json()).toEqual({ agentsMayIssue: true })
       expect((await admin('POST', '/api/import/legacy', { dump: [], dryRun: true })).status).toBe(200)
     } finally {
       await t2.close()
@@ -170,7 +154,7 @@ describe('API keys (agents)', () => {
   it('creates an agent key; REST requests with it get the agent restrictions', async () => {
     const t2 = await createTestApp()
     try {
-      const cookie = await signIn(t2.app, 'owner@example.com') // admin
+      const cookie = await signIn(t2, 'owner@example.com') // admin
       const created = await t2.app.request('/api/auth/api-key/create', {
         method: 'POST',
         headers: { cookie, origin: TEST_ORIGIN, 'content-type': 'application/json' },
@@ -207,15 +191,19 @@ describe('API keys (agents)', () => {
       const draft = await withKey('POST', '/api/documents', { type: 'INVOICE', date: '2027-03-01', customer: { name: 'Max', address: 'Linz' } })
       expect(draft.status).toBe(201)
       const { document } = (await draft.json()) as { document: { id: string; version: number } }
+      // A document a person marked as sent (not issued): agents may neither change nor delete it.
+      const session = api(t2.app, cookie)
+      const sent = (await (await session('POST', '/api/documents', { type: 'OFFER', status: 'SENT' })).json()) as { document: { id: string } }
       const denied: [string, string, unknown?][] = [
         ['POST', '/api/documents', { type: 'INVOICE', status: 'SENT' }],
         ['POST', '/api/documents', { type: 'OFFER', number: 'A-1' }],
         ['PATCH', `/api/documents/${document.id}`, { version: 1, number: '2027-001' }],
         ['PATCH', `/api/documents/${document.id}`, { version: 1, status: 'SENT' }],
-        ['DELETE', `/api/documents/${document.id}`],
-        ['POST', `/api/documents/${document.id}/export`, {}],
+        ['PATCH', `/api/documents/${sent.document.id}`, { version: 1, subject: 'x' }],
+        ['DELETE', `/api/documents/${sent.document.id}`],
+        ['POST', `/api/documents/${document.id}/issue`, {}],
         ['PUT', '/api/settings/company', company],
-        ['PUT', '/api/settings/app', { agentsMayExport: true }],
+        ['PUT', '/api/settings/app', { agentsMayIssue: true }],
         ['POST', '/api/import/legacy', { dump: [], dryRun: true }],
       ]
       for (const [method, path, body] of denied) {
@@ -224,8 +212,10 @@ describe('API keys (agents)', () => {
         expect(await res.json()).toMatchObject({ error: 'forbidden' })
       }
       expect((await withKey('PATCH', `/api/documents/${document.id}`, { version: 1, subject: 'ok' })).status).toBe(200)
+      // Drafts that were never issued may be deleted by agents.
+      expect((await withKey('DELETE', `/api/documents/${document.id}`)).status).toBe(200)
       // The same session user may do all of this.
-      expect((await api(t2.app, cookie)('DELETE', `/api/documents/${document.id}`)).status).toBe(200)
+      expect((await session('DELETE', `/api/documents/${sent.document.id}`)).status).toBe(200)
       // API keys don't open Better Auth endpoints (no session from a key).
       expect((await withKey('GET', '/api/auth/get-session')).status).toBe(200)
       expect(await (await withKey('GET', '/api/auth/get-session')).json()).toBeNull()
@@ -239,7 +229,7 @@ describe('request limits and error shape', () => {
   it('rejects bodies over 1 MB (import: more), malformed JSON, all as JSON errors', async () => {
     const t2 = await createTestApp({ bodyLimits: { default: 1024, import: 64 * 1024 } })
     try {
-      const call = api(t2.app, await signIn(t2.app))
+      const call = api(t2.app, await signIn(t2))
       const big = await call('POST', '/api/documents', { type: 'OFFER', subject: 'x'.repeat(2000) })
       expect(big.status).toBe(413)
       expect(await big.json()).toEqual({ error: 'payload_too_large', message: expect.stringContaining('zu groß') })
@@ -248,7 +238,7 @@ describe('request limits and error shape', () => {
       const importBig = await call('POST', '/api/import/legacy', { dump: [], dryRun: true, pad: 'x'.repeat(70 * 1024) })
       expect(importBig.status).toBe(413)
 
-      const cookie = await signIn(t2.app)
+      const cookie = await signIn(t2)
       const malformed = await t2.app.request('/api/documents', {
         method: 'POST',
         headers: { cookie, origin: TEST_ORIGIN, 'content-type': 'application/json' },
@@ -264,7 +254,7 @@ describe('request limits and error shape', () => {
   it('uses the default limit of 1 MB', async () => {
     const t2 = await createTestApp()
     try {
-      const call = api(t2.app, await signIn(t2.app))
+      const call = api(t2.app, await signIn(t2))
       const res = await call('POST', '/api/documents', { type: 'OFFER', subject: 'x'.repeat(1024 * 1024) })
       expect(res.status).toBe(413)
     } finally {
@@ -280,8 +270,9 @@ describe('environment', () => {
     DATABASE_URL: 'postgres://invoice:pw@localhost:5432/invoice',
   }
 
-  it('closes the sign-up by default', () => {
-    expect(loadEnv(base).AUTH_SIGN_UP_ENABLED).toBe(false)
+  it('has file storage defaults (directory, 20 MB, agents 5 MB)', () => {
+    expect(loadEnv(base)).toMatchObject({ FILE_STORAGE_DIR: './data/files', FILE_MAX_MB: 20, AGENT_FILE_MAX_MB: 5 })
+    expect(loadEnv({ ...base, FILE_MAX_MB: '50' }).FILE_MAX_MB).toBe(50)
   })
 
   it('rejects the placeholders of .env.example in production', () => {

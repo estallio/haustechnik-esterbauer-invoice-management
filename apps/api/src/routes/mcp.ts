@@ -5,6 +5,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { createMcpServer } from '../mcp/server.ts'
 import { requireSession } from '../middleware/require-session.ts'
+import { DEFAULT_AGENT_FILE_MAX_BYTES, base64RequestBytes } from '../services/files.ts'
 import type { AppEnv } from '../types.ts'
 import { serviceContext } from './common.ts'
 
@@ -21,7 +22,9 @@ export function registerMcp(app: OpenAPIHono<AppEnv>) {
     }
     const server = createMcpServer(serviceContext(c, { agent: true }))
     // Stateless: no session id; JSON responses instead of SSE for POST.
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+    // Body limit: room for `attach_file` (Base64) – at least the SDK default of 4 MiB.
+    const maxRequestBodySize = Math.max(4 * 1024 * 1024, base64RequestBytes(c.get('files')?.agentMaxBytes ?? DEFAULT_AGENT_FILE_MAX_BYTES))
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize })
     await server.connect(transport)
     try {
       return await transport.handleRequest(c.req.raw)

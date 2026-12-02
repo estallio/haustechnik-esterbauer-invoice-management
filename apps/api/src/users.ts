@@ -1,4 +1,4 @@
-// User administration without the HTTP sign-up (which is closed once the first user exists): used by the CLI
+// User administration (there is no HTTP sign-up): used by the CLI
 // `pnpm --filter @hte/api user:create`. Passwords are hashed by Better Auth.
 import type { Auth } from './auth.ts'
 import { USER_ROLES } from './db/schema/index.ts'
@@ -29,7 +29,7 @@ function validate(input: Partial<UserAccountInput>): void {
   if (input.role !== undefined && !USER_ROLES.includes(input.role)) throw new Error(`Rolle muss ${USER_ROLES.join(' oder ')} sein.`)
 }
 
-/** Creates a user with e-mail/password login (bypasses the closed sign-up). Fails if the e-mail exists. */
+/** Creates a user with e-mail/password login. Fails if the e-mail exists. */
 export async function createUserAccount(auth: Auth, input: UserAccountInput): Promise<UserAccount> {
   validate(input)
   if (!input.name.trim()) throw new Error('Der Name fehlt.')

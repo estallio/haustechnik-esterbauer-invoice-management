@@ -1,41 +1,43 @@
-// Export (finalize): the explicit step that turns a draft into an issued document. Rendering the PDF happens
-// outside of database locks, in three steps:
-// 1. short transaction (row lock): permission + version check, checks (errors block: `export_blocked`, 422), invoice
-//    date → export date if earlier (first export, info `DATE_SET_TO_EXPORT_DATE`), next number of the number range
-//    if the document has none (reserved) – committed, so concurrent edits based on the old version fail (409),
+// Issue (Rechnung ausstellen): the explicit step that generates the final PDF and freezes it (stored as a file of kind
+// `issued_pdf`), assigning the next number if the document has none. A PDF preview (`pdf.ts`) is always possible and
+// never issues anything. Rendering happens outside of database locks, in three steps:
+// 1. short transaction (row lock): permission + version check, checks (errors block: `issue_blocked`, 422), invoice
+//    date → issue date if earlier (first issue, info `DATE_SET_TO_ISSUE_DATE`), next number of the number range if the
+//    document has none (reserved) – committed, so concurrent edits based on the old version fail (409),
 // 2. render the PDF via the PDF service (bounded: `PdfServiceConfig.timeoutMs`, default 20 s; at most
 //    `limiter.concurrency` renders at once, 503 `busy` when saturated),
-// 3. short transaction: status DRAFT → SENT, first export time, number recorded as issued (`issued_numbers`, never
-//    reissued), PDF stored (`document_exports`), audit log entry.
+// 3. short transaction: status DRAFT → SENT, first issue time, number recorded as issued (`issued_numbers`, never
+//    reissued), PDF stored as file (`files`, kind `issued_pdf`), audit log entry.
 // If rendering fails, step 1 is compensated: number reservation released, date and version restored – no number is
-// consumed, nothing changes. Exports of the same document are serialized within the process.
-import { exportDateCheck, hasErrors, isoDateInTimeZone } from '@hte/shared'
+// consumed, nothing changes. Issuing again stores a new frozen PDF (the earlier ones are kept). Issues of the same
+// document are serialized within the process.
+import { hasErrors, isoDateInTimeZone, issueDateCheck } from '@hte/shared'
 import type { Check } from '@hte/shared'
-import { createHash, randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import { documentExports, documents } from '../db/schema/index.ts'
+import { documents } from '../db/schema/index.ts'
 import { appendAudit } from './audit.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { assertVersion, documentChecks, documentResult, findRow, toStored } from './documents.ts'
 import type { NumberChange } from './documents.ts'
 import { ServiceError, parseOrThrow } from './errors.ts'
+import { storeFile } from './files.ts'
 import { recordIssuedNumber, releaseReservation, reserveNextNumber } from './numbers.ts'
 import { forbidden, isAgent } from './permissions.ts'
 import { callPdfService, limiterOf } from './pdf.ts'
 import type { RenderedPdf } from './pdf.ts'
-import { ExportInputSchema } from './schemas.ts'
-import type { DocumentResult, ExportInput, StoredDocument } from './schemas.ts'
+import { IssueInputSchema } from './schemas.ts'
+import type { DocumentResult, FileInfo, IssueInput, StoredDocument } from './schemas.ts'
 import { getAppSettings, requireCompanySettings } from './settings.ts'
 
-export interface ExportResult extends DocumentResult {
+export interface IssueResult extends DocumentResult {
+  /** The frozen PDF (file of kind `issued_pdf`). */
+  file: FileInfo
+  /** Its content (for MCP, which embeds it). */
   pdf: RenderedPdf
 }
 
-/** REST path of the PDF of a document (exported: the stored PDF of the last export). */
-export const pdfDownloadPath = (id: string) => `/api/documents/${id}/pdf`
-
-/** Exports of the same document run one after another (in this process). */
+/** Issues of the same document run one after another (in this process). */
 const running = new Map<string, Promise<unknown>>()
 
 async function serialized<T>(id: string, task: () => Promise<T>): Promise<T> {
@@ -59,24 +61,25 @@ interface Prepared {
   infoChecks: Check[]
 }
 
-export async function exportDocument(ctx: ServiceContext, id: string, input: ExportInput = {}): Promise<ExportResult> {
-  const data = parseOrThrow(ExportInputSchema, input, 'Export')
-  if (isAgent(ctx) && !(await getAppSettings(ctx)).agentsMayExport) {
-    throw forbidden('Agents dürfen Belege nicht exportieren (Einstellung „agentsMayExport“ ist aus). Bitte in der App exportieren.')
+/** Issues a document (Rechnung ausstellen): final PDF frozen as file, number assigned if none. */
+export async function issueDocument(ctx: ServiceContext, id: string, input: IssueInput = {}): Promise<IssueResult> {
+  const data = parseOrThrow(IssueInputSchema, input, 'Ausstellen')
+  if (isAgent(ctx) && !(await getAppSettings(ctx)).agentsMayIssue) {
+    throw forbidden('Agents dürfen Belege nicht ausstellen (Einstellung „agentsMayIssue“ ist aus). Bitte in der App ausstellen.')
   }
-  return serialized(id, () => limiterOf(ctx).run(() => runExport(ctx, id, data.version)))
+  return serialized(id, () => limiterOf(ctx).run(() => runIssue(ctx, id, data.version)))
 }
 
-async function runExport(ctx: ServiceContext, id: string, expectedVersion: number | undefined): Promise<ExportResult> {
+async function runIssue(ctx: ServiceContext, id: string, expectedVersion: number | undefined): Promise<IssueResult> {
   const prepared = await prepare(ctx, id, expectedVersion)
   const company = await requireCompanySettings(ctx)
   let pdf: RenderedPdf
   try {
-    // The limiter slot is already held by `exportDocument`.
+    // The limiter slot is already held by `issueDocument`.
     pdf = await callPdfService(ctx, prepared.stored, company)
   } catch (error) {
     await compensate(ctx, prepared).catch((compensationError: unknown) => {
-      console.error(`Export ${id}: compensation failed`, compensationError)
+      console.error(`Issue ${id}: compensation failed`, compensationError)
     })
     throw error
   }
@@ -88,22 +91,22 @@ async function prepare(ctx: ServiceContext, id: string, expectedVersion: number 
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, id, { forUpdate: true })
     assertVersion(row, expectedVersion)
-    if (isAgent(ctx) && (row.status !== 'DRAFT' || row.exportedAt !== null)) {
-      throw forbidden('Agents dürfen nur nie exportierte Entwürfe exportieren.')
+    if (isAgent(ctx) && (row.status !== 'DRAFT' || row.issuedAt !== null)) {
+      throw forbidden('Agents dürfen nur nie ausgestellte Entwürfe ausstellen.')
     }
     const infoChecks: Check[] = []
-    const firstExport = row.exportedAt === null
-    // Invoices: the date of issue is the export date if the draft date is earlier.
+    const firstIssue = row.issuedAt === null
+    // Invoices: the date of issue is today if the draft date is earlier.
     const today = isoDateInTimeZone(nowOf(ctx))
-    const date = firstExport && row.type === 'INVOICE' && row.date < today ? today : row.date
-    if (date !== row.date) infoChecks.push(exportDateCheck(row.date, date))
+    const date = firstIssue && row.type === 'INVOICE' && row.date < today ? today : row.date
+    if (date !== row.date) infoChecks.push(issueDateCheck(row.date, date))
 
     const blocking = await documentChecks(tx, { ...toStored(row), date })
     if (hasErrors(blocking)) {
       const errors = blocking.filter((check) => check.severity === 'error')
       throw new ServiceError(
-        'export_blocked',
-        `Export nicht möglich (${errors.length} Fehler): ${errors.map((check) => check.message).join(' ')}`,
+        'issue_blocked',
+        `Ausstellen nicht möglich (${errors.length} Fehler): ${errors.map((check) => check.message).join(' ')}`,
         { checks: blocking, details: { documentId: id } },
       )
     }
@@ -128,8 +131,8 @@ async function prepare(ctx: ServiceContext, id: string, expectedVersion: number 
   })
 }
 
-/** Step 3: mark as exported, record the number, store the PDF, audit log. */
-async function finish(ctx: ServiceContext, prepared: Prepared, pdf: RenderedPdf): Promise<ExportResult> {
+/** Step 3: mark as issued, record the number, store the PDF as file, audit log. */
+async function finish(ctx: ServiceContext, prepared: Prepared, pdf: RenderedPdf): Promise<IssueResult> {
   const { stored: rendered } = prepared
   return ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, rendered.id, { forUpdate: true })
@@ -137,43 +140,38 @@ async function finish(ctx: ServiceContext, prepared: Prepared, pdf: RenderedPdf)
       // Changed while rendering: the PDF doesn't match the stored document any more.
       throw new ServiceError(
         'version_conflict',
-        'Der Beleg wurde während des Exports geändert. Bitte neu laden und erneut exportieren.',
+        'Der Beleg wurde während des Ausstellens geändert. Bitte neu laden und erneut ausstellen.',
         { details: { currentVersion: row.version } },
       )
     }
     const now = nowOf(ctx)
     const status = row.status === 'DRAFT' ? 'SENT' : row.status
     let stored = rendered
-    if (status !== row.status || row.exportedAt === null) {
+    if (status !== row.status || row.issuedAt === null) {
       const [updated] = await tx
         .update(documents)
-        .set({ status, exportedAt: row.exportedAt ?? now, updatedAt: now, version: row.version + 1 })
+        .set({ status, issuedAt: row.issuedAt ?? now, updatedAt: now, version: row.version + 1 })
         .where(and(eq(documents.id, row.id), eq(documents.version, row.version)))
         .returning()
       stored = toStored(updated!)
     }
     if (row.number) await recordIssuedNumber(tx, row.type, row.number, row.id)
-    const sha256 = createHash('sha256').update(pdf.pdf).digest('hex')
-    await tx.insert(documentExports).values({
-      id: randomUUID(),
-      documentId: row.id,
-      number: row.number,
+    const file = await storeFile(ctx, tx, {
+      kind: 'issued_pdf',
+      owner: { documentId: row.id },
       filename: pdf.filename,
-      pdf: pdf.pdf,
-      sizeBytes: pdf.pdf.length,
-      sha256,
-      createdBy: ctx.userId,
-      createdAt: now,
+      contentType: 'application/pdf',
+      data: pdf.pdf,
     })
     await appendAudit(tx, ctx, {
-      action: 'export',
+      action: 'issue',
       documentId: row.id,
       documentType: row.type,
       number: row.number,
-      details: { firstExport: row.exportedAt === null, sha256, sizeBytes: pdf.pdf.length, grossCents: row.grossCents },
+      details: { firstIssue: row.issuedAt === null, fileId: file.id, sha256: file.sha256, sizeBytes: file.sizeBytes, grossCents: row.grossCents },
     })
     const result = await documentResult(tx, stored, prepared.numberChange ? { numberChange: prepared.numberChange } : {})
-    return { ...result, checks: [...prepared.infoChecks, ...result.checks], pdf }
+    return { ...result, checks: [...prepared.infoChecks, ...result.checks], file, pdf }
   })
 }
 

@@ -142,8 +142,10 @@
       place(top + left, dy: 453.75pt, image("assets/background.png", width: 400pt))
       // weicher Auslauf unter der weißen Fläche, wenn die Tabelle auf der nächsten Seite weitergeht
       for e in query(<white-end>).filter(m => m.location().page() == 1) {
-        place(top + left, dx: 48pt, dy: e.location().position().y + 3pt,
-          rect(width: 505.28pt, height: 22pt, stroke: none, fill: gradient.linear(white, white.transparentize(100%), angle: 90deg)))
+        // beginnt leicht überlappend über dem Ende der weißen Fläche, damit keine Lücke (Strich) entsteht
+        place(top + left, dx: 48pt, dy: e.location().position().y - 6pt,
+          rect(width: 505.28pt, height: 30pt, stroke: none,
+            fill: gradient.linear((white, 0%), (white, 25%), (white.transparentize(100%), 100%), angle: 90deg)))
       }
       place(top + right, dx: -30pt, dy: 25.5pt, image("assets/logo.png", width: 217.5pt))
     }

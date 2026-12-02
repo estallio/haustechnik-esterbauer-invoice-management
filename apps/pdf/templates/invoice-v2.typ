@@ -364,8 +364,7 @@
 
 // weiß hinterlegt (wie die Tabelle), damit die Hintergrundgrafik Summen und Schlusstext nicht stört
 #block(width: 100%, fill: soft-white, outset: (x: fade-w), above: 0pt, breakable: false, sticky: true, { // sticky: keeps the closing text on the same page
-  // Zusammenfassung erst ab zwei Gruppen – bei einer Gruppe wäre sie nur eine Wiederholung
-  if real-groups.len() > 1 {
+  if real-groups.len() > 0 {
     v(24pt)
     block(width: 100%, stroke: (bottom: 0.75pt + accent), inset: (x: inset-x, bottom: 3pt),
       exo(weight: 600, size: 13.5pt, fill: accent-dark)[Zusammenfassung])

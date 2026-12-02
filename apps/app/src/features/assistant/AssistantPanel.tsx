@@ -1,0 +1,109 @@
+// Assistant tab of the context pane: chat with streaming, tool activity, suggestion chips, composer. The assistant
+// can only read and show things in this version; every change stays with the user.
+import { useChat } from '@ai-sdk/react'
+import { Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useMe } from '@/api/queries'
+import { Button } from '@/components/ui/button'
+import { selectActiveTab, useWorkspace } from '@/workspace/store'
+import './assistant.css'
+import { chatFor, resetChat } from './chat'
+import { Composer } from './Composer'
+import { MessageView } from './Messages'
+import { suggestionsFor } from './suggestions'
+
+export function AssistantPanel() {
+  const me = useMe()
+  const userId = me.data?.id ?? 'anonymous'
+  const [version, setVersion] = useState(0)
+  // `version` re-reads the (possibly new) chat after „Neuer Chat“.
+  const chat = (void version, chatFor(userId))
+  const { messages, status, error, sendMessage, stop, regenerate, clearError } = useChat({ chat })
+  const page = useWorkspace((s) => selectActiveTab(s).target.page)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+  const busy = status === 'submitted' || status === 'streaming'
+
+  // Keep the newest content in view unless the user scrolled up.
+  useEffect(() => {
+    const el = bodyRef.current
+    if (el && pinned.current) el.scrollTop = el.scrollHeight
+  }, [messages, status])
+
+  const send = (text: string) => {
+    pinned.current = true
+    clearError()
+    void sendMessage({ text })
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-10 flex-none items-center gap-2 border-b border-line px-4">
+        <span className="tag ai" title="Antworten kommen von einem KI-Modell und können Fehler enthalten.">
+          KI-Assistent
+        </span>
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={messages.length === 0 && !busy}
+          onClick={() => {
+            resetChat(userId)
+            setVersion((v) => v + 1)
+          }}
+        >
+          <Plus aria-hidden="true" />
+          Neuer Chat
+        </Button>
+      </div>
+      <div
+        ref={bodyRef}
+        className="as-body"
+        role="log"
+        aria-live="polite"
+        aria-label="Chatverlauf"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+        }}
+      >
+        {messages.length === 0 ? (
+          <>
+            <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
+            <div className="say leading-relaxed">
+              Ich suche Belege, Kunden und Artikel, prüfe Nummernfolgen und öffne Seiten und Tabs für dich. Ändern musst du selbst, ich lese und zeige nur.
+            </div>
+          </>
+        ) : (
+          messages.map((m, i) => <MessageView key={m.id} message={m} streaming={busy && i === messages.length - 1} />)
+        )}
+        {status === 'submitted' && messages.at(-1)?.role === 'user' && (
+          <div className="as-steps" aria-hidden="true">
+            <div>Denke nach …</div>
+          </div>
+        )}
+        {error && (
+          <div className="as-err" role="alert">
+            <span className="flex-1">{error.message.length < 200 ? error.message : 'Der Assistent ist gerade nicht erreichbar.'}</span>
+            <Button size="sm" onClick={() => void regenerate()}>
+              Erneut versuchen
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-none flex-col gap-2 px-3 pb-1">
+        {messages.length === 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {suggestionsFor(page).map((s) => (
+              <button key={s} type="button" className="pill h-auto border-solid py-1 text-left whitespace-normal" onClick={() => send(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <Composer busy={busy} onSend={send} onStop={() => void stop()} focusKey={version} />
+      <div className="say px-4 pb-3">KI-Assistent: Antworten können Fehler enthalten. Prüfe wichtige Angaben im Beleg.</div>
+    </div>
+  )
+}

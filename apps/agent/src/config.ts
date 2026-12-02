@@ -1,0 +1,45 @@
+// Environment configuration of the agent server. Secrets (MISTRAL_API_KEY) are only read here and never logged.
+export type ReasoningEffort = 'none' | 'low' | 'high'
+
+export interface AgentConfig {
+  port: number
+  /** Internal URL of the API (REST `/api/me` + MCP `/mcp`). */
+  apiUrl: string
+  /** Mistral La Plateforme key; without it the server runs with the scripted mock model. */
+  mistralApiKey: string | undefined
+  mistralBaseUrl: string
+  /** Model id on La Plateforme: DeepSeek V4.1 Flash hosted by Mistral. */
+  model: string
+  reasoningEffort: ReasoningEffort
+  /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
+  databaseUrl: string | undefined
+  /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
+  allowedOrigins: string[]
+  maxSteps: number
+}
+
+/** DeepSeek V4.1 Flash on La Plateforme (docs.mistral.ai/models/deepseek-v4-flash-1017: API id `deepseek-v4-1-flash-1017`). */
+export const DEFAULT_MODEL = 'deepseek-v4-1-flash-1017'
+// EU endpoint (data stays in the EU, the model is EU-hosted). Override with MISTRAL_BASE_URL.
+export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
+
+const efforts: readonly string[] = ['none', 'low', 'high']
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
+  const effort = env.AGENT_REASONING_EFFORT?.trim() || 'low'
+  if (!efforts.includes(effort)) throw new Error(`AGENT_REASONING_EFFORT must be one of ${efforts.join(', ')} (got "${effort}")`)
+  return {
+    port: Number(env.AGENT_PORT || env.PORT || 3302),
+    apiUrl: (env.API_INTERNAL_URL || 'http://localhost:3300').replace(/\/+$/, ''),
+    mistralApiKey: env.MISTRAL_API_KEY?.trim() || undefined,
+    mistralBaseUrl: env.MISTRAL_BASE_URL?.trim() || DEFAULT_MISTRAL_BASE_URL,
+    model: env.AGENT_MODEL?.trim() || DEFAULT_MODEL,
+    reasoningEffort: effort as ReasoningEffort,
+    databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
+    allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    maxSteps: Number(env.AGENT_MAX_STEPS || 8),
+  }
+}

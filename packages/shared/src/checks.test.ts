@@ -107,6 +107,40 @@ describe('runChecks', () => {
     expect(hasErrors(misplaced)).toBe(false)
   })
 
+  it('warnt bei Positionen und Alternativen ohne Bezeichnung (leere Zeilen besonders), blockiert aber nicht', () => {
+    const checks = runChecks(
+      invoice({
+        type: 'OFFER',
+        items: [
+          group('g'),
+          position('a'),
+          position('b', 0, { title: '  ' }),
+          position('c', 2500, { title: '', alternatives: [{ id: 'x', title: 'Variante', quantity: 1, unit: 'PIECES', unitPriceCents: 3000 }, { id: 'y', title: '', quantity: 1, unit: 'PIECES', unitPriceCents: 0 }] }),
+          position('d', 0, { title: '', text: 'nur Zusatztext' }),
+        ],
+      }),
+    )
+    const titles = checks.filter((c) => c.code === 'POSITION_TITLE_MISSING')
+    expect(titles).toEqual([
+      {
+        code: 'POSITION_TITLE_MISSING',
+        severity: 'warning',
+        message: 'Position 1.2 ist leer (keine Bezeichnung, 0,00\u00a0€) – sie wird so gedruckt. Bezeichnung ergänzen oder Zeile löschen.',
+        path: ['items', 2, 'title'],
+      },
+      { code: 'POSITION_TITLE_MISSING', severity: 'warning', message: 'Position 1.3 hat keine Bezeichnung.', path: ['items', 3, 'title'] },
+      {
+        code: 'POSITION_TITLE_MISSING',
+        severity: 'warning',
+        message: 'Alternative B zu Position 1.3 ist leer (keine Bezeichnung, 0,00\u00a0€) – sie wird so gedruckt. Bezeichnung ergänzen oder Zeile löschen.',
+        path: ['items', 3, 'alternatives', 1, 'title'],
+      },
+      { code: 'POSITION_TITLE_MISSING', severity: 'warning', message: 'Position 1.4 hat keine Bezeichnung.', path: ['items', 4, 'title'] },
+    ])
+    expect(hasErrors(checks)).toBe(false)
+    expect(codes(runChecks(invoice()))).not.toContain('POSITION_TITLE_MISSING')
+  })
+
   it('meldet Summe 0 als Hinweis und negative Summe als Warnung', () => {
     expect(find(runChecks(invoice({ items: [position('a', 0)] })), 'TOTAL_ZERO')?.severity).toBe('info')
     const negative = find(runChecks(invoice({ items: [position('a', -5000)] })), 'TOTAL_NEGATIVE')

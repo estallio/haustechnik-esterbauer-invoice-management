@@ -3,8 +3,12 @@
 // the target (and parsed back for deep links / the back button).
 import { z } from 'zod'
 
-export const DOCUMENT_VIEWS = ['todo', 'drafts', 'open-invoices', 'offers-sent'] as const
-export type DocumentView = (typeof DOCUMENT_VIEWS)[number]
+import { CUSTOMER_TABS, DOCUMENT_VIEWS, DocumentStatusFilterSchema, SETTINGS_SECTIONS } from '@hte/shared'
+import type { AppPage, AppTarget, CustomerTab, DocumentView, DocumentsFilter, SettingsSection } from '@hte/shared'
+
+// The schemas live in @hte/shared (the agent server uses the same ones for its UI tools).
+export { AppTargetSchema, CUSTOMER_TABS, DOCUMENT_VIEWS, DocumentStatusFilterSchema, DocumentsFilterSchema, SETTINGS_SECTIONS } from '@hte/shared'
+export type { AppPage, AppTarget, CustomerTab, DocumentView, DocumentsFilter, SettingsSection }
 
 export const DOCUMENT_VIEW_LABELS: Record<DocumentView, string> = {
   todo: 'Zu erledigen',
@@ -12,38 +16,6 @@ export const DOCUMENT_VIEW_LABELS: Record<DocumentView, string> = {
   'open-invoices': 'Offene Rechnungen',
   'offers-sent': 'Angebote beim Kunden',
 }
-
-export const DocumentStatusFilterSchema = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'INVOICED', 'PAID', 'CANCELLED'])
-
-export const DocumentsFilterSchema = z.object({
-  type: z.enum(['OFFER', 'INVOICE']).optional(),
-  /** Saved view (Zu erledigen, Entwürfe, …). */
-  view: z.enum(DOCUMENT_VIEWS).optional(),
-  status: DocumentStatusFilterSchema.optional(),
-  customerId: z.string().min(1).optional(),
-  q: z.string().optional(),
-  /** Only these documents (e.g. a list the assistant found). */
-  ids: z.array(z.string().min(1)).max(200).optional(),
-  year: z.int().min(1900).max(9999).optional(),
-})
-export type DocumentsFilter = z.infer<typeof DocumentsFilterSchema>
-
-export const CUSTOMER_TABS = ['overview', 'sites', 'documents', 'files'] as const
-export type CustomerTab = (typeof CUSTOMER_TABS)[number]
-
-export const SETTINGS_SECTIONS = ['company', 'numbers', 'app'] as const
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
-
-export const AppTargetSchema = z.discriminatedUnion('page', [
-  z.object({ page: z.literal('documents'), filter: DocumentsFilterSchema.optional() }),
-  z.object({ page: z.literal('document'), id: z.string().min(1), positionId: z.string().min(1).optional() }),
-  z.object({ page: z.literal('customers'), q: z.string().optional(), id: z.string().min(1).optional() }),
-  z.object({ page: z.literal('customer'), id: z.string().min(1), tab: z.enum(CUSTOMER_TABS).optional() }),
-  z.object({ page: z.literal('catalog'), q: z.string().optional(), supplierId: z.string().min(1).optional() }),
-  z.object({ page: z.literal('settings'), section: z.enum(SETTINGS_SECTIONS).optional() }),
-])
-export type AppTarget = z.infer<typeof AppTargetSchema>
-export type AppPage = AppTarget['page']
 
 /** List/overview pages live in the fixed home tab; detail pages (a document, a customer) get their own tabs. */
 export const LIST_PAGES = ['documents', 'customers', 'catalog', 'settings'] as const satisfies readonly AppPage[]

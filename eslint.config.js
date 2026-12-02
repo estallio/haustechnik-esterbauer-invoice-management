@@ -7,7 +7,7 @@ import tseslint from 'typescript-eslint';
 // information). typescript-eslint needs the classic TypeScript compiler API, which TypeScript 7 no longer ships:
 // the root devDependency `typescript@~6.0` is only used by the linter; type checking stays on TypeScript 7
 // (`pnpm typecheck` in each package).
-const tsFiles = ['apps/api/**/*.ts', 'apps/pdf/**/*.ts', 'packages/shared/**/*.ts', 'apps/app/**/*.{ts,tsx}'];
+const tsFiles = ['apps/api/**/*.ts', 'apps/agent/**/*.ts', 'apps/pdf/**/*.ts', 'packages/shared/**/*.ts', 'apps/app/**/*.{ts,tsx}'];
 // The new web app (React, browser).
 const appFiles = ['apps/app/**/*.{ts,tsx}'];
 

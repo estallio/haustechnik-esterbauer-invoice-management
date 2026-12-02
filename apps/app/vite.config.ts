@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 
 // Dev server: proxies the REST API and MCP to the API (`pnpm --filter @hte/api dev:local`, default port 3300).
-// Override with HTE_API_URL (environment or apps/app/.env.local).
+// Override with HTE_API_URL / HTE_AGENT_URL (environment or apps/app/.env.local).
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), 'HTE_'), ...process.env }
   const apiUrl = env.HTE_API_URL || 'http://localhost:3300'
   const proxy = { target: apiUrl, changeOrigin: false, xfwd: true }
+  // The assistant (apps/agent, `pnpm dev:agent`): streamed chat, same origin so the session cookie is sent along.
+  const agentProxy = { target: env.HTE_AGENT_URL || 'http://localhost:3302', changeOrigin: false, xfwd: true }
   return {
     plugins: [react(), tailwindcss()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
@@ -30,7 +32,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: Number(env.HTE_APP_PORT || 5173),
       strictPort: true,
-      proxy: { '/api': proxy, '/mcp': proxy, '/health': proxy },
+      proxy: { '/api': proxy, '/mcp': proxy, '/health': proxy, '/agent': agentProxy },
     },
     test: {
       environment: 'jsdom',

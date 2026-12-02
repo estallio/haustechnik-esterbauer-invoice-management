@@ -127,4 +127,28 @@ describe('ItemsEditor', () => {
     expect(screen.queryAllByLabelText('Bezeichnung')).toHaveLength(0)
     expect(screen.getByRole('table', { name: 'Positionen' })).toHaveTextContent('2 Positionen · 1 Rabatt · 1 Alternative')
   })
+
+  it('warns at a row without title once it is no longer being edited', async () => {
+    const user = userEvent.setup()
+    const { editor } = setup()
+    await user.click(screen.getByRole('button', { name: 'Position' }))
+    const table = screen.getByRole('table', { name: 'Positionen' })
+    // the new, empty line is selected (typing): no warning yet
+    expect(table).not.toHaveTextContent('Position 1.3 ist leer')
+    act(() => editor.select('p2'))
+    await vi.waitFor(() => expect(table).toHaveTextContent('Position 1.3 ist leer (keine Bezeichnung'))
+  })
+
+  it('pressing a drag handle does not select (and expand) the row – rows stay where they are while dragging', async () => {
+    const user = userEvent.setup()
+    const { editor } = setup()
+    act(() => editor.select('p1'))
+    const grip = screen.getByRole('button', { name: 'Position 1.2 verschieben (ziehen)' })
+    fireEvent.mouseDown(grip)
+    expect(editor.state.selectedId).toBe('p1')
+    expect(screen.getAllByLabelText('Zusatztext')).toHaveLength(1)
+    // a click without dragging still selects
+    await user.click(grip)
+    expect(editor.state.selectedId).toBe('p2')
+  })
 })

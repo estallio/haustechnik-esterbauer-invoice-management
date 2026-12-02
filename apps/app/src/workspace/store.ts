@@ -1,5 +1,11 @@
-// Workspace: open tabs, active tab, split view (docs/AGENT-KONZEPT.md § 4). A plain zustand store (no React needed),
-// so the assistant's UI tools can call `workspace.openTab(…)` etc. directly. Persisted per user in localStorage.
+// Workspace: open tabs in up to two tab groups side by side (like editor groups in VS Code), active group and tab
+// (docs/AGENT-KONZEPT.md § 4). A plain zustand store (no React needed), so the assistant's UI tools can call
+// `workspace.openTab(…)` etc. directly. Persisted per user in localStorage.
+//
+// Model: `tabs` holds every tab (in display order: first group, then second group); `groups` says which tabs belong
+// to which group, in which order, and which tab each group shows. The first group always starts with the home tab
+// (list pages). A group without tabs disappears (closing the last tab of the right group merges back to one group).
+// `activeTabId`, `layout` and `splitTabIds` are derived (kept for the assistant and existing callers).
 import { useStore } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import type { StateStorage } from 'zustand/middleware'
@@ -20,7 +26,19 @@ export interface WorkspaceTab {
   openedBy: OpenedBy
 }
 
+/** Tabs shown in one pane, with their own tab bar. */
+export interface TabGroup {
+  id: string
+  /** Order of the tabs in the group's tab bar (the first group starts with the home tab). */
+  tabIds: string[]
+  /** The tab the group shows. */
+  activeTabId: string
+}
+
 export type WorkspaceLayout = 'single' | 'split'
+
+/** Where a tab opens: in the active group (default), the other group (split view, created if needed) or a group id. */
+export type GroupTarget = 'active' | 'other' | (string & {})
 
 /** Banner after the assistant changed the view (with undo). */
 export interface WorkspaceNotice {
@@ -35,19 +53,22 @@ export interface AssistantChange {
   created: string[]
   /** The home tab before, if the assistant showed a list in it. */
   home: WorkspaceTab | null
-  activeTabId: string
-  layout: WorkspaceLayout
-  splitTabIds: string[]
+  /** Groups and the active group before. */
+  groups: TabGroup[]
+  activeGroupId: string
 }
 
-interface Snapshot {
+export interface WorkspaceState {
   tabs: WorkspaceTab[]
+  /** One group, or two side by side (left, right). */
+  groups: TabGroup[]
+  activeGroupId: string
+  /** Derived: the active group's tab. */
   activeTabId: string
+  /** Derived: `split` with two groups. */
   layout: WorkspaceLayout
+  /** Derived: the tabs shown side by side (each group's tab), empty without split. */
   splitTabIds: string[]
-}
-
-export interface WorkspaceState extends Snapshot {
   /** Owner of the persisted workspace; another user starts with a fresh workspace. */
   userId: string | null
   /** Most recently used tab ids, newest first (focus after closing, split partner). */
@@ -60,14 +81,16 @@ export interface OpenOptions {
   title?: string
   /** Open without focusing. */
   background?: boolean
+  /** Group to open the tab in (list pages always use the home tab). An open tab is moved there. */
+  group?: GroupTarget
 }
 
 export interface WorkspaceActions {
   /** Opens (or focuses) the target. List pages go to the home tab; a document/customer that is open is focused. */
   openTab(target: AppTarget, options?: OpenOptions): string
   /**
-   * Several tabs at once, optionally side by side (assistant: max. {@link MAX_TABS_PER_CALL} per call). Assistant calls
-   * show a notice with undo.
+   * Several tabs at once, optionally side by side (the first in the left group, the others in the right group;
+   * assistant: max. {@link MAX_TABS_PER_CALL} per call). Assistant calls show a notice with undo.
    */
   openTabs(targets: AppTarget[], options?: { openedBy?: OpenedBy; layout?: WorkspaceLayout }): string[]
   /**
@@ -75,20 +98,30 @@ export interface WorkspaceActions {
    * tab, the target opens in a new tab instead – nothing is ever discarded.
    */
   navigate(target: AppTarget, options?: OpenOptions): string
+  /** Shows the tab in its group and makes that group active. */
   focusTab(id: string): void
+  /** Makes the group active (focus follows the clicked pane). */
+  focusGroup(groupId: string): void
   /** Closes a tab (not the home tab). Returns false if it can't be closed. */
   closeTab(id: string): boolean
   /** Closes several tabs; `onlyAssistant` (assistant tool) only closes clean tabs the assistant opened. */
   closeTabs(ids: string[], options?: { onlyAssistant?: boolean }): string[]
+  /** Closes the other clean tabs of the tab's group. */
   closeOtherTabs(id: string): void
+  /** Moves a tab within its group (the home tab stays first). */
   moveTab(id: string, toIndex: number): void
+  /**
+   * Moves a tab to a group (`'new'`: a new group on the right, i.e. split; with two groups the right one) at an index
+   * (default: after the group's tab) and focuses it. The home tab stays in the first group.
+   */
+  moveTabToGroup(id: string, groupId: string | 'new', index?: number): void
   /** Changes the target of a tab in place (filters of a list, sub tab of a customer). */
   updateTarget(id: string, target: AppTarget): void
   setTitle(id: string, title: string): void
   setDirty(id: string, dirty: boolean): void
-  /** Two tabs side by side (`null` ends the split view). */
+  /** Two tabs side by side: the first in the left group, the second in the right group (`null` merges the groups). */
   setSplit(ids: [string, string] | null): void
-  /** Split the active tab with the most recently used other tab (or end the split). */
+  /** Moves the active tab next to the most recently used other tab (or merges the groups). */
   toggleSplit(): void
   undoNotice(): void
   dismissNotice(): void
@@ -100,6 +133,8 @@ export interface WorkspaceActions {
 export type Workspace = WorkspaceState & WorkspaceActions
 
 export const HOME_TAB_ID = 'home'
+export const MAIN_GROUP_ID = 'main'
+export const MAX_GROUPS = 2
 export const MAX_TABS = 12
 export const MAX_TABS_PER_CALL = 6
 export const STORAGE_KEY = 'hte.workspace.v1'
@@ -114,6 +149,8 @@ const homeTab = (target: AppTarget = { page: 'documents' }): WorkspaceTab => ({
 
 const initialState = (): WorkspaceState => ({
   tabs: [homeTab()],
+  groups: [{ id: MAIN_GROUP_ID, tabIds: [HOME_TAB_ID], activeTabId: HOME_TAB_ID }],
+  activeGroupId: MAIN_GROUP_ID,
   activeTabId: HOME_TAB_ID,
   layout: 'single',
   splitTabIds: [],
@@ -123,14 +160,102 @@ const initialState = (): WorkspaceState => ({
 })
 
 let counter = 0
-function newTabId(): string {
+function newId(prefix: string): string {
   counter += 1
   const random =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10)
-  return `t-${random}-${counter}`
+  return `${prefix}-${random}-${counter}`
 }
 
 const touch = (recent: string[], id: string) => [id, ...recent.filter((r) => r !== id)]
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i])
+
+/** The parts of the state the layout is built from. */
+type Base = Pick<WorkspaceState, 'tabs' | 'groups' | 'activeGroupId' | 'recent'>
+type Derived = Pick<WorkspaceState, 'tabs' | 'groups' | 'activeGroupId' | 'activeTabId' | 'layout' | 'splitTabIds'>
+
+/**
+ * Brings groups and tabs into a consistent shape: every tab in exactly one group, the home tab first in the first
+ * group, no empty groups (merge back), at most {@link MAX_GROUPS}, a valid tab per group and active group; derives
+ * `activeTabId`/`layout`/`splitTabIds` and the tab order. Unchanged parts keep their identity (fewer re-renders).
+ */
+export function settle(state: Base, previous?: Pick<WorkspaceState, 'tabs' | 'groups'>): Derived {
+  const byId = new Map(state.tabs.map((t) => [t.id, t]))
+  const seen = new Set<string>()
+  let groups = state.groups.map((g) => ({
+    ...g,
+    tabIds: g.tabIds.filter((id) => {
+      if (!byId.has(id) || seen.has(id) || id === HOME_TAB_ID) return false
+      seen.add(id)
+      return true
+    }),
+  }))
+  if (groups.length === 0) groups = [{ id: MAIN_GROUP_ID, tabIds: [], activeTabId: HOME_TAB_ID }]
+  // Too many groups (restored data): the extra ones join the last allowed group.
+  while (groups.length > MAX_GROUPS) {
+    const extra = groups.pop()!
+    groups[groups.length - 1]!.tabIds.push(...extra.tabIds)
+  }
+  // Tabs in no group: into the active group.
+  const orphans = state.tabs.filter((t) => t.id !== HOME_TAB_ID && !seen.has(t.id)).map((t) => t.id)
+  if (orphans.length > 0) (groups.find((g) => g.id === state.activeGroupId) ?? groups[0]!).tabIds.push(...orphans)
+  groups[0]!.tabIds.unshift(HOME_TAB_ID)
+  groups = groups.filter((g) => g.tabIds.length > 0)
+  groups = groups.map((g) => {
+    const activeTabId = g.tabIds.includes(g.activeTabId)
+      ? g.activeTabId
+      : (state.recent.find((id) => g.tabIds.includes(id)) ?? g.tabIds[0]!)
+    const old = previous?.groups.find((p) => p.id === g.id)
+    return old && old.activeTabId === activeTabId && sameIds(old.tabIds, g.tabIds) ? old : { ...g, activeTabId }
+  })
+  if (previous && groups.length === previous.groups.length && groups.every((g, i) => g === previous.groups[i])) groups = previous.groups
+  const activeGroup = groups.find((g) => g.id === state.activeGroupId) ?? groups[0]!
+  const ordered = groups.flatMap((g) => g.tabIds.map((id) => byId.get(id)!))
+  const tabs = ordered.length === state.tabs.length && ordered.every((t, i) => t === state.tabs[i]) ? state.tabs : ordered
+  const split = groups.length === 2
+  return {
+    tabs,
+    groups,
+    activeGroupId: activeGroup.id,
+    activeTabId: activeGroup.activeTabId,
+    layout: split ? 'split' : 'single',
+    splitTabIds: split ? groups.map((g) => g.activeTabId) : [],
+  }
+}
+
+/** The group a tab belongs to. */
+export const groupOf = (state: Pick<WorkspaceState, 'groups'>, tabId: string): TabGroup | undefined =>
+  state.groups.find((g) => g.tabIds.includes(tabId))
+
+/** Removes the tab from its group and inserts it into another one (index: position in the group's tab bar). */
+function insertInto(groups: TabGroup[], id: string, groupId: string, index?: number): TabGroup[] {
+  const without = groups.map((g) => (g.tabIds.includes(id) ? { ...g, tabIds: g.tabIds.filter((t) => t !== id) } : g))
+  return without.map((g) => {
+    if (g.id !== groupId) return g
+    const tabIds = [...g.tabIds]
+    const after = tabIds.indexOf(g.activeTabId)
+    let at = index ?? (after < 0 ? tabIds.length : after + 1)
+    // The home tab stays first.
+    if (tabIds[0] === HOME_TAB_ID) at = Math.max(1, at)
+    tabIds.splice(Math.max(0, Math.min(at, tabIds.length)), 0, id)
+    return { ...g, tabIds }
+  })
+}
+
+/** Resolves a group target; `other` creates the right group if there is only one (returned in `groups`). */
+function resolveGroup(state: Base, target: GroupTarget | undefined): { groups: TabGroup[]; groupId: string } {
+  const active = state.groups.find((g) => g.id === state.activeGroupId) ?? state.groups[0]!
+  if (!target || target === 'active') return { groups: state.groups, groupId: active.id }
+  if (target === 'other') {
+    const other = state.groups.find((g) => g.id !== active.id)
+    if (other) return { groups: state.groups, groupId: other.id }
+    const created: TabGroup = { id: newId('g'), tabIds: [], activeTabId: '' }
+    return { groups: [...state.groups, created], groupId: created.id }
+  }
+  return state.groups.some((g) => g.id === target)
+    ? { groups: state.groups, groupId: target }
+    : { groups: state.groups, groupId: active.id }
+}
 
 /** localStorage that never throws (private mode, quota, disabled storage). */
 export const safeStorage: StateStorage = {
@@ -169,14 +294,20 @@ const PersistedSchema = z.object({
       }),
     )
     .min(1),
-  activeTabId: z.string(),
+  groups: z
+    .array(z.object({ id: z.string().min(1), tabIds: z.array(z.string()), activeTabId: z.string() }))
+    .optional()
+    .catch(undefined),
+  activeGroupId: z.string().optional().catch(undefined),
+  // version 1 (before tab groups)
+  activeTabId: z.string().optional().catch(undefined),
   layout: z.enum(['single', 'split']).catch('single'),
   splitTabIds: z.array(z.string()).catch([]),
   userId: z.string().nullable().catch(null),
   recent: z.array(z.string()).catch([]),
 })
 
-/** Validates persisted data; anything broken falls back to a fresh workspace. */
+/** Validates persisted data (also the format before tab groups); anything broken falls back to a fresh workspace. */
 export function restoreWorkspace(persisted: unknown): WorkspaceState {
   const parsed = PersistedSchema.safeParse(persisted)
   if (!parsed.success) return initialState()
@@ -193,36 +324,61 @@ export function restoreWorkspace(persisted: unknown): WorkspaceState {
   }
   if (!tabs.some((t) => t.id === HOME_TAB_ID)) tabs.unshift(homeTab())
   const home = tabs.findIndex((t) => t.id === HOME_TAB_ID)
-  if (home > 0) tabs.unshift(...tabs.splice(home, 1))
-  if (!isListTarget(tabs[0]!.target)) tabs[0] = homeTab()
+  if (!isListTarget(tabs[home]!.target)) tabs[home] = homeTab()
   const ids = new Set(tabs.map((t) => t.id))
-  const activeTabId = ids.has(data.activeTabId) ? data.activeTabId : HOME_TAB_ID
-  const splitTabIds = data.splitTabIds.filter((id) => ids.has(id))
-  return {
-    tabs,
-    activeTabId,
-    layout: data.layout === 'split' && splitTabIds.length === 2 ? 'split' : 'single',
-    splitTabIds: splitTabIds.length === 2 ? splitTabIds : [],
-    userId: data.userId,
-    recent: data.recent.filter((id) => ids.has(id)),
-    notice: null,
+  const recent = data.recent.filter((id) => ids.has(id))
+  let groups: TabGroup[]
+  let activeGroupId: string
+  if (data.groups && data.groups.length > 0) {
+    groups = data.groups
+    activeGroupId = data.activeGroupId ?? groups[0]!.id
+  } else {
+    // Version 1: one list of tabs, optionally two of them side by side.
+    const split = data.layout === 'split' && data.splitTabIds.length === 2 && data.splitTabIds.every((id) => ids.has(id))
+    const right = split ? [data.splitTabIds[1]!, data.splitTabIds[0]!].find((id) => id !== HOME_TAB_ID) : undefined
+    const active = data.activeTabId && ids.has(data.activeTabId) ? data.activeTabId : HOME_TAB_ID
+    const left = split ? data.splitTabIds.find((id) => id !== right)! : active
+    groups = [{ id: MAIN_GROUP_ID, tabIds: tabs.map((t) => t.id).filter((id) => id !== right), activeTabId: left }]
+    if (right) groups.push({ id: 'right', tabIds: [right], activeTabId: right })
+    activeGroupId = right && active === right ? 'right' : MAIN_GROUP_ID
   }
+  const derived = settle({ tabs, groups, activeGroupId, recent })
+  return { ...derived, userId: data.userId, recent, notice: null }
 }
 
 export function createWorkspaceStore(options: { persist?: boolean } = {}) {
   const creator = (set: (fn: (s: Workspace) => Partial<Workspace>) => void, get: () => Workspace): Workspace => {
-    const snapshot = (): Snapshot => {
-      const { tabs, activeTabId, layout, splitTabIds } = get()
-      return { tabs, activeTabId, layout, splitTabIds }
+    /** Applies a change and settles the layout. */
+    const commit = (fn: (state: Workspace) => Partial<WorkspaceState> | null) =>
+      set((state) => {
+        const patch = fn(state)
+        if (!patch) return {}
+        const next = { ...state, ...patch }
+        return { ...patch, ...settle(next, state) }
+      })
+
+    /** Focus a tab: its group becomes active and shows it. */
+    const focusPatch = (state: Base, id: string): Partial<WorkspaceState> => {
+      const group = groupOf(state, id)
+      if (!group) return {}
+      return {
+        groups: state.groups.map((g) => (g.id === group.id && g.activeTabId !== id ? { ...g, activeTabId: id } : g)),
+        activeGroupId: group.id,
+        recent: touch(state.recent, id),
+      }
     }
 
-    /** Adds a tab (or reuses one) without focusing; returns the state change and the id. */
-    const place = (state: WorkspaceState, target: AppTarget, opts: OpenOptions): { tabs: WorkspaceTab[]; id: string } => {
+    /** Adds a tab (or reuses one) without focusing; returns the changed tabs/groups and the id. */
+    const place = (
+      state: Workspace | (Base & Workspace),
+      target: AppTarget,
+      opts: OpenOptions,
+    ): Pick<WorkspaceState, 'tabs' | 'groups'> & { id: string } => {
       if (isListTarget(target)) {
         const tabs = state.tabs.map((t) =>
           t.id === HOME_TAB_ID ? { ...t, target, title: opts.title ?? defaultTitle(target), openedBy: opts.openedBy ?? 'user' } : t,
         )
-        return { tabs, id: HOME_TAB_ID }
+        return { tabs, groups: state.groups, id: HOME_TAB_ID }
       }
       const key = targetKey(target)
       const existing = state.tabs.find((t) => t.id !== HOME_TAB_ID && targetKey(t.target) === key)
@@ -230,27 +386,32 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         const tabs = state.tabs.map((t) =>
           t.id === existing.id ? { ...t, target: { ...target }, ...(opts.title ? { title: opts.title } : {}) } : t,
         )
-        return { tabs, id: existing.id }
+        let groups = state.groups
+        if (opts.group && opts.group !== 'active') {
+          const resolved = resolveGroup(state, opts.group)
+          if (groupOf(state, existing.id)?.id !== resolved.groupId) groups = insertInto(resolved.groups, existing.id, resolved.groupId)
+        }
+        return { tabs, groups, id: existing.id }
       }
       const tab: WorkspaceTab = {
-        id: newTabId(),
+        id: newId('t'),
         target,
         title: opts.title ?? defaultTitle(target),
         dirty: false,
         openedBy: opts.openedBy ?? 'user',
       }
-      // New tabs go right after the active tab (like a browser).
-      const activeIndex = state.tabs.findIndex((t) => t.id === state.activeTabId)
-      const tabs = [...state.tabs]
-      tabs.splice(activeIndex < 0 ? tabs.length : activeIndex + 1, 0, tab)
-      return { tabs: evict(tabs, state, tab.id), id: tab.id }
+      // New tabs go right after the group's tab (like a browser).
+      const resolved = resolveGroup(state, opts.group)
+      const groups = insertInto(resolved.groups, tab.id, resolved.groupId)
+      const tabs = evict([...state.tabs, tab], { ...state, groups }, tab.id)
+      return { tabs, groups, id: tab.id }
     }
 
     /** Keeps at most MAX_TABS: closes the least recently used clean tabs that are not shown. */
-    const evict = (tabs: WorkspaceTab[], state: WorkspaceState, keepId: string): WorkspaceTab[] => {
+    const evict = (tabs: WorkspaceTab[], state: Pick<WorkspaceState, 'groups' | 'recent'>, keepId: string): WorkspaceTab[] => {
       let result = tabs
       while (result.length > MAX_TABS) {
-        const shown = new Set([HOME_TAB_ID, keepId, state.activeTabId, ...state.splitTabIds])
+        const shown = new Set([HOME_TAB_ID, keepId, ...state.groups.map((g) => g.activeTabId)])
         const candidates = result.filter((t) => !shown.has(t.id) && !t.dirty)
         if (candidates.length === 0) break
         const rank = (id: string) => {
@@ -263,14 +424,14 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       return result
     }
 
-    const withoutTabs = (state: WorkspaceState, ids: Set<string>): Partial<WorkspaceState> => {
-      const tabs = state.tabs.filter((t) => !ids.has(t.id))
+    const withoutTabs = (state: Base, ids: Set<string>): Partial<WorkspaceState> => {
       const recent = state.recent.filter((id) => !ids.has(id))
-      const splitTabIds = state.splitTabIds.filter((id) => !ids.has(id))
-      let activeTabId = state.activeTabId
-      if (ids.has(activeTabId)) activeTabId = recent.find((id) => tabs.some((t) => t.id === id)) ?? HOME_TAB_ID
-      const split = splitTabIds.length === 2
-      return { tabs, recent, activeTabId, layout: split ? state.layout : 'single', splitTabIds: split ? splitTabIds : [] }
+      return {
+        tabs: state.tabs.filter((t) => !ids.has(t.id)),
+        recent,
+        // settle() picks the most recently used tab of a group whose tab was closed and drops empty groups
+        groups: state.groups.map((g) => (g.tabIds.some((id) => ids.has(id)) ? { ...g, tabIds: g.tabIds.filter((id) => !ids.has(id)) } : g)),
+      }
     }
 
     return {
@@ -278,11 +439,11 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
 
       openTab(target, opts = {}) {
         let id = HOME_TAB_ID
-        set((state) => {
+        commit((state) => {
           const placed = place(state, target, opts)
           id = placed.id
-          if (opts.background) return { tabs: placed.tabs }
-          return { tabs: placed.tabs, ...focusPatch(state, placed.id) }
+          if (opts.background) return { tabs: placed.tabs, groups: placed.groups }
+          return { tabs: placed.tabs, ...focusPatch({ ...state, tabs: placed.tabs, groups: placed.groups }, placed.id) }
         })
         return id
       },
@@ -290,24 +451,39 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       openTabs(targets, opts = {}) {
         const openedBy = opts.openedBy ?? 'user'
         const list = openedBy === 'assistant' ? targets.slice(0, MAX_TABS_PER_CALL) : targets
-        const before = snapshot()
+        const before = get()
         const existing = new Set(before.tabs.map((t) => t.id))
         const ids: string[] = []
-        set((state) => {
-          let current: WorkspaceState = state
+        commit((state) => {
+          let current: Base & Workspace = state
           for (const target of list) {
             const placed = place(current, target, { openedBy })
             ids.push(placed.id)
-            current = { ...current, tabs: placed.tabs, activeTabId: placed.id, recent: touch(current.recent, placed.id) }
+            const base = { ...current, tabs: placed.tabs, groups: placed.groups }
+            current = { ...base, ...focusPatch(base, placed.id) } as Base & Workspace
           }
           const detailIds = ids.filter((id) => id !== HOME_TAB_ID)
           const split = opts.layout === 'split' && detailIds.length >= 2
           const patch: Partial<WorkspaceState> = {
             tabs: current.tabs,
-            activeTabId: split ? detailIds[0]! : (ids[ids.length - 1] ?? state.activeTabId),
+            groups: current.groups,
+            activeGroupId: current.activeGroupId,
             recent: current.recent,
-            layout: split ? 'split' : state.layout,
-            splitTabIds: split ? [detailIds[0]!, detailIds[1]!] : state.splitTabIds,
+          }
+          if (split) {
+            // First target left, the others right; each group shows its first one, the left group is active.
+            const left = current.groups[0]!
+            const right = current.groups[1] ?? { id: newId('g'), tabIds: [], activeTabId: '' }
+            let groups = current.groups[1] ? current.groups : [...current.groups, right]
+            if (groupOf({ groups }, detailIds[0]!)?.id !== left.id) groups = insertInto(groups, detailIds[0]!, left.id)
+            for (const id of detailIds.slice(1)) {
+              if (groupOf({ groups }, id)?.id !== right.id) groups = insertInto(groups, id, right.id, Number.MAX_SAFE_INTEGER)
+            }
+            patch.groups = groups.map((g) =>
+              g.id === left.id ? { ...g, activeTabId: detailIds[0]! } : g.id === right.id ? { ...g, activeTabId: detailIds[1]! } : g,
+            )
+            patch.activeGroupId = left.id
+            patch.recent = touch(current.recent, detailIds[0]!)
           }
           if (openedBy === 'assistant' && ids.length > 0) {
             const count = detailIds.length
@@ -319,9 +495,8 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
               undo: {
                 created: ids.filter((id) => !existing.has(id)),
                 home: ids.includes(HOME_TAB_ID) ? (before.tabs.find((t) => t.id === HOME_TAB_ID) ?? null) : null,
-                activeTabId: before.activeTabId,
-                layout: before.layout,
-                splitTabIds: before.splitTabIds,
+                groups: before.groups,
+                activeGroupId: before.activeGroupId,
               },
             }
           }
@@ -337,7 +512,7 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         const key = targetKey(target)
         const other = state.tabs.find((t) => t.id !== active.id && t.id !== HOME_TAB_ID && targetKey(t.target) === key)
         if (other) return get().openTab(target, opts)
-        set((s) => ({
+        commit((s) => ({
           tabs: s.tabs.map((t) =>
             t.id === active.id
               ? {
@@ -353,14 +528,19 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       },
 
       focusTab(id) {
-        set((state) => (state.tabs.some((t) => t.id === id) ? focusPatch(state, id) : {}))
+        commit((state) => (state.tabs.some((t) => t.id === id) ? focusPatch(state, id) : null))
+      },
+
+      focusGroup(groupId) {
+        const group = get().groups.find((g) => g.id === groupId)
+        if (group && get().activeGroupId !== groupId) get().focusTab(group.activeTabId)
       },
 
       closeTab(id) {
         if (id === HOME_TAB_ID) return false
         const exists = get().tabs.some((t) => t.id === id)
         if (!exists) return false
-        set((state) => withoutTabs(state, new Set([id])))
+        commit((state) => withoutTabs(state, new Set([id])))
         return true
       },
 
@@ -369,36 +549,71 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
           .tabs.filter((t) => ids.includes(t.id) && t.id !== HOME_TAB_ID)
           .filter((t) => !opts.onlyAssistant || (t.openedBy === 'assistant' && !t.dirty))
           .map((t) => t.id)
-        if (closable.length > 0) set((state) => withoutTabs(state, new Set(closable)))
+        if (closable.length > 0) commit((state) => withoutTabs(state, new Set(closable)))
         return closable
       },
 
       closeOtherTabs(id) {
-        const others = get()
-          .tabs.filter((t) => t.id !== id && t.id !== HOME_TAB_ID && !t.dirty)
+        const state = get()
+        const group = groupOf(state, id)
+        if (!group) return
+        const others = state.tabs
+          .filter((t) => group.tabIds.includes(t.id) && t.id !== id && t.id !== HOME_TAB_ID && !t.dirty)
           .map((t) => t.id)
-        if (others.length > 0) set((state) => ({ ...withoutTabs(state, new Set(others)), ...focusPatch(state, id) }))
+        commit((s) => {
+          const patch = withoutTabs(s, new Set(others))
+          return { ...patch, ...focusPatch({ ...s, ...patch } as Base, id) }
+        })
       },
 
       moveTab(id, toIndex) {
-        set((state) => {
-          if (id === HOME_TAB_ID) return {}
-          const from = state.tabs.findIndex((t) => t.id === id)
-          if (from < 0) return {}
-          const tabs = [...state.tabs]
-          const [tab] = tabs.splice(from, 1)
-          // The home tab stays first.
-          const index = Math.max(1, Math.min(toIndex, tabs.length))
-          tabs.splice(index, 0, tab!)
-          return { tabs }
+        commit((state) => {
+          if (id === HOME_TAB_ID) return null
+          const group = groupOf(state, id)
+          if (!group) return null
+          const without = group.tabIds.filter((t) => t !== id)
+          const min = without[0] === HOME_TAB_ID ? 1 : 0
+          const tabIds = [...without]
+          tabIds.splice(Math.max(min, Math.min(toIndex, tabIds.length)), 0, id)
+          if (sameIds(tabIds, group.tabIds)) return null
+          return { groups: state.groups.map((g) => (g.id === group.id ? { ...g, tabIds } : g)) }
+        })
+      },
+
+      moveTabToGroup(id, groupId, index) {
+        commit((state) => {
+          if (id === HOME_TAB_ID || !state.tabs.some((t) => t.id === id)) return null
+          const from = groupOf(state, id)
+          let groups = state.groups
+          let to = groupId
+          if (groupId === 'new') {
+            if (groups.length >= MAX_GROUPS) to = groups[groups.length - 1]!.id
+            else {
+              const created: TabGroup = { id: newId('g'), tabIds: [], activeTabId: '' }
+              groups = [...groups, created]
+              to = created.id
+            }
+          }
+          if (!groups.some((g) => g.id === to)) return null
+          if (from?.id === to) {
+            if (index === undefined) return focusPatch(state, id)
+            const without = from.tabIds.filter((t) => t !== id)
+            const tabIds = [...without]
+            tabIds.splice(Math.max(without[0] === HOME_TAB_ID ? 1 : 0, Math.min(index, without.length)), 0, id)
+            const moved = { ...state, groups: groups.map((g) => (g.id === to ? { ...g, tabIds } : g)) }
+            return { groups: moved.groups, ...focusPatch(moved, id) }
+          }
+          const moved = { ...state, groups: insertInto(groups, id, to, index) }
+          // A group without tabs disappears (settle); the moved tab is shown in its new group.
+          return { groups: moved.groups, ...focusPatch(moved, id) }
         })
       },
 
       updateTarget(id, target) {
-        set((state) => {
+        commit((state) => {
           const tab = state.tabs.find((t) => t.id === id)
-          if (!tab || sameTarget(tab.target, target)) return {}
-          if (id === HOME_TAB_ID ? !isListTarget(target) : targetKey(tab.target) !== targetKey(target)) return {}
+          if (!tab || sameTarget(tab.target, target)) return null
+          if (id === HOME_TAB_ID ? !isListTarget(target) : targetKey(tab.target) !== targetKey(target)) return null
           return {
             tabs: state.tabs.map((t) => (t.id === id ? { ...t, target, title: id === HOME_TAB_ID ? defaultTitle(target) : t.title } : t)),
           }
@@ -406,31 +621,49 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
       },
 
       setTitle(id, title) {
-        set((state) => {
+        commit((state) => {
           const tab = state.tabs.find((t) => t.id === id)
-          if (!tab || tab.title === title) return {}
+          if (!tab || tab.title === title) return null
           return { tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)) }
         })
       },
 
       setDirty(id, dirty) {
-        set((state) => {
+        commit((state) => {
           const tab = state.tabs.find((t) => t.id === id)
-          if (!tab || tab.dirty === dirty) return {}
+          if (!tab || tab.dirty === dirty) return null
           return { tabs: state.tabs.map((t) => (t.id === id ? { ...t, dirty } : t)) }
         })
       },
 
       setSplit(ids) {
-        set((state) => {
-          if (!ids) return { layout: 'single', splitTabIds: [] }
-          const [a, b] = ids
-          if (a === b || !state.tabs.some((t) => t.id === a) || !state.tabs.some((t) => t.id === b)) return {}
-          return {
-            layout: 'split',
-            splitTabIds: [a, b],
-            ...focusPatch(state, state.splitTabIds.includes(state.activeTabId) ? state.activeTabId : a),
+        commit((state) => {
+          if (!ids) {
+            if (state.groups.length < 2) return null
+            // Merge: all tabs in one group, the active tab stays shown.
+            const merged: TabGroup = {
+              id: state.groups[0]!.id,
+              tabIds: state.groups.flatMap((g) => g.tabIds),
+              activeTabId: state.activeTabId,
+            }
+            return { groups: [merged], activeGroupId: merged.id }
           }
+          let [a, b] = ids
+          if (a === b || !state.tabs.some((t) => t.id === a) || !state.tabs.some((t) => t.id === b)) return null
+          // The home tab stays in the left group.
+          if (b === HOME_TAB_ID) [a, b] = [b, a]
+          const left = state.groups[0]!
+          let groups = state.groups
+          let right = groups[1]
+          if (!right) {
+            right = { id: newId('g'), tabIds: [], activeTabId: '' }
+            groups = [...groups, right]
+          }
+          if (groupOf({ groups }, b)?.id !== right.id) groups = insertInto(groups, b, right.id)
+          if (groupOf({ groups }, a)?.id !== left.id) groups = insertInto(groups, a, left.id)
+          groups = groups.map((g) => (g.id === left.id ? { ...g, activeTabId: a } : g.id === right!.id ? { ...g, activeTabId: b } : g))
+          const focus = state.activeTabId === a || state.activeTabId === b ? state.activeTabId : a
+          return { groups, ...focusPatch({ ...state, groups }, focus) }
         })
       },
 
@@ -446,24 +679,26 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
         if (!notice) return
         const change = notice.undo
         if (!change) return set(() => ({ notice: null }))
-        set((state) => {
+        commit((state) => {
           // Close the tabs the assistant opened (never ones with unsaved changes), give the home tab its list back if
-          // the user hasn't navigated it since, restore focus and layout. Everything else the user did stays.
+          // the user hasn't navigated it since, restore groups and focus. Everything else the user did stays.
           const closable = new Set(change.created.filter((id) => state.tabs.some((t) => t.id === id && !t.dirty)))
           const patch = withoutTabs(state, closable)
           let tabs = patch.tabs ?? state.tabs
           const home = tabs.find((t) => t.id === HOME_TAB_ID)
           if (change.home && home?.openedBy === 'assistant') tabs = tabs.map((t) => (t.id === HOME_TAB_ID ? change.home! : t))
-          const exists = (id: string) => tabs.some((t) => t.id === id)
-          const split = change.layout === 'split' && change.splitTabIds.length === 2 && change.splitTabIds.every(exists)
-          return {
-            ...patch,
-            tabs,
-            activeTabId: exists(change.activeTabId) ? change.activeTabId : (patch.activeTabId ?? HOME_TAB_ID),
-            layout: split ? 'split' : 'single',
-            splitTabIds: split ? change.splitTabIds : [],
-            notice: null,
+          const exists = new Set(tabs.map((t) => t.id))
+          const groups = change.groups.map((g) => ({ ...g, tabIds: g.tabIds.filter((id) => exists.has(id)) }))
+          const placed = new Set(groups.flatMap((g) => g.tabIds))
+          // Tabs opened meanwhile (or kept because of unsaved changes) stay, in their group if it still exists.
+          for (const group of patch.groups ?? state.groups) {
+            for (const id of group.tabIds) {
+              if (placed.has(id) || !exists.has(id)) continue
+              ;(groups.find((g) => g.id === group.id) ?? groups[0]!).tabIds.push(id)
+              placed.add(id)
+            }
           }
+          return { ...patch, tabs, groups, activeGroupId: change.activeGroupId, notice: null }
         })
       },
 
@@ -487,27 +722,18 @@ export function createWorkspaceStore(options: { persist?: boolean } = {}) {
     }
   }
 
-  const focusPatch = (state: WorkspaceState, id: string): Partial<WorkspaceState> => {
-    const patch: Partial<WorkspaceState> = { activeTabId: id, recent: touch(state.recent, id) }
-    // Focusing a tab outside the split ends the split view.
-    if (state.layout === 'split' && !state.splitTabIds.includes(id)) {
-      patch.layout = 'single'
-      patch.splitTabIds = []
-    }
-    return patch
-  }
-
   if (!options.persist) return createStore<Workspace>()((set, get) => creator(set as never, get))
   return createStore<Workspace>()(
     persist((set, get) => creator(set as never, get), {
       name: STORAGE_KEY,
-      version: 1,
+      version: 2,
+      // Version 1 (one tab list) is converted by restoreWorkspace.
+      migrate: (persisted) => persisted as Workspace,
       storage: createJSONStorage(() => safeStorage),
       partialize: (state) => ({
         tabs: state.tabs,
-        activeTabId: state.activeTabId,
-        layout: state.layout,
-        splitTabIds: state.splitTabIds,
+        groups: state.groups,
+        activeGroupId: state.activeGroupId,
         userId: state.userId,
         recent: state.recent.slice(0, MAX_TABS * 2),
       }),
@@ -529,7 +755,8 @@ export const selectActiveTab = (state: WorkspaceState): WorkspaceTab => state.ta
  * Facade for the assistant (UI tools `navigate`, `open_tabs`, `focus_tab`, `close_tabs`). Targets come from the model,
  * so they are validated (`AppTargetSchema`, throws a ZodError for an invalid target). Tabs opened here are marked
  * `openedBy: 'assistant'` unless stated otherwise; the assistant can only close its own tabs, never ones with unsaved
- * changes.
+ * changes. Tab groups: `openTab(target, { group: 'other' })` opens next to the current view, `openTabs(targets,
+ * 'split')` shows the first target left and the others right, `split(null)` merges the groups.
  */
 export const workspace = {
   openTab: (target: AppTarget, options: OpenOptions = {}) =>
@@ -539,6 +766,8 @@ export const workspace = {
   navigate: (target: AppTarget, options: OpenOptions = {}) =>
     workspaceStore.getState().navigate(AppTargetSchema.parse(target), { openedBy: 'assistant', ...options }),
   focusTab: (id: string) => workspaceStore.getState().focusTab(id),
+  /** Two open tabs side by side (left, right) or `null` for one group. */
+  split: (ids: [string, string] | null) => workspaceStore.getState().setSplit(ids),
   /** Only tabs the assistant opened and without unsaved changes. */
   closeTab: (id: string) => workspaceStore.getState().closeTabs([id], { onlyAssistant: true }).length > 0,
   closeTabs: (ids: string[]) => workspaceStore.getState().closeTabs(ids, { onlyAssistant: true }),
@@ -547,9 +776,18 @@ export const workspace = {
     const state = workspaceStore.getState()
     return {
       activeTabId: state.activeTabId,
+      activeGroupId: state.activeGroupId,
       layout: state.layout,
       splitTabIds: state.splitTabIds,
-      tabs: state.tabs.map(({ id, target, title, dirty, openedBy }) => ({ id, target, title, dirty, openedBy })),
+      groups: state.groups.map(({ id, tabIds, activeTabId }) => ({ id, tabIds: [...tabIds], activeTabId })),
+      tabs: state.tabs.map(({ id, target, title, dirty, openedBy }) => ({
+        id,
+        target,
+        title,
+        dirty,
+        openedBy,
+        groupId: groupOf(state, id)?.id ?? MAIN_GROUP_ID,
+      })),
     }
   },
 }

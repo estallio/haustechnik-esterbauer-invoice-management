@@ -1,0 +1,37 @@
+// Compact tool activity in the chat („Suche Belege …“ → „Belege durchsucht“).
+import { isUiTool } from './uiTools'
+
+const LABELS: Record<string, [running: string, done: string]> = {
+  search_documents: ['Suche Belege …', 'Belege durchsucht'],
+  get_document: ['Lade Beleg …', 'Beleg geladen'],
+  customer_overview: ['Lade Kundenübersicht …', 'Kundenübersicht geladen'],
+  find_number_gaps: ['Prüfe Nummernfolge …', 'Nummernfolge geprüft'],
+  search_items: ['Suche Positionen …', 'Positionen durchsucht'],
+  search_articles: ['Suche Artikel …', 'Artikel durchsucht'],
+  get_article: ['Lade Artikel …', 'Artikel geladen'],
+  search_customers: ['Suche Kunden …', 'Kunden durchsucht'],
+  get_customer: ['Lade Kunde …', 'Kunde geladen'],
+  calculate_totals: ['Berechne Summen …', 'Summen berechnet'],
+  check_document: ['Prüfe Beleg …', 'Beleg geprüft'],
+  list_suppliers: ['Lade Lieferanten …', 'Lieferanten geladen'],
+  compare_prices: ['Vergleiche Preise …', 'Preise verglichen'],
+  navigate: ['Öffne Seite …', 'Seite geöffnet'],
+  open_tabs: ['Öffne Tabs …', 'Tabs geöffnet'],
+  focus_tab: ['Wechsle Tab …', 'Tab gewechselt'],
+  highlight: ['Zeige Position …', 'Position gezeigt'],
+}
+
+export type ToolState = 'running' | 'done' | 'failed'
+
+export function toolLabel(name: string, state: ToolState, input?: unknown): string {
+  if (state === 'failed') return `${LABELS[name]?.[1] ?? 'Werkzeug'} – fehlgeschlagen`
+  if (name === 'open_tabs' && state === 'done') {
+    const count = (input as { targets?: unknown[] } | undefined)?.targets?.length
+    const split = (input as { layout?: string } | undefined)?.layout === 'split'
+    if (count) return `${count === 1 ? '1 Tab' : `${count} Tabs`} ${split ? 'nebeneinander ' : ''}geöffnet`
+  }
+  const [running, done] = LABELS[name] ?? ['Arbeite …', 'Erledigt']
+  return state === 'running' ? running : done
+}
+
+export const isViewTool = isUiTool

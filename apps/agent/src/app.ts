@@ -1,0 +1,139 @@
+// Hono app: POST /agent/chat (AI SDK UI message stream), GET /agent/info, GET /health.
+import { handleChatStream } from '@mastra/ai-sdk'
+import { MCPClient } from '@mastra/mcp'
+import { RequestContext } from '@mastra/core/request-context'
+import { createUIMessageStreamResponse } from 'ai'
+import type { UIMessageChunk } from 'ai'
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { cors } from 'hono/cors'
+import { z } from 'zod'
+import { ActiveViewSchema } from '@hte/shared'
+import { ACTIVE_VIEW_KEY, AGENT_ID, createAssistant } from './assistant.ts'
+import { AuthError, authenticate } from './auth.ts'
+import { filterTools } from './allowlist.ts'
+import { loadConfig } from './config.ts'
+import type { AgentConfig } from './config.ts'
+import { createModel, providerOptions, usesMockModel } from './model.ts'
+import { createUiTools } from './ui-tools.ts'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
+
+const ChatBodySchema = z.object({
+  /** With memory only the new message(s): the user message, or the assistant message with UI tool results. */
+  messages: z.array(z.looseObject({ id: z.string(), role: z.enum(['user', 'assistant', 'system']), parts: z.array(z.unknown()) })).min(1).max(50),
+  /** Chat id chosen by the browser; the server namespaces it with the user id. */
+  threadId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  activeView: ActiveViewSchema.optional(),
+})
+
+export interface AppDeps {
+  config?: AgentConfig
+  model?: LanguageModelV4
+  fetchImpl?: typeof fetch
+}
+
+/** Calls `cleanup` once the stream has ended, failed or was cancelled by the client. */
+function withCleanup<T>(stream: ReadableStream<T>, cleanup: () => Promise<void>): ReadableStream<T> {
+  const reader = stream.getReader()
+  let done = false
+  const finish = async () => {
+    if (done) return
+    done = true
+    await cleanup().catch(() => undefined)
+  }
+  return new ReadableStream<T>({
+    async pull(controller) {
+      try {
+        const { done: end, value } = await reader.read()
+        if (end) {
+          controller.close()
+          await finish()
+        } else controller.enqueue(value)
+      } catch (error) {
+        await finish()
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => undefined)
+      await finish()
+    },
+  })
+}
+
+export async function createApp(deps: AppDeps = {}) {
+  const config = deps.config ?? loadConfig()
+  const model = deps.model ?? createModel(config)
+  const mastra = await createAssistant({ model, databaseUrl: config.databaseUrl })
+  const uiTools = createUiTools()
+  const app = new Hono()
+
+  if (config.allowedOrigins.length > 0) app.use('/agent/*', cors({ origin: config.allowedOrigins, credentials: true }))
+
+  app.get('/health', (c) => c.json({ ok: true }))
+
+  app.onError((error, c) => {
+    if (error instanceof AuthError) return c.json({ error: error.status === 401 ? 'unauthorized' : 'upstream', message: error.message }, error.status as 401 | 502)
+    console.error('[agent]', error instanceof Error ? error.message : 'error')
+    return c.json({ error: 'internal_error', message: 'Interner Fehler im Assistenten.' }, 500)
+  })
+
+  app.get('/agent/info', async (c) => {
+    await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
+    return c.json({ model: usesMockModel(config) && !deps.model ? 'mock' : config.model, mock: usesMockModel(config) && !deps.model })
+  })
+
+  app.post('/agent/chat', bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {
+    const { user, forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
+    const parsed = ChatBodySchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'invalid_request', message: 'Ungültige Anfrage.' }, 422)
+    const { messages, threadId, activeView } = parsed.data
+
+    // Server tools: the API's MCP endpoint with the caller's own credentials (per request, so nothing is shared between users).
+    const mcp = new MCPClient({
+      id: `hte-${crypto.randomUUID()}`,
+      servers: { hte: { url: new URL(`${config.apiUrl}/mcp`), requestInit: { headers: forward } } },
+      timeout: 30_000,
+      // The host handles shutdown; no global signal listeners per request.
+      installExitHooks: false,
+    } as ConstructorParameters<typeof MCPClient>[0])
+    let serverTools: Record<string, unknown>
+    try {
+      const toolsets = await mcp.listToolsets()
+      serverTools = filterTools((toolsets.hte ?? {}) as Record<string, unknown>).tools
+    } catch (error) {
+      await mcp.disconnect().catch(() => undefined)
+      console.error('[agent] MCP not reachable:', error instanceof Error ? error.message : 'error')
+      return c.json({ error: 'upstream', message: 'Die Werkzeuge des Assistenten sind gerade nicht erreichbar.' }, 502)
+    }
+
+    const requestContext = new RequestContext()
+    if (activeView) requestContext.set(ACTIVE_VIEW_KEY, activeView)
+
+    try {
+      // Mastra ships its own copy of the AI SDK v7 types; the stream is the same UI message chunk stream.
+      const stream = (await handleChatStream({
+        mastra,
+        agentId: AGENT_ID,
+        version: 'v7',
+        sendReasoning: false,
+        onError: () => 'Der Assistent konnte nicht antworten. Bitte versuche es noch einmal.',
+        params: {
+          messages: messages as never,
+          memory: { thread: `${user.id}:${threadId}`, resource: user.id },
+          requestContext,
+          toolsets: { hte: serverTools as never },
+          clientTools: uiTools as never,
+          maxSteps: config.maxSteps,
+          providerOptions: providerOptions(config),
+        },
+      })) as unknown as ReadableStream<UIMessageChunk>
+      return createUIMessageStreamResponse({ stream: withCleanup(stream, () => mcp.disconnect()) })
+    } catch (error) {
+      await mcp.disconnect().catch(() => undefined)
+      throw error
+    }
+  })
+
+  return app
+}

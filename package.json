@@ -14,6 +14,7 @@
     "dev": "pnpm --filter @hte/web dev",
     "dev:api": "pnpm --filter @hte/api dev",
     "dev:app": "pnpm --filter @hte/app dev",
+    "dev:agent": "pnpm --filter @hte/agent dev",
     "dev:local": "pnpm --filter @hte/api dev:local",
     "build": "pnpm -r build",
     "test": "pnpm -r test",

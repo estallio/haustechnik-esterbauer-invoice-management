@@ -3,13 +3,13 @@
 // Speichern scheitert nie an Prüfungen; Fehler verhindern höchstens das Ausstellen (siehe `hasErrors`).
 import { z } from 'zod'
 
-import { calculateDocumentTotals } from './calc.ts'
+import { calculateDocumentTotals, calculateListTotal } from './calc.ts'
 import type { DocumentTotals } from './calc.ts'
 import { formatDate } from './dates.ts'
 import { formatMoney, formatPercent } from './money.ts'
 import { NUMBER_WARNING_CODES, checkNumberChange, hasHigherNumber } from './numberRanges.ts'
 import type { NumberWarningCode, UsedNumberInput } from './numberRanges.ts'
-import { derivePositionNumbers, positionLabel } from './positionNumbers.ts'
+import { alternativeLetter, derivePositionNumbers, positionLabel } from './positionNumbers.ts'
 import { positionMargin } from './pricing.ts'
 import { INVOICE_STATUS_LABELS } from './schemas.ts'
 import type { Document, DocumentType, InvoiceStatus } from './schemas.ts'
@@ -45,6 +45,8 @@ export const CHECK_CODES = [
   'NO_POSITIONS',
   'GROUP_NOT_FIRST',
   'EMPTY_GROUP',
+  /** Position/Alternative ohne Bezeichnung (leer: auch ohne Zusatztext und mit 0,00 € – würde so gedruckt). */
+  'POSITION_TITLE_MISSING',
   'ALTERNATIVES_ON_INVOICE',
   'DISCOUNT_OUT_OF_RANGE',
   'DISCOUNT_FULL',
@@ -272,6 +274,23 @@ export function runChecks(document: Document, context: CheckContext = {}): Check
       }
       return
     }
+    // Without a title the PDF prints a bare row („2.1  1 Stück  0,00 €“) – a warning, never blocking.
+    const checkTitle = (line: typeof item | (typeof item.alternatives)[number], what: string, path: (string | number)[]) => {
+      if (line.title.trim()) return
+      const empty = !line.text.trim() && calculateListTotal(line) === 0
+      add(
+        'POSITION_TITLE_MISSING',
+        'warning',
+        empty
+          ? `${what} ist leer (keine Bezeichnung, ${formatMoney(0)}) – sie wird so gedruckt. Bezeichnung ergänzen oder Zeile löschen.`
+          : `${what} hat keine Bezeichnung.`,
+        [...path, 'title'],
+      )
+    }
+    checkTitle(item, `Position ${pos}`, ['items', index])
+    item.alternatives.forEach((alternative, altIndex) =>
+      checkTitle(alternative, `Alternative ${alternativeLetter(altIndex)} zu Position ${pos}`, ['items', index, 'alternatives', altIndex]),
+    )
     checkDiscount(item.discountPercent, `Position ${pos}`, ['items', index, 'discountPercent'])
     const margin = positionMargin(item)
     if (margin && margin.marginCents < 0) {

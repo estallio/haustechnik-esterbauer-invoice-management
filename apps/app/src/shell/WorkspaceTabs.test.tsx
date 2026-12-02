@@ -6,13 +6,25 @@ import type { DocumentResult } from '@/api/types'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { editorFor, resetEditors } from '@/features/editor/editorStore'
 import { result, storedDocument } from '@/features/editor/fixtures'
-import { HOME_TAB_ID, workspace, workspaceStore } from '@/workspace/store'
-import { WorkspaceTabs } from './WorkspaceTabs'
+import { HOME_TAB_ID, useWorkspace, workspace, workspaceStore } from '@/workspace/store'
+import { GroupTabBar, TabDragProvider } from './WorkspaceTabs'
+
+/** The tab bars of all groups (as in the workspace, without the pages). */
+function TabBars() {
+  const groups = useWorkspace((s) => s.groups)
+  return (
+    <TabDragProvider>
+      {groups.map((group, index) => (
+        <GroupTabBar key={group.id} group={group} index={index} count={groups.length} />
+      ))}
+    </TabDragProvider>
+  )
+}
 
 const renderTabs = () =>
   render(
     <TooltipProvider>
-      <WorkspaceTabs />
+      <TabBars />
     </TooltipProvider>,
   )
 
@@ -73,12 +85,23 @@ describe('WorkspaceTabs', () => {
       'split',
     )
     renderTabs()
+    // Two groups, each with its own tab bar showing its tab
+    const left = screen.getByRole('tablist', { name: 'Geöffnete Bereiche – links' })
+    const right = screen.getByRole('tablist', { name: 'Geöffnete Bereiche – rechts' })
     const assistantTabs = screen.getAllByRole('tab').filter((t) => t.className.includes('ai'))
     expect(assistantTabs).toHaveLength(2)
     expect(assistantTabs.every((t) => t.getAttribute('aria-selected') === 'true')).toBe(true)
+    expect(within(left).getAllByRole('tab')).toHaveLength(2)
+    expect(within(right).getAllByRole('tab')).toHaveLength(1)
+    expect(left).toHaveAttribute('data-active-group', 'true')
+    expect(right).toHaveAttribute('data-active-group', 'false')
+    // Clicking a tab of the right group focuses that group
+    await user.click(within(right).getByRole('tab'))
+    expect(workspaceStore.getState().activeGroupId).toBe(workspaceStore.getState().groups[1]!.id)
     const split = screen.getByRole('button', { name: 'Zwei Tabs nebeneinander' })
     expect(split).toHaveAttribute('aria-pressed', 'true')
     await user.click(split)
     expect(workspaceStore.getState().layout).toBe('single')
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
   })
 })

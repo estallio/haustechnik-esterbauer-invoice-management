@@ -1,0 +1,35 @@
+{
+  "name": "@hte/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "KI-Assistent: Hono + Mastra, Chat-Stream (AI SDK UI), Server-Tools über MCP der API, UI-Tools als Client-Tools",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "node --import tsx src/index.ts",
+    "test": "vitest run",
+    "eval": "vitest run --config vitest.eval.config.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ai-sdk/mistral": "^4.0.93",
+    "@ai-sdk/provider": "^4.0.40",
+    "@hono/node-server": "^2.1.11",
+    "@hte/shared": "workspace:*",
+    "@mastra/ai-sdk": "^1.12.1",
+    "@mastra/core": "^1.86.0",
+    "@mastra/mcp": "^2.11.0",
+    "@mastra/memory": "^1.41.3",
+    "@mastra/pg": "^1.38.0",
+    "ai": "^7.0.187",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

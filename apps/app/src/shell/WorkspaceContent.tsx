@@ -1,10 +1,12 @@
 import { Sparkles } from 'lucide-react'
-import { Suspense, lazy, useMemo } from 'react'
+import { Fragment, Suspense, lazy, memo, useMemo, useRef } from 'react'
+import { ResizeHandle } from '@/components/ResizeHandle'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 import { TabContext } from '@/workspace/TabContext'
-import { selectActiveTab, useWorkspace, workspaceStore } from '@/workspace/store'
-import type { WorkspaceTab } from '@/workspace/store'
+import { useWorkspace, workspaceStore } from '@/workspace/store'
+import type { TabGroup, WorkspaceTab } from '@/workspace/store'
+import { PANE_SIZES, useUi, uiStore } from '@/workspace/ui'
+import { GroupTabBar, PaneDropOverlay, TabDragProvider, usePaneDrop } from './WorkspaceTabs'
 
 // Pages are loaded on demand (route-level code splitting): the shell stays small, the editor with dnd-kit only loads
 // when a document is opened.
@@ -33,39 +35,63 @@ function TabBody({ tab }: { tab: WorkspaceTab }) {
   }
 }
 
-function TabPane({ tab, inSplit, active }: { tab: WorkspaceTab; inSplit: boolean; active: boolean }) {
+/** A tab's page (memoized: resizing the panes doesn't re-render the pages). */
+const TabPane = memo(function TabPane({ tab, inSplit }: { tab: WorkspaceTab; inSplit: boolean }) {
   const value = useMemo(() => ({ tabId: tab.id, target: tab.target, inSplit }), [tab.id, tab.target, inSplit])
   return (
     <TabContext.Provider value={value}>
-      <section
-        aria-label={tab.title}
-        data-tab-pane={tab.id}
-        className={cn(
-          'relative flex min-h-0 min-w-0 flex-1 flex-col bg-white',
-          inSplit && 'rounded-[10px] border border-line',
-          inSplit && active && 'shadow-[0_0_0_2px_var(--color-brand-line)]',
-        )}
-        onMouseDownCapture={() => {
-          if (!active) workspaceStore.getState().focusTab(tab.id)
-        }}
-      >
+      <section aria-label={tab.title} data-tab-pane={tab.id} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         <Suspense fallback={<div className="p-6 text-ink-3">Lädt …</div>}>
           <TabBody tab={tab} />
         </Suspense>
       </section>
     </TabContext.Provider>
   )
+})
+
+/** One tab group: its tab bar and the tab it shows. Clicking or focusing into it makes it the active group. */
+const GroupPane = memo(function GroupPane({ group, index, count }: { group: TabGroup; index: number; count: number }) {
+  const tab = useWorkspace((s) => s.tabs.find((t) => t.id === group.activeTabId))
+  const active = useWorkspace((s) => s.activeGroupId === group.id)
+  const { setNodeRef, drop } = usePaneDrop(group.id)
+  const focus = () => {
+    if (!active) workspaceStore.getState().focusGroup(group.id)
+  }
+  return (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-group-id={group.id}
+      data-active={count > 1 ? active : undefined}
+      onMouseDownCapture={focus}
+      onFocusCapture={focus}
+    >
+      <GroupTabBar group={group} index={index} count={count} />
+      <div ref={setNodeRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {tab && <TabPane key={tab.id} tab={tab} inSplit={count > 1} />}
+        <PaneDropOverlay drop={drop} />
+      </div>
+    </div>
+  )
+})
+
+/** Each tab group keeps at least this width when the divider is dragged. */
+const MIN_GROUP_WIDTH = 320
+
+/** Share of the left group, so that both groups keep their minimum width (if there is room for it). */
+function clampRatio(ratio: number, width: number): number {
+  const min = Math.max(PANE_SIZES.split.min, MIN_GROUP_WIDTH / Math.max(width, 1))
+  const max = Math.min(PANE_SIZES.split.max, 1 - MIN_GROUP_WIDTH / Math.max(width, 1))
+  return min > max ? 0.5 : Math.min(max, Math.max(min, ratio))
 }
 
-/** The workspace: the active tab, or two tabs side by side. */
+/** The workspace: one tab group, or two side by side with a divider to resize them. */
 export function WorkspaceContent() {
-  const active = useWorkspace(selectActiveTab)
+  const groups = useWorkspace((s) => s.groups)
   const layout = useWorkspace((s) => s.layout)
-  const splitTabIds = useWorkspace((s) => s.splitTabIds)
-  const tabs = useWorkspace((s) => s.tabs)
   const notice = useWorkspace((s) => s.notice)
-  const split =
-    layout === 'split' ? splitTabIds.map((id) => tabs.find((t) => t.id === id)).filter((t): t is WorkspaceTab => Boolean(t)) : []
+  const ratio = useUi((s) => s.sizes.split)
+  const container = useRef<HTMLDivElement>(null)
+  const setSize = (value: number) => uiStore.getState().setSize('split', clampRatio(value, container.current?.clientWidth ?? 0))
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-white" aria-label="Arbeitsbereich">
@@ -89,15 +115,36 @@ export function WorkspaceContent() {
           </Button>
         </div>
       )}
-      {split.length === 2 ? (
-        <div className="grid min-h-0 flex-1 grid-cols-2 gap-3.5 bg-side p-3.5">
-          {split.map((tab) => (
-            <TabPane key={tab.id} tab={tab} inSplit active={tab.id === active.id} />
+      <TabDragProvider>
+        <div ref={container} className="flex min-h-0 flex-1">
+          {groups.map((group, index) => (
+            <Fragment key={group.id}>
+              {index > 0 && (
+                <ResizeHandle
+                  label="Breite der Tab-Bereiche ändern"
+                  className="resizer-line"
+                  value={ratio}
+                  min={PANE_SIZES.split.min}
+                  max={PANE_SIZES.split.max}
+                  step={0.02}
+                  perPixel={() => 1 / Math.max(1, container.current?.clientWidth ?? 1)}
+                  onChange={setSize}
+                  onReset={() => setSize(PANE_SIZES.split.initial)}
+                />
+              )}
+              <div
+                className="flex min-h-0 min-w-0 basis-0"
+                style={{
+                  flexGrow: groups.length > 1 ? (index === 0 ? ratio : 1 - ratio) : 1,
+                  minWidth: groups.length > 1 ? 'min(320px, 50%)' : 0,
+                }}
+              >
+                <GroupPane group={group} index={index} count={groups.length} />
+              </div>
+            </Fragment>
           ))}
         </div>
-      ) : (
-        <TabPane key={active.id} tab={active} inSplit={false} active />
-      )}
+      </TabDragProvider>
     </main>
   )
 }

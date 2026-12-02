@@ -52,35 +52,59 @@ Für `test:e2e` muss Chromium für Playwright installiert sein (`pnpm --filter @
 | --- | --- |
 | `src/api/client.ts` | `fetch`-Wrapper (Cookie, JSON, `ApiError` mit `{ error, message, issues?, checks? }`, 401 → Login) |
 | `src/api/queries.ts` | Query-Keys (`qk`) und Hooks je Ressource; Typen kommen aus den zod-Schemas der API (`@hte/api/schemas`, nur Typen) |
-| `src/workspace/targets.ts` | `AppTarget` (zod): typisierte Ziele `documents`, `document`, `customers`, `customer`, `catalog`, `settings` ↔ URL |
-| `src/workspace/store.ts` | Workspace-Store (zustand, in `localStorage`): Tabs, aktiver Tab, Split, Rückgängig; Fassade `workspace` für den Assistenten |
-| `src/shell/` | Kopfzeile, Tabs, Navigation, Arbeitsbereich (Split), Kontextbereich, Befehlspalette (Strg/⌘ K), URL-Sync |
+| `src/workspace/targets.ts` | `AppTarget` (zod, Schema in `@hte/shared`, auch vom Agenten genutzt): typisierte Ziele `documents`, `document`, `customers`, `customer`, `catalog`, `settings` ↔ URL |
+| `src/workspace/store.ts` | Workspace-Store (zustand, in `localStorage`): Tabs in bis zu zwei Tab-Gruppen, aktive Gruppe/Tab, Rückgängig; Fassade `workspace` für den Assistenten |
+| `src/workspace/ui.ts` | UI-Zustand: Kontextbereich, Navigation eingeklappt, Breiten (Navigation, Tab-Gruppen, Kontextbereich, Vorschau) |
+| `src/shell/` | Kopfzeile, Tab-Leisten je Gruppe (Ziehen wie im Browser), Navigation, Arbeitsbereich, Kontextbereich, Befehlspalette (Strg/⌘ K), URL-Sync |
 | `src/features/` | Belege, Kunden, Artikel, Einstellungen, Login |
 | `src/features/editor/` | Beleg-Editor: `model.ts` (reine Element-Operationen), `editorStore.ts` (Entwurf, Rückgängig, Autosave, Konflikte), UI |
 | `src/components/ui/` | shadcn/ui-Komponenten, an das Design angepasst |
 
 **Tabs und Navigation.** Listen (Belege, Kunden, Artikel, Einstellungen) liegen im festen ersten Tab; Belege und Kunden
 öffnen eigene Tabs (derselbe Beleg nie doppelt, höchstens 12 Tabs). Die URL zeigt den aktiven Tab (Deep-Links,
-Zurück). Für den Assistenten (später) und zum Ausprobieren in der Entwicklung (`window.__workspace` in der Konsole):
+Zurück).
+
+- **Zwei Tab-Gruppen nebeneinander** (wie Editor-Gruppen in VS Code): jede Seite hat ihre eigene Tab-Leiste. Tab an
+  den rechten Rand ziehen (rechte Hälfte der Seite), „Rechts daneben öffnen“ im Kontextmenü oder ▥ öffnet die zweite
+  Gruppe; Tabs zwischen den Leisten ziehen oder auf die andere Seite fallen lassen. Schließt man den letzten Tab einer
+  Gruppe, werden die Gruppen wieder zusammengeführt. Der Fokus folgt der angeklickten Seite. Der Start-Tab bleibt
+  vorne in der linken Gruppe.
+- **Tabs ziehen** wie im Browser: die anderen Tabs weichen während des Ziehens animiert aus, erst das Loslassen ändert
+  etwas.
+- **Breiten** von Navigation, Tab-Gruppen und Kontextbereich (Details/Assistent und Vorschau getrennt) per Trennlinie
+  ziehen (Pfeiltasten mit Fokus, Doppelklick = Standard); gemerkt in `localStorage`. Die Navigation klappt per Knopf
+  oder durch Schmalziehen ein – nur durch den Benutzer, nie abhängig vom gezeigten Tab.
+
+Für den Assistenten und zum Ausprobieren in der Entwicklung (`window.__workspace` in der Konsole):
 
 ```ts
 import { workspace } from '@/workspace/store'
 
 workspace.openTab({ page: 'customer', id, tab: 'sites' })            // openedBy: 'assistant'
-workspace.openTabs([{ page: 'document', id: a }, { page: 'document', id: b }], 'split')  // Hinweis + Rückgängig
+workspace.openTabs([{ page: 'document', id: a }, { page: 'document', id: b }], 'split')  // a links, b rechts; Hinweis + Rückgängig
+workspace.openTab({ page: 'document', id }, { group: 'other' })      // in der anderen Gruppe (öffnet sie bei Bedarf)
+workspace.split([tabA, tabB]); workspace.split(null)                  // zwei offene Tabs nebeneinander / zusammenführen
 workspace.navigate({ page: 'documents', filter: { view: 'open-invoices', q: 'huber' } })
 workspace.focusTab(tabId); workspace.closeTabs(ids)                    // schließt nur saubere Assistenten-Tabs
 // Ziele werden mit AppTargetSchema geprüft (ungültig → ZodError); „Rückgängig“ im Hinweis schließt nur die vom
 // Assistenten geöffneten (sauberen) Tabs und stellt aktiven Tab/Layout wieder her
-workspace.activeView()                                                 // aktiver Tab, offene Tabs, Layout
+workspace.activeView()                                                 // aktiver Tab, Tabs (mit groupId), groups, activeGroupId, Layout
 ```
+
+**Assistent (Kontextbereich → „Assistent“, Kopfzeile → „Assistent“).** `src/features/assistant/`: Chat mit `useChat` (`Chat`-Instanz je
+Benutzer außerhalb von React, damit ein Tabwechsel nichts verliert), Streaming, kompakte Werkzeug-Anzeige („Suche Belege …“), Vorschlags-Chips
+je Ansicht, Composer (Enter sendet, Umschalt+Enter Zeilenumbruch, Mikrofon deaktiviert: „Sprache folgt“), Kennzeichnung „KI-Assistent“. Jede
+Anfrage enthält die aktuelle Ansicht (`activeView`: aktiver Tab, offene Tabs, Auswahl; wird nicht gespeichert). Die UI-Tools (`navigate`,
+`open_tabs`, `focus_tab`, `highlight`) laufen im Browser über die `workspace`-Fassade (`uiTools.ts`, Schemas aus `@hte/shared`). Dev: `pnpm dev:agent`
+(Proxy `/agent` → `HTE_AGENT_URL`, Standard `http://localhost:3302`), Details in [`apps/agent/README.md`](../agent/README.md).
 
 **Editor (Beleg-Tab).** Alles wird direkt in der Zeile bearbeitet (U-Editor): Kopf (Kunde mit Suche und „Neuen Kunden
 anlegen“, Standort, Betreff, Datum, Gültig bis, Leistungszeitraum als Datum, „von – bis“ oder Text; unter „Weitere
 Angaben“ Projekt, Überschrift, USt., Nummer), Einleitung/Schlusstext, Gruppen (zuklappbar, Gruppensumme), Positionen mit
 Zusatztext, Alternativen (gestrichelt, Mehr-/Minderpreis, nicht in der Summe), Rabatte je Position und auf den Beleg,
 Summenleiste. Drag & Drop mit dnd-kit (Positionen auch zwischen Gruppen, Gruppen als Block, Alternativen innerhalb ihrer
-Position; Ziel = Zeile unter dem Mauszeiger, Zeilen bleiben stehen, eine Linie zeigt die Zielstelle), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
+Position; Ziel = Zeile unter dem Mauszeiger, Zeilen bleiben stehen und werden erst nach dem Loslassen neu nummeriert, eine Linie zeigt die Zielstelle; Drücken
+des Griffs wählt die Zeile nicht aus, damit sich keine Zeile aufklappt), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
 Ohne Gruppen ist der Beleg eine einfache Liste („In Gruppen umwandeln“ = `groupItems`).
 
 - **Speichern:** automatisch 1,5 s nach der letzten Änderung (oder Strg S) per `PATCH` mit `version`. Der Editorzustand

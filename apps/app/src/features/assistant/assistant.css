@@ -1,0 +1,20 @@
+/* Assistant panel (design boards U-Assistent, UA-Sprechen, UA-Nummern; voice.css: .msg-me, .msg-ai, .steps, .comp, .rb). */
+.as-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.as-me { align-self: flex-end; max-width: 88%; background: var(--color-brand-strong); color: #fff; border-radius: 14px 14px 4px 14px; padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-ai { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.as-steps { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--color-ink-2); }
+.as-steps div { display: flex; align-items: center; gap: 6px; }
+.as-steps .ok { color: var(--color-ok); }
+.as-steps .bad { color: var(--color-danger); }
+.as-steps .run { color: var(--color-brand); animation: as-spin 1.2s linear infinite; }
+.as-err { border: 1px solid var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
+.as-comp { margin: 0 12px 8px; border: 1px solid var(--color-line-2); border-radius: 16px; padding: 10px 10px 8px 14px; display: flex; flex-direction: column; gap: 6px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
+.as-comp:focus-within { border-color: var(--color-brand); box-shadow: 0 0 0 3px rgba(46, 145, 173, 0.14); }
+.as-comp textarea { border: 0; outline: none; resize: none; font: inherit; min-width: 0; line-height: 1.5; color: var(--color-ink); background: transparent; max-height: 160px; }
+.as-cbar { display: flex; align-items: center; gap: 6px; }
+.as-rb { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--color-line-2); background: #fff; color: var(--color-ink-2); flex: none; }
+.as-rb:disabled { opacity: 0.5; cursor: not-allowed; }
+.as-rb.go { background: var(--color-brand-strong); border-color: var(--color-brand-strong); color: #fff; }
+.as-rb.go:disabled { background: var(--color-muted-bg); border-color: var(--color-line-2); color: var(--color-ink-3); }
+@keyframes as-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .as-steps .run { animation: none; } }

@@ -24,7 +24,7 @@ import { UNITS, UNIT_LABELS, formatPercent, positionMargin } from '@hte/shared'
 import type { Alternative, Check, DocumentItem, Group, GroupTotals, Position, PositionTotals, Unit } from '@hte/shared'
 import { ChevronDown, ChevronRight, FolderPlus, GripVertical, Plus } from 'lucide-react'
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -106,6 +106,16 @@ const accessibility = {
 const roleDescription = { roleDescription: 'verschiebbar' }
 /** Scroll only close to the edge (default 20 % of the pane height starts scrolling while aiming at a row). */
 const AUTO_SCROLL = { threshold: { x: 0, y: 0.08 } }
+/**
+ * Pressing a drag handle must not select the row: selecting expands it (Zusatztext field) and collapses the previously
+ * selected one – rows would jump at the start of the drag and the measured drop targets would be off. A click without
+ * dragging still selects (`onClick`).
+ */
+const keepRowsStill = (e: MouseEvent) => {
+  e.preventDefault()
+  e.stopPropagation()
+}
+
 /** A constant: new options would make dnd-kit re-render every row (new sensors → new context). */
 const POINTER_OPTIONS = { activationConstraint: { distance: 4 } }
 
@@ -188,7 +198,7 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
   }
 
   return (
-    <div role="table" aria-label="Positionen" className="flex flex-col">
+    <div role="table" aria-label="Positionen" className="items-table flex flex-col">
       <div className="pg e h" role="row">
         <span />
         <span role="columnheader">Pos.</span>
@@ -443,6 +453,8 @@ const GroupHeader = memo(
               ref={drag.setActivatorNodeRef}
               {...drag.attributes}
               {...drag.listeners}
+              onMouseDown={keepRowsStill}
+              onClick={() => editor.select(group.id)}
             >
               <GripVertical className="size-4" aria-hidden="true" />
             </button>
@@ -484,6 +496,16 @@ const GroupHeader = memo(
     a.readOnly === b.readOnly &&
     sameJson(a.amounts, b.amounts),
 )
+
+/** Codes of field checks that are shown under the row (the others mark their field). */
+const ROW_CODES: ReadonlySet<string> = new Set(['BELOW_PURCHASE_PRICE', 'POSITION_TITLE_MISSING'])
+
+/** Checks shown under a row; „keine Bezeichnung“ not while the row is being edited (a new line starts empty). */
+function rowChecks(checks: Check[] | undefined, selected: boolean): Check[] | undefined {
+  return checks?.filter(
+    (c) => (!c.path || c.path.length <= 2 || ROW_CODES.has(c.code)) && !(selected && c.code === 'POSITION_TITLE_MISSING'),
+  )
+}
 
 function CheckLines({ checks }: { checks: Check[] | undefined }) {
   const relevant = (checks ?? []).filter((c) => c.severity !== 'info')
@@ -633,6 +655,8 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
               ref={sortable.setActivatorNodeRef}
               {...sortable.attributes}
               {...sortable.listeners}
+              onMouseDown={keepRowsStill}
+              onClick={() => editor.select(position.id)}
             >
               <GripVertical className="size-4" aria-hidden="true" />
             </button>
@@ -655,7 +679,7 @@ const PositionRow = memo(function PositionRow({ position, live, readOnly }: Posi
               />
             )}
             {showPurchase && <PurchaseLine line={position} />}
-            <CheckLines checks={checks?.filter((c) => !c.path || c.path.length <= 2 || c.code === 'BELOW_PURCHASE_PRICE')} />
+            <CheckLines checks={rowChecks(checks, selected)} />
           </div>
           <LineCells
             line={position}
@@ -746,6 +770,8 @@ function AlternativeRow({
               ref={sortable.setActivatorNodeRef}
               {...sortable.attributes}
               {...sortable.listeners}
+              onMouseDown={keepRowsStill}
+              onClick={() => editor.select(alternative.id)}
             >
               <GripVertical className="size-4" aria-hidden="true" />
             </button>
@@ -766,7 +792,7 @@ function AlternativeRow({
                 onChange={(e) => setLine(editor, alternative.id, { text: e.target.value }, 'text')}
               />
             )}
-            <CheckLines checks={checks} />
+            <CheckLines checks={checks?.filter((c) => !(selected && c.code === 'POSITION_TITLE_MISSING'))} />
           </div>
           <LineCells
             line={alternative}

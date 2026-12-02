@@ -2,6 +2,7 @@
 import { PanelRightClose, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { AssistantPanel } from '@/features/assistant/AssistantPanel'
 import { ArticleDetails } from '@/features/articles/ArticleDetails'
 import { CustomerSummary } from '@/features/customers/CustomerSummary'
 import { DocumentDetails, SelectionSummary } from '@/features/documents/DocumentDetails'
@@ -107,30 +108,5 @@ function Preview({ documentId }: { documentId: string | null }) {
 }
 
 function AssistantPlaceholder() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-1 flex-col gap-3 overflow-auto px-4 py-3.5">
-        <span className="tag ai self-start">KI-Assistent · kommt bald</span>
-        <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
-        <div className="say leading-relaxed">
-          Der Assistent wird hier Fragen beantworten, Tabs öffnen und vergleichen, Filter setzen und Änderungen vorschlagen. Jede Änderung
-          bestätigen Sie selbst.
-        </div>
-        <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12.5px] text-ink-2">
-          <li>„Zeig mir alle offenen Rechnungen von Huber.“</li>
-          <li>„Vergleich die letzten zwei Angebote für Badsanierung.“</li>
-          <li>„Fehlen heuer Rechnungsnummern?“</li>
-        </ul>
-      </div>
-      <div className="m-3 flex flex-col gap-2 rounded-2xl border border-line-2 px-3.5 pt-2.5 pb-2 opacity-60">
-        <textarea
-          rows={2}
-          disabled
-          aria-label="Nachricht an den Assistenten"
-          placeholder="Fragen, sprechen oder Auftrag geben …"
-          className="resize-none border-0 bg-transparent outline-none"
-        />
-      </div>
-    </div>
-  )
+  return <AssistantPanel />
 }

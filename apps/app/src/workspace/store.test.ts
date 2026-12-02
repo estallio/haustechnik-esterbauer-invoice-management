@@ -104,29 +104,130 @@ describe('workspace store', () => {
     expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, user, agentDirty])
   })
 
-  it('toggles a split with the most recently used other tab; focusing a third tab ends it', () => {
+  it('toggles a split: the active tab moves into a second group next to the most recently used tab', () => {
     const a = ws().openTab(doc('a'))
     const b = ws().openTab(doc('b'))
     ws().toggleSplit()
     expect(ws().layout).toBe('split')
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, a], [b]])
     expect(ws().splitTabIds).toEqual([a, b])
+    expect(ws().activeTabId).toBe(b)
+    // Focus follows the clicked tab/group; focusing another tab of a group keeps the split.
     ws().focusTab(a)
-    expect(ws().layout).toBe('split')
+    expect(ws().activeGroupId).toBe(ws().groups[0]!.id)
     ws().focusTab(HOME_TAB_ID)
+    expect(ws().layout).toBe('split')
+    expect(ws().splitTabIds).toEqual([HOME_TAB_ID, b])
+    ws().focusGroup(ws().groups[1]!.id)
+    expect(ws().activeTabId).toBe(b)
+    ws().toggleSplit()
     expect(ws().layout).toBe('single')
-    expect(ws().splitTabIds).toEqual([])
-  })
-
-  it('ends the split when one of its tabs is closed', () => {
-    const a = ws().openTab(doc('a'))
-    const b = ws().openTab(doc('b'))
-    ws().setSplit([a, b])
-    ws().closeTab(a)
-    expect(ws().layout).toBe('single')
+    expect(ws().groups).toHaveLength(1)
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, b])
     expect(ws().activeTabId).toBe(b)
   })
 
-  it('reorders tabs but keeps the home tab first', () => {
+  it('merges back to one group when the last tab of a group is closed', () => {
+    const a = ws().openTab(doc('a'))
+    const b = ws().openTab(doc('b'))
+    const c = ws().openTab(doc('c'))
+    ws().setSplit([a, b])
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, a, c], [b]])
+    // closing a tab of the left group keeps the split, the group shows its most recently used tab
+    ws().focusTab(c)
+    ws().closeTab(c)
+    expect(ws().layout).toBe('split')
+    expect(ws().groups[0]!.activeTabId).toBe(a)
+    ws().closeTab(b)
+    expect(ws().layout).toBe('single')
+    expect(ws().groups).toHaveLength(1)
+    expect(ws().activeTabId).toBe(a)
+  })
+
+  it('new tabs open in the active group, or in the other one', () => {
+    const a = ws().openTab(doc('a'))
+    const b = ws().openTab(doc('b'))
+    ws().setSplit([a, b])
+    const c = ws().openTab(doc('c'))
+    expect(ws().groups[1]!.tabIds).toEqual([b, c])
+    const d = ws().openTab(doc('d'), { group: 'other' })
+    expect(ws().groups[0]!.tabIds).toEqual([HOME_TAB_ID, a, d])
+    expect(ws().activeGroupId).toBe(ws().groups[0]!.id)
+    // an open tab requested in the other group moves there
+    ws().openTab(doc('a'), { group: 'other' })
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([
+      [HOME_TAB_ID, d],
+      [b, c, a],
+    ])
+    expect(ws().activeTabId).toBe(a)
+    // list pages always use the home tab (left group)
+    expect(ws().openTab({ page: 'customers' }, { group: 'other' })).toBe(HOME_TAB_ID)
+    expect(ws().groups[0]!.activeTabId).toBe(HOME_TAB_ID)
+  })
+
+  it('opens a second group when a tab is opened in the other group of a single one', () => {
+    ws().openTab(doc('a'))
+    const b = ws().openTab(doc('b'), { group: 'other' })
+    expect(ws().layout).toBe('split')
+    expect(ws().groups[1]!.tabIds).toEqual([b])
+  })
+
+  it('moves tabs between groups (drag & drop) and keeps the home tab first in the left group', () => {
+    const a = ws().openTab(doc('a'))
+    const b = ws().openTab(doc('b'))
+    const c = ws().openTab(doc('c'))
+    // to the right edge: new group
+    ws().moveTabToGroup(b, 'new')
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, a, c], [b]])
+    expect(ws().activeTabId).toBe(b)
+    // into the right group at a position
+    ws().moveTabToGroup(a, ws().groups[1]!.id, 0)
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([
+      [HOME_TAB_ID, c],
+      [a, b],
+    ])
+    // never before the home tab; the home tab itself stays
+    ws().moveTabToGroup(a, ws().groups[0]!.id, 0)
+    expect(ws().groups[0]!.tabIds).toEqual([HOME_TAB_ID, a, c])
+    ws().moveTabToGroup(HOME_TAB_ID, ws().groups[1]!.id)
+    expect(ws().groups[0]!.tabIds[0]).toBe(HOME_TAB_ID)
+    // „new“ with two groups: into the right one; moving its last tab away merges back
+    ws().moveTabToGroup(c, 'new')
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([
+      [HOME_TAB_ID, a],
+      [b, c],
+    ])
+    ws().moveTabToGroup(b, ws().groups[0]!.id)
+    ws().moveTabToGroup(c, ws().groups[0]!.id)
+    expect(ws().groups).toHaveLength(1)
+    expect(ws().layout).toBe('single')
+    expect(ws().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a, b, c])
+  })
+
+  it('closeOtherTabs closes only the clean tabs of the same group', () => {
+    const a = ws().openTab(doc('a'))
+    const b = ws().openTab(doc('b'))
+    const c = ws().openTab(doc('c'))
+    const d = ws().openTab(doc('d'))
+    ws().setSplit([a, d])
+    ws().setDirty(b, true)
+    ws().closeOtherTabs(a)
+    expect(ws().groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, a, b], [d]])
+    expect(ws().tabs.some((t) => t.id === c)).toBe(false)
+    expect(ws().activeTabId).toBe(a)
+  })
+
+  it('keeps unchanged groups and tabs identical (no needless re-renders)', () => {
+    const a = ws().openTab(doc('a'))
+    const before = ws()
+    ws().setTitle(a, 'Neu')
+    expect(ws().groups).toBe(before.groups)
+    ws().dismissNotice()
+    ws().setDirty(a, false)
+    expect(ws().tabs).toBe(ws().tabs)
+  })
+
+  it('reorders tabs within their group but keeps the home tab first', () => {
     const a = ws().openTab(doc('a'))
     const b = ws().openTab(doc('b'))
     ws().moveTab(b, 0)
@@ -184,6 +285,43 @@ describe('persistence', () => {
     expect(restored.activeTabId).toBe(HOME_TAB_ID)
     expect(restored.layout).toBe('single')
     expect(restored.recent).toEqual(['x'])
+  })
+
+  it('converts the format before tab groups (a split becomes two groups) and restores groups', () => {
+    const tab = (id: string) => ({ id, target: { page: 'document', id }, title: id, dirty: false, openedBy: 'user' })
+    const v1 = restoreWorkspace({
+      tabs: [
+        { id: HOME_TAB_ID, target: { page: 'documents' }, title: 'Belege', dirty: false, openedBy: 'user' },
+        tab('a'),
+        tab('b'),
+        tab('c'),
+      ],
+      activeTabId: 'b',
+      layout: 'split',
+      splitTabIds: ['a', 'b'],
+      userId: 'u1',
+      recent: ['b', 'a'],
+    })
+    expect(v1.groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, 'a', 'c'], ['b']])
+    expect(v1.splitTabIds).toEqual(['a', 'b'])
+    expect(v1.activeTabId).toBe('b')
+
+    const v2 = restoreWorkspace({
+      tabs: [tab('a'), tab('b'), { id: HOME_TAB_ID, target: { page: 'catalog' }, title: 'Artikel', dirty: false, openedBy: 'user' }],
+      groups: [
+        { id: 'main', tabIds: ['a', 'gone'], activeTabId: 'gone' },
+        { id: 'g2', tabIds: ['b', HOME_TAB_ID], activeTabId: 'b' },
+        { id: 'g3', tabIds: [], activeTabId: '' },
+      ],
+      activeGroupId: 'g2',
+      userId: 'u1',
+      recent: ['a'],
+    })
+    // the home tab is first in the left group, unknown ids are dropped, empty groups disappear
+    expect(v2.groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, 'a'], ['b']])
+    expect(v2.groups[0]!.activeTabId).toBe('a')
+    expect(v2.activeTabId).toBe('b')
+    expect(v2.tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, 'a', 'b'])
   })
 
   it('falls back to a fresh workspace for garbage', () => {
@@ -255,6 +393,17 @@ describe('assistant facade', () => {
     expect(ws().layout).toBe('single')
     expect([x, y].some((id) => ws().tabs.some((t) => t.id === id))).toBe(false)
     expect(ws().notice).toBeNull()
+  })
+
+  it('describes the groups in the active view', () => {
+    const [x, y] = workspace.openTabs([doc('x'), doc('y')], 'split')
+    const view = workspace.activeView()
+    expect(view.layout).toBe('split')
+    expect(view.groups.map((g) => g.tabIds)).toEqual([[HOME_TAB_ID, x], [y]])
+    expect(view.activeGroupId).toBe(view.groups[0]!.id)
+    expect(view.tabs.find((t) => t.id === y)?.groupId).toBe(view.groups[1]!.id)
+    workspace.split(null)
+    expect(workspace.activeView().groups).toHaveLength(1)
   })
 
   it('„Rückgängig“ gives the home tab its list back', () => {

@@ -1,9 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { Outlet, createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router'
+import { Outlet, createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, redirect } from '@tanstack/react-router'
 import type { RouterHistory } from '@tanstack/react-router'
 import { z } from 'zod'
 import { meQuery } from '@/api/queries'
-import { LoginPage } from '@/features/auth/LoginPage'
 import { AppShell } from '@/shell/AppShell'
 import { selectActiveTab, workspaceStore } from '@/workspace/store'
 import {
@@ -30,7 +29,7 @@ const loginRoute = createRoute({
     const me = await context.queryClient.ensureQueryData(meQuery).catch(() => null)
     if (me) throw redirect({ to: '/' })
   },
-  component: LoginPage,
+  component: lazyRouteComponent(() => import('@/features/auth/LoginPage'), 'LoginPage'),
 })
 
 /** Signed-in area: the workspace shell. Route components render nothing – the shell renders the tabs. */

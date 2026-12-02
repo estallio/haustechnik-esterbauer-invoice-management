@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { useMe } from '@/api/queries'
 import { useUi } from '@/workspace/ui'
 import { selectActiveTab, useWorkspace } from '@/workspace/store'
+import { ConvertOfferDialog } from '@/features/documents/ConvertOfferDialog'
+import { IssueDialog } from '@/features/documents/IssueDialog'
 import { CommandPalette } from './CommandPalette'
 import { ContextPane } from './ContextPane'
 import { SideNav } from './SideNav'
@@ -49,6 +51,8 @@ export function AppShell() {
         {showContext && <ContextPane />}
       </div>
       <CommandPalette />
+      <ConvertOfferDialog />
+      <IssueDialog />
     </div>
   )
 }

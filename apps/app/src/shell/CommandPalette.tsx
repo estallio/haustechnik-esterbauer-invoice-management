@@ -16,7 +16,7 @@ import {
   CommandSeparator,
 } from '@/components/ui/command'
 import { documentTabTitle, useDocumentActions } from '@/features/documents/actions'
-import { docTitle } from '@/features/documents/DocumentsPage'
+import { docTitle } from '@/features/documents/common'
 import { formatMoney } from '@/lib/format'
 import { useDebounced } from '@/lib/useDebounced'
 import { workspaceStore } from '@/workspace/store'

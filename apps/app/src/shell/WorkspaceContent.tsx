@@ -1,16 +1,19 @@
 import { Sparkles } from 'lucide-react'
-import { useMemo } from 'react'
+import { Suspense, lazy, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
-import { CatalogPage } from '@/features/articles/CatalogPage'
-import { CustomerView } from '@/features/customers/CustomerView'
-import { CustomersPage } from '@/features/customers/CustomersPage'
-import { DocumentView } from '@/features/documents/DocumentView'
-import { DocumentsPage } from '@/features/documents/DocumentsPage'
-import { SettingsPage } from '@/features/settings/SettingsPage'
 import { cn } from '@/lib/utils'
 import { TabContext } from '@/workspace/TabContext'
 import { selectActiveTab, useWorkspace, workspaceStore } from '@/workspace/store'
 import type { WorkspaceTab } from '@/workspace/store'
+
+// Pages are loaded on demand (route-level code splitting): the shell stays small, the editor with dnd-kit only loads
+// when a document is opened.
+const DocumentsPage = lazy(() => import('@/features/documents/DocumentsPage').then((m) => ({ default: m.DocumentsPage })))
+const DocumentTab = lazy(() => import('@/features/editor/DocumentTab').then((m) => ({ default: m.DocumentTab })))
+const CustomersPage = lazy(() => import('@/features/customers/CustomersPage').then((m) => ({ default: m.CustomersPage })))
+const CustomerView = lazy(() => import('@/features/customers/CustomerView').then((m) => ({ default: m.CustomerView })))
+const CatalogPage = lazy(() => import('@/features/articles/CatalogPage').then((m) => ({ default: m.CatalogPage })))
+const SettingsPage = lazy(() => import('@/features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 
 function TabBody({ tab }: { tab: WorkspaceTab }) {
   const target = tab.target
@@ -18,7 +21,7 @@ function TabBody({ tab }: { tab: WorkspaceTab }) {
     case 'documents':
       return <DocumentsPage filter={target.filter ?? {}} />
     case 'document':
-      return <DocumentView id={target.id} />
+      return <DocumentTab id={target.id} />
     case 'customers':
       return <CustomersPage target={target} />
     case 'customer':
@@ -46,7 +49,9 @@ function TabPane({ tab, inSplit, active }: { tab: WorkspaceTab; inSplit: boolean
           if (!active) workspaceStore.getState().focusTab(tab.id)
         }}
       >
-        <TabBody tab={tab} />
+        <Suspense fallback={<div className="p-6 text-ink-3">Lädt …</div>}>
+          <TabBody tab={tab} />
+        </Suspense>
       </section>
     </TabContext.Provider>
   )

@@ -3,8 +3,8 @@
 Neue Web-Oberfläche nach „Variante 4 · Übersichtlich“ (`docs/design/ui-variante-4`): React 19, Vite 8, TypeScript,
 Tailwind CSS 4, shadcn/ui (Radix), TanStack Router + Query, zustand, lucide. Ersetzt später `apps/web`.
 
-Stand **Phase 1**: Anmeldung, App-Rahmen mit Tabs und Kontextbereich, Belegliste, Beleg (nur lesen), Kunden mit
-Standorten und Dateien, Artikelsuche, Einstellungen. Der Editor kommt in Phase 2.
+Stand **Phase 2**: Anmeldung, App-Rahmen mit Tabs und Kontextbereich, Belegliste, **Beleg-Editor** (siehe unten), Kunden
+mit Standorten und Dateien, Artikelsuche mit Übernahme in den Beleg, Einstellungen.
 
 ## Starten (ohne Docker)
 
@@ -39,8 +39,10 @@ Anmeldung mit den Testdaten (**nur lokale Entwicklung**, öffentlich bekannte We
 ```bash
 pnpm --filter @hte/app test        # Vitest + Testing Library (Workspace-Store, Ziele, Status, Tabs, Login)
 pnpm --filter @hte/app typecheck
-pnpm --filter @hte/app test:e2e    # Playwright-Rauchtest; startet eigene Server (API :3310 mit data/e2e-pglite, App :5180)
+pnpm --filter @hte/app test:e2e    # Playwright: Rauchtest + Editor (Angebot → Autosave → Vorschau → Rechnung → Ausstellen)
 ```
+
+`test:e2e` startet eigene Server: PDF-Dienst :3311 (braucht die Typst-CLI), API :3310 mit `data/e2e-pglite`, App :5180.
 
 Für `test:e2e` muss Chromium für Playwright installiert sein (`pnpm --filter @hte/app exec playwright install chromium`).
 
@@ -54,6 +56,7 @@ Für `test:e2e` muss Chromium für Playwright installiert sein (`pnpm --filter @
 | `src/workspace/store.ts` | Workspace-Store (zustand, in `localStorage`): Tabs, aktiver Tab, Split, Rückgängig; Fassade `workspace` für den Assistenten |
 | `src/shell/` | Kopfzeile, Tabs, Navigation, Arbeitsbereich (Split), Kontextbereich, Befehlspalette (Strg/⌘ K), URL-Sync |
 | `src/features/` | Belege, Kunden, Artikel, Einstellungen, Login |
+| `src/features/editor/` | Beleg-Editor: `model.ts` (reine Element-Operationen), `editorStore.ts` (Entwurf, Rückgängig, Autosave, Konflikte), UI |
 | `src/components/ui/` | shadcn/ui-Komponenten, an das Design angepasst |
 
 **Tabs und Navigation.** Listen (Belege, Kunden, Artikel, Einstellungen) liegen im festen ersten Tab; Belege und Kunden
@@ -69,6 +72,34 @@ workspace.navigate({ page: 'documents', filter: { view: 'open-invoices', q: 'hub
 workspace.focusTab(tabId); workspace.closeTabs(ids)                    // schließt nur saubere Assistenten-Tabs
 workspace.activeView()                                                 // aktiver Tab, offene Tabs, Layout
 ```
+
+**Editor (Beleg-Tab).** Alles wird direkt in der Zeile bearbeitet (U-Editor): Kopf (Kunde mit Suche und „Neuen Kunden
+anlegen“, Standort, Betreff, Datum, Gültig bis, Leistungszeitraum als Datum, „von – bis“ oder Text; unter „Weitere
+Angaben“ Projekt, Überschrift, USt., Nummer), Einleitung/Schlusstext, Gruppen (zuklappbar, Gruppensumme), Positionen mit
+Zusatztext, Alternativen (gestrichelt, Mehr-/Minderpreis, nicht in der Summe), Rabatte je Position und auf den Beleg,
+Summenleiste. Drag & Drop mit dnd-kit (Positionen auch zwischen Gruppen, Gruppen als Block, Alternativen innerhalb ihrer
+Position), Einfügelinie „+“, Kontextmenü, Strg ↵ (neue Position), Alt ↑/↓ (verschieben), Strg Z / Strg ⇧ Z, Strg S.
+Ohne Gruppen ist der Beleg eine einfache Liste („In Gruppen umwandeln“ = `groupItems`).
+
+- **Speichern:** automatisch 1,5 s nach der letzten Änderung (oder Strg S) per `PATCH` mit `version`. Der Editorzustand
+  liegt außerhalb von React (je Beleg ein Controller), Tabwechsel verlieren nichts; der Tab zeigt „ungespeichert“, beim
+  Schließen wird gespeichert. 409 (Version veraltet) → Dialog „Neu laden“ / „Überschreiben“ (meine geänderten Felder über
+  die neuere Fassung); Umnummerieren ausgestellter Rechnungen → Bestätigungsdialog (nur Admins).
+- **Prüfungen** laufen live (`runChecks` auf dem Entwurf; Nummernprüfungen vom letzten Speichern), markieren Feld/Zeile
+  über `path` und springen per Klick im Kontextbereich dorthin.
+- **Einkauf (intern):** „Einkauf“ blendet EK, Lieferant/Artikelnummer und Aufschlag ein; Vorschlag per
+  `suggestSalesPrice`, „Übernehmen“ setzt den Einzelpreis; Verkauf unter Einkauf = Warnung `BELOW_PURCHASE_PRICE`.
+- **Katalogsuche in der Zeile:** In einer neuen Zeile (ohne Preis) sucht die Bezeichnung gleichzeitig in den Katalogen
+  und eigenen Belegen (↑↓, ↵, Alt ↵ = als Alternative zur Position darüber, Esc = Freitext). Katalogartikel werden mit
+  `catalogPosition` übernommen: EK + 45 % Aufschlag (`DEFAULT_MARKUP_PERCENT`), ohne EK der Listenpreis. „In Beleg
+  übernehmen“ auf der Artikelseite fügt in den zuletzt benutzten Beleg-Tab ein.
+- **Vorschau** (Kontextbereich): `GET …/preview.pdf` nach jedem Speichern (entprellt) im PDF-Viewer des Browsers, mit
+  Hinweis, wenn der PDF-Dienst nicht erreichbar ist. **Ausstellen** (Rechnungen): speichert, zeigt die Prüfungen
+  (Fehler blockieren), stellt aus und zeigt Nummer und fixiertes PDF. Ausgestellte Belege sind danach nur lesbar;
+  Admins können sie nach einem Hinweis „trotzdem bearbeiten“. **Angebot → Rechnung:** Dialog mit Auswahl der Alternative
+  je Position. **Dateien** des Belegs (hochladen, öffnen, löschen) in „Details“.
+- Seiten werden bei Bedarf geladen (`React.lazy` je Seite, Login per `lazyRouteComponent`); der Editor mit dnd-kit ist
+  ein eigener Chunk.
 
 **Regeln.** Keine Pointer-/Hand-Cursor (globale Regel in `src/styles.css`, gewinnt gegen jede `cursor-pointer`-Klasse;
 Textfelder behalten den Text-Cursor). Geldbeträge, Summen, Daten, Einheiten und Positionsnummern kommen aus

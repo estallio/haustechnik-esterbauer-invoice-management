@@ -1,11 +1,20 @@
-// Document tab (phase 1: read-only view with positions and totals; the editor comes in phase 2).
-import { calculateDocumentTotals, effectiveVatRate, formatPercent, formatQuantity, unitText } from '@hte/shared'
-import type { ServicePeriod } from '@hte/shared'
-import { ArrowRightToLine, Copy, Eye, FileDown, Pencil, Trash2, User } from 'lucide-react'
+// Read-only view of a document (issued invoices): positions, totals, checks. Admins can open it for editing anyway.
+import { calculateDocumentTotals, formatPercent, formatQuantity, unitText } from '@hte/shared'
+import { ArrowRightToLine, Copy, Eye, FileDown, Lock, Pencil, Trash2, User } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { isApiError } from '@/api/client'
-import { useDocument } from '@/api/queries'
+import { useDocument, useMe } from '@/api/queries'
 import type { StoredDocument } from '@/api/types'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format'
@@ -13,25 +22,15 @@ import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { ChecksList } from './ChecksList'
-import { DocumentStatus, TypeTag, docTitle, previewUrl } from './DocumentsPage'
+import { DocumentStatus, Totals, TypeTag, docTitle, previewUrl, servicePeriodText } from './common'
 
-export function servicePeriodText(period: ServicePeriod | null): string {
-  if (!period) return '—'
-  switch (period.kind) {
-    case 'DATE':
-      return formatDate(period.date)
-    case 'RANGE':
-      return `${formatDate(period.from)} – ${formatDate(period.to)}`
-    case 'TEXT':
-      return period.text
-  }
-}
-
-export function DocumentView({ id }: { id: string }) {
+export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => void }) {
   const { tabId } = useTab()
   const query = useDocument(id)
   const actions = useDocumentActions()
   const [deleting, setDeleting] = useState(false)
+  const [unlocking, setUnlocking] = useState(false)
+  const me = useMe()
   const doc = query.data?.document
 
   useEffect(() => {
@@ -61,20 +60,32 @@ export function DocumentView({ id }: { id: string }) {
               {doc.number ?? 'ohne Nummer'} · {formatDate(doc.date)}
             </span>
             <DocumentStatus doc={doc} />
+            {doc.issuedAt && (
+              <span className="tag">
+                <Lock className="mr-1 size-3" aria-hidden="true" />
+                ausgestellt {formatDate(doc.issuedAt.slice(0, 10))}
+              </span>
+            )}
           </div>
           <h1 className="mt-1">{docTitle(doc)}</h1>
         </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>
-              <Button disabled>
-                <Pencil aria-hidden="true" />
-                Bearbeiten
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>Der Editor kommt in Phase 2.</TooltipContent>
-        </Tooltip>
+        {onUnlock && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <Button disabled={me.data?.role !== 'admin'} onClick={() => setUnlocking(true)}>
+                  <Pencil aria-hidden="true" />
+                  Trotzdem bearbeiten
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {me.data?.role === 'admin'
+                ? 'Ausgestellt – Änderungen ändern das fixierte PDF nicht.'
+                : 'Ausgestellte Belege können nur Administratoren bearbeiten.'}
+            </TooltipContent>
+          </Tooltip>
+        )}
       </div>
       <div className="cb" role="toolbar" aria-label="Befehle für den Beleg">
         <span className="ctx">{doc.type === 'OFFER' ? 'Angebot' : 'Rechnung'}</span>
@@ -122,7 +133,7 @@ export function DocumentView({ id }: { id: string }) {
           {checks.some((c) => c.severity !== 'info') && <ChecksList checks={checks} compact />}
           {doc.headerText && <p className="m-0 whitespace-pre-line text-ink-2">{doc.headerText}</p>}
           <Positions doc={doc} />
-          <Totals doc={doc} />
+          <Totals doc={doc} totals={doc.totals} />
           {doc.footerText && <p className="m-0 whitespace-pre-line text-ink-2">{doc.footerText}</p>}
           <div className="say">
             Angelegt {formatDateTime(doc.createdAt)} · geändert {formatDateTime(doc.updatedAt)}
@@ -131,6 +142,37 @@ export function DocumentView({ id }: { id: string }) {
         </div>
       </div>
       <DeleteDocumentsDialog documents={deleting ? [doc] : null} onClose={() => setDeleting(false)} />
+      <AlertDialog open={unlocking} onOpenChange={setUnlocking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Ausgestellten Beleg bearbeiten?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="flex flex-col gap-2 text-ink-2">
+                <span>
+                  {documentTabTitle(doc).split(' · ')[0]} wurde {doc.issuedAt ? `am ${formatDateTime(doc.issuedAt)} ` : ''}ausgestellt. Das
+                  fixierte PDF bleibt unverändert gespeichert – für den Kunden gilt weiterhin dieses PDF.
+                </span>
+                <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[12.5px]">
+                  <li>Änderungen gelten nur für den Beleg in der App; erneutes Ausstellen erzeugt ein weiteres PDF.</li>
+                  <li>Nummer ändern oder Löschen braucht eine zusätzliche Bestätigung und wird protokolliert; die Nummer bleibt gesperrt.</li>
+                  <li>Bei Fehlern in einer versendeten Rechnung besser stornieren und eine Gutschrift erstellen.</li>
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setUnlocking(false)
+                onUnlock?.()
+              }}
+            >
+              Trotzdem bearbeiten
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -289,29 +331,6 @@ function Positions({ doc }: { doc: StoredDocument }) {
           </Fragment>
         )
       })}
-    </div>
-  )
-}
-
-export function Totals({ doc, compact = false }: { doc: StoredDocument; compact?: boolean }) {
-  const t = doc.totals
-  const vatRate = effectiveVatRate(doc)
-  return (
-    <div className={compact ? 'tot sm text-[12.5px]' : 'tot ml-auto w-[340px] max-w-full'}>
-      {t.discountCents !== 0 && (
-        <>
-          <span className="text-ink-3">Positionen</span>
-          <span className="r">{formatMoney(t.positionsSumCents)}</span>
-          <span className="text-ok">Rabatt {formatPercent(doc.discountPercent)} %</span>
-          <span className="r text-ok">{formatMoney(-t.discountCents)}</span>
-        </>
-      )}
-      <span className="text-ink-3">Netto</span>
-      <span className="r">{formatMoney(t.netCents)}</span>
-      <span className="text-ink-3">USt. {formatPercent(vatRate)} %</span>
-      <span className="r">{formatMoney(t.vatCents)}</span>
-      <span className="font-semibold">Gesamt</span>
-      <span className="r font-semibold">{formatMoney(t.grossCents)}</span>
     </div>
   )
 }

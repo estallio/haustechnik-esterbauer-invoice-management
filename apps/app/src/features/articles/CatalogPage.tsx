@@ -1,7 +1,9 @@
-// U-Artikel: article search across the supplier catalogs (read-only in phase 1); details in the context pane.
+// U-Artikel: article search across the supplier catalogs; details in the context pane; „In Beleg übernehmen“ adds the
+// article as a position to the most recently used document tab.
 import { formatDate } from '@hte/shared'
 import { ArrowRightToLine, Search, Star, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import type { KeyboardEvent } from 'react'
 import { useArticleSearch, useSuppliers } from '@/api/queries'
 import type { Article } from '@/api/types'
@@ -10,11 +12,15 @@ import { formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
 import { useTab } from '@/workspace/TabContext'
-import { workspaceStore } from '@/workspace/store'
+import { articleLine, insertLine } from '@/features/editor/commands'
+import { ensureEditor } from '@/features/editor/editorStore'
+import { errorMessage } from '@/lib/errors'
+import { useWorkspace, workspaceStore } from '@/workspace/store'
+import type { WorkspaceTab } from '@/workspace/store'
 import type { AppTarget } from '@/workspace/targets'
 import { useUi } from '@/workspace/ui'
+import { articleText } from './common'
 
-export const articleText = (a: Pick<Article, 'shortText1' | 'shortText2'>) => [a.shortText1, a.shortText2].filter(Boolean).join(', ')
 
 export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'catalog' }> }) {
   const { tabId } = useTab()
@@ -49,6 +55,26 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
   const items = debounced.length >= 2 ? (result.data?.items ?? []) : []
   const pick = (a: Article) => select(tabId, { kind: 'article', supplierId: a.supplierId, articleNo: a.articleNo })
   const totalArticles = (suppliers.data?.items ?? []).reduce((n, s) => n + s.articleCount, 0)
+  const documentTab = useWorkspace(lastDocumentTab)
+  const currentArticle = current ? items.find((a) => a.supplierId === current.supplierId && a.articleNo === current.articleNo) : undefined
+
+  const takeOver = async (article: Article, tab: WorkspaceTab) => {
+    if (tab.target.page !== 'document') return
+    try {
+      const editor = await ensureEditor(tab.target.id)
+      if (editor.state.base.issuedAt && !editor.state.unlocked) {
+        toast.error(`${tab.title} ist ausgestellt und kann hier nicht ergänzt werden.`)
+        return
+      }
+      insertLine(editor, articleLine(article))
+      toast.success(`In ${tab.title} übernommen`, {
+        description: articleText(article),
+        action: { label: 'Zum Beleg', onClick: () => workspaceStore.getState().focusTab(tab.id) },
+      })
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -125,9 +151,15 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
         </div>
         <div className="cb" role="toolbar" aria-label="Befehle für Artikel">
           <span className={current ? 'ctx' : 'ctx idle'}>{current ? current.articleNo : 'Kein Artikel ausgewählt'}</span>
-          <button type="button" className="cmd" disabled title="Übernahme in den Beleg kommt mit dem Editor (Phase 2)">
+          <button
+            type="button"
+            className="cmd"
+            disabled={!currentArticle || !documentTab}
+            title={documentTab ? `Als Position in „${documentTab.title}“ übernehmen` : 'Zuerst einen Beleg öffnen'}
+            onClick={() => currentArticle && documentTab && void takeOver(currentArticle, documentTab)}
+          >
             <ArrowRightToLine />
-            In Beleg übernehmen
+            {documentTab ? `In ${documentTab.title.split(' · ')[0]} übernehmen` : 'In Beleg übernehmen'}
           </button>
           <button type="button" className="cmd" disabled title="Kommt später">
             <Star />
@@ -205,4 +237,13 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
       </div>
     </div>
   )
+}
+
+/** The document tab used most recently (target of „In Beleg übernehmen“). */
+function lastDocumentTab(state: { tabs: WorkspaceTab[]; recent: string[] }): WorkspaceTab | undefined {
+  for (const id of state.recent) {
+    const tab = state.tabs.find((t) => t.id === id)
+    if (tab?.target.page === 'document') return tab
+  }
+  return state.tabs.find((t) => t.target.page === 'document')
 }

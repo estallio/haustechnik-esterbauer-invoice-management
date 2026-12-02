@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { documentTabTitle, useDocumentActions } from '@/features/documents/actions'
-import { DocumentStatus, TypeTag, docTitle } from '@/features/documents/DocumentsPage'
+import { DocumentStatus, TypeTag, docTitle } from '@/features/documents/common'
 import { formatDate, formatMoney, oneLine } from '@/lib/format'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
@@ -25,12 +25,11 @@ import { CustomerFields, customerFormValues, fieldErrors, toCustomerInput } from
 import type { CustomerFormValues } from './CustomerForm'
 import { CustomerFiles } from './CustomerFiles'
 import { SitesPanel } from './SitesPanel'
+import { customerKind } from './common'
 
 const TAB_LABELS: Record<CustomerTab, string> = { overview: 'Übersicht', sites: 'Standorte', documents: 'Belege', files: 'Dateien' }
 
-export function customerKind(c: Pick<Customer, 'isBusiness'>) {
-  return c.isBusiness ? 'Firma' : 'Privatkunde'
-}
+export { customerKind }
 
 export function CustomerView({ id, tab, embedded = false }: { id: string; tab: CustomerTab; embedded?: boolean }) {
   const { tabId } = useTab()

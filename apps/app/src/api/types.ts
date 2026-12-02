@@ -13,6 +13,7 @@ export type {
   DocumentSummary,
   DocumentUpdateInput,
   FileInfo,
+  ItemSearchResult,
   NumberRangesUpdate,
   Site,
   SiteInput,

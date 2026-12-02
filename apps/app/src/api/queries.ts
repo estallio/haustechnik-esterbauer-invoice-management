@@ -202,9 +202,27 @@ export function useDuplicateDocument() {
 export function useConvertOffer() {
   const invalidate = useDocumentsInvalidation()
   return useMutation({
-    mutationFn: (id: string) =>
-      api.post<{ invoice: StoredDocument; offer: StoredDocument }>(`/api/documents/${encodeURIComponent(id)}/convert`, { selection: {} }),
+    /** `selection`: position id → chosen alternative id (missing = keep the position). */
+    mutationFn: ({ id, selection = {} }: { id: string; selection?: Record<string, string> }) =>
+      api.post<{ invoice: StoredDocument; offer: StoredDocument }>(`/api/documents/${encodeURIComponent(id)}/convert`, { selection }),
     onSuccess: () => invalidate(),
+  })
+}
+
+export type IssueResult = DocumentResult & { file: FileInfo }
+
+export function useIssueDocument() {
+  const invalidate = useDocumentsInvalidation()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, version }: { id: string; version?: number }) =>
+      api.post<IssueResult>(`/api/documents/${encodeURIComponent(id)}/issue`, version ? { version } : {}),
+    onSuccess: (result) => {
+      client.setQueryData(qk.documents.detail(result.document.id), { document: result.document, checks: result.checks })
+      return invalidate()
+    },
+    // 422 `issue_blocked` / 409 are shown in the dialog.
+    meta: { silent: true },
   })
 }
 
@@ -247,6 +265,7 @@ export const useSites = (customerId: string) =>
   useQuery({
     queryKey: qk.customers.sites(customerId),
     queryFn: ({ signal }) => api.get<{ items: Site[] }>(`/api/customers/${encodeURIComponent(customerId)}/sites`, undefined, signal),
+    enabled: Boolean(customerId),
   })
 
 export function useCreateCustomer() {

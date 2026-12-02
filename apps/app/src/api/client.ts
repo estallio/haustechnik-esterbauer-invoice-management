@@ -107,6 +107,23 @@ export async function request<T>(method: string, path: string, options: RequestO
   return (type.includes('application/json') ? await res.json() : undefined) as T
 }
 
+/** Binary response (PDF preview) with the same error handling as JSON requests. */
+export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(path, { credentials: 'include', signal, headers: { accept: 'application/pdf, application/json' } })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new ApiError(0, { error: 'network_error', message: 'Der Server ist nicht erreichbar. Bitte Verbindung prüfen.' })
+  }
+  if (!res.ok) {
+    const error = await errorFromResponse(res)
+    if (res.status === 401) unauthorizedHandler?.(path)
+    throw error
+  }
+  return res.blob()
+}
+
 export const api = {
   get: <T>(path: string, query?: QueryParams, signal?: AbortSignal) => request<T>('GET', path, { query, signal }),
   post: <T>(path: string, body?: unknown, query?: QueryParams) => request<T>('POST', path, { body: body ?? {}, query }),

@@ -1,25 +1,71 @@
-// Context pane „Details“ for a document: header, totals, counts, checks, history.
+// Context pane „Details“ for a document: header, totals, counts, checks, files, history. While the document is open in
+// the editor everything is live (unsaved changes included); checks jump to their field or row.
+import type { Check, DocumentItem } from '@hte/shared'
 import { useDocument } from '@/api/queries'
-import type { DocumentSummary } from '@/api/types'
+import type { DocumentSummary, StoredDocument } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import type { EditorController } from '@/features/editor/editorStore'
+import { useEditorState } from '@/features/editor/editorStore'
+import { focusCheck, useLiveView, useOpenEditor } from '@/features/editor/live'
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format'
 import { workspaceStore } from '@/workspace/store'
 import { useUi } from '@/workspace/ui'
 import { documentTabTitle } from './actions'
 import { ChecksList, checksSummary } from './ChecksList'
-import { DocumentStatus, docTitle } from './DocumentsPage'
-import { Totals } from './DocumentView'
+import { DocumentStatus, Totals, docTitle } from './common'
+import { DocumentFiles } from './DocumentFiles'
 
 export function DocumentDetails({ id, showOpen }: { id: string; showOpen: boolean }) {
+  const editor = useOpenEditor(id)
+  return editor ? <LiveDetails editor={editor} showOpen={showOpen} /> : <StoredDetails id={id} showOpen={showOpen} />
+}
+
+function StoredDetails({ id, showOpen }: { id: string; showOpen: boolean }) {
   const query = useDocument(id)
-  const setContextTab = useUi((s) => s.setContextTab)
   const doc = query.data?.document
   if (query.isLoading) return <div className="say">Lädt …</div>
   if (!doc) return <div className="say">Beleg nicht gefunden.</div>
-  const checks = query.data?.checks ?? []
+  return <Details doc={doc} totals={doc.totals} checks={query.data?.checks ?? []} showOpen={showOpen} />
+}
+
+function LiveDetails({ editor, showOpen }: { editor: EditorController; showOpen: boolean }) {
+  const view = useLiveView(editor)
+  const base = useEditorState(editor, (s) => s.base)
+  const draft = useEditorState(editor, (s) => s.draft)
+  const savedAt = useEditorState(editor, (s) => s.savedAt)
+  const doc = { ...base, ...draft, id: base.id } as StoredDocument
+  const totals = { ...view.totals, discountCents: view.totals.documentDiscountCents }
+  return (
+    <Details
+      doc={doc}
+      totals={totals}
+      checks={view.checks}
+      showOpen={showOpen}
+      onCheck={(check) => focusCheck(editor, check)}
+      savedAt={savedAt}
+    />
+  )
+}
+
+function Details({
+  doc,
+  totals,
+  checks,
+  showOpen,
+  onCheck,
+  savedAt,
+}: {
+  doc: StoredDocument
+  totals: StoredDocument['totals']
+  checks: Check[]
+  showOpen: boolean
+  onCheck?: (check: Check) => void
+  savedAt?: number | null
+}) {
+  const setContextTab = useUi((s) => s.setContextTab)
   const groups = doc.items.filter((i) => i.type === 'GROUP').length
-  const positions = doc.items.filter((i) => i.type === 'POSITION')
-  const alternatives = positions.reduce((n, p) => n + (p.type === 'POSITION' ? p.alternatives.length : 0), 0)
+  const positions = doc.items.filter((i): i is Extract<DocumentItem, { type: 'POSITION' }> => i.type === 'POSITION')
+  const alternatives = positions.reduce((n, p) => n + p.alternatives.length, 0)
   const counts = [
     groups ? `${groups} ${groups === 1 ? 'Gruppe' : 'Gruppen'}` : null,
     `${positions.length} ${positions.length === 1 ? 'Position' : 'Positionen'}`,
@@ -56,13 +102,16 @@ export function DocumentDetails({ id, showOpen }: { id: string; showOpen: boolea
           Vorschau
         </Button>
       </div>
-      <Totals doc={doc} compact />
+      <Totals doc={doc} totals={totals} compact />
       <div className="say">{counts.join(' · ')}</div>
       <div className="flex flex-col gap-2 border-t border-line pt-3">
         <div className="sec flex items-center">
           Prüfungen<span className="ml-auto font-normal">{checksSummary(checks)}</span>
         </div>
-        <ChecksList checks={checks} />
+        <ChecksList checks={checks} onSelect={onCheck} />
+      </div>
+      <div className="border-t border-line pt-3">
+        <DocumentFiles documentId={doc.id} />
       </div>
       <div className="flex flex-col gap-1.5 border-t border-line pt-3">
         <div className="sec">Verlauf</div>
@@ -72,7 +121,7 @@ export function DocumentDetails({ id, showOpen }: { id: string; showOpen: boolea
           </div>
         )}
         <div className="text-[12.5px]">
-          <span className="st draft" /> Zuletzt geändert {formatDateTime(doc.updatedAt)}
+          <span className="st draft" /> Zuletzt gespeichert {formatDateTime(savedAt ? new Date(savedAt).toISOString() : doc.updatedAt)}
         </div>
         <div className="text-[12.5px]">
           <span className="st draft" /> Angelegt {formatDateTime(doc.createdAt)}

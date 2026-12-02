@@ -7,6 +7,7 @@ import { setUnauthorizedHandler } from '@/api/client'
 import { qk } from '@/api/queries'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { configureEditors } from '@/features/editor/editorStore'
 import { errorMessage } from '@/lib/errors'
 import { createAppRouter } from '@/router'
 import { workspace } from '@/workspace/store'
@@ -36,6 +37,7 @@ const queryClient = new QueryClient({
 })
 
 const router = createAppRouter(queryClient)
+configureEditors(queryClient)
 
 // Session expired (401 from any API call): forget the user and go to the login.
 setUnauthorizedHandler(() => {

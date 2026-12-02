@@ -3,7 +3,7 @@ import { formatDate, formatPercent } from '@hte/shared'
 import { useArticle, usePriceComparison } from '@/api/queries'
 import { formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { articleText } from './CatalogPage'
+import { articleText } from './common'
 
 export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; articleNo: string }) {
   const ref = { supplierId, articleNo }
@@ -77,7 +77,7 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
           ))}
         </div>
       )}
-      <div className="say">Einkaufspreis und Aufschlag werden nie gedruckt. Übernahme in den Beleg kommt mit dem Editor.</div>
+      <div className="say">Einkaufspreis und Aufschlag werden nie gedruckt. „In Beleg übernehmen“ fügt den Artikel mit Aufschlag auf den Einkauf in den zuletzt geöffneten Beleg ein.</div>
     </div>
   )
 }

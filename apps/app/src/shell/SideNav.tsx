@@ -12,10 +12,13 @@ const VIEW_TONE: Record<DocumentView, string> = { todo: 'late', drafts: 'draft',
 
 export function SideNav() {
   const me = useMe()
-  const collapsed = useUi((s) => s.sidebarCollapsed)
+  const preference = useUi((s) => s.sidebarCollapsed)
   const toggle = useUi((s) => s.toggleSidebar)
   const navigate = useWorkspace((s) => s.navigate)
   const active = useWorkspace(selectActiveTab)
+  // The editor needs the width (U-Editor): narrow navigation while a document tab is shown.
+  const forced = active.target.page === 'document'
+  const collapsed = preference || forced
   const counts = useViewCounts()
   const area = navAreaOf(active.target)
   const currentView = active.id === HOME_TAB_ID && active.target.page === 'documents' ? active.target.filter?.view : undefined
@@ -82,6 +85,7 @@ export function SideNav() {
         item('Einstellungen', <SlidersHorizontal className="size-4 flex-none" />, { page: 'settings' }, area === 'settings')}
       <button
         type="button"
+        hidden={forced && !preference}
         className={cn('nav text-ink-3 max-[1100px]:hidden', collapsed && 'size-10 justify-center p-0')}
         onClick={toggle}
         aria-label={collapsed ? 'Navigation ausklappen' : 'Navigation einklappen'}

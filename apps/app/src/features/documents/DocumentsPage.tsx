@@ -18,7 +18,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { documentState } from '@/lib/documentState'
 import { formatMoney, formatShortDate, monthLabel, today } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
@@ -28,6 +27,7 @@ import { DOCUMENT_VIEW_LABELS } from '@/workspace/targets'
 import type { DocumentsFilter } from '@/workspace/targets'
 import { useUi } from '@/workspace/ui'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
+import { DocumentStatus, TypeTag, docTitle, previewUrl } from './common'
 import { VIEW_FILTERS, useTodoDocuments } from './views'
 
 type Row = { kind: 'group'; key: string; label: string; tone?: 'danger' } | { kind: 'doc'; doc: DocumentSummary }
@@ -36,29 +36,6 @@ const STATUS_OPTIONS = {
   OFFER: Object.entries(OFFER_STATUS_LABELS),
   INVOICE: Object.entries(INVOICE_STATUS_LABELS),
 } as const
-
-export function previewUrl(id: string) {
-  return `/api/documents/${encodeURIComponent(id)}/preview.pdf`
-}
-
-export function DocumentStatus({ doc }: { doc: Pick<DocumentSummary, 'type' | 'status' | 'statusLabel' | 'date' | 'issuedAt'> }) {
-  const state = documentState(doc)
-  return <span className={cn('st', state.tone)}>{state.label}</span>
-}
-
-export function TypeTag({ type }: { type: 'OFFER' | 'INVOICE' }) {
-  return type === 'OFFER' ? <span className="tag br">Angebot</span> : <span className="tag">Rechnung</span>
-}
-
-const GENERIC_HEADLINES = new Set(['', 'angebot', 'rechnung'])
-
-/** Title of a document in lists: subject, project, a specific headline, else the customer. */
-export const docTitle = (doc: Pick<DocumentSummary, 'subject' | 'projectName' | 'customer'> & { headline?: string }) =>
-  doc.subject ||
-  doc.projectName ||
-  (doc.headline && !GENERIC_HEADLINES.has(doc.headline.trim().toLowerCase()) ? doc.headline : '') ||
-  doc.customer.name ||
-  'Ohne Betreff'
 
 function yearRange(year: number | undefined): Pick<DocumentListParams, 'dateFrom' | 'dateTo'> {
   return year ? { dateFrom: `${year}-01-01`, dateTo: `${year}-12-31` } : {}

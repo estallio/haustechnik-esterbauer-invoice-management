@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { isApiError } from '@/api/client'
-import { useConvertOffer, useCreateDocument, useDeleteDocument, useDuplicateDocument, useMe } from '@/api/queries'
+import { useCreateDocument, useDeleteDocument, useDuplicateDocument, useMe } from '@/api/queries'
 import type { Check, DocumentSummary, DocumentType } from '@/api/types'
 import {
   AlertDialog,
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { documentName, shortName } from '@/lib/format'
 import { workspaceStore } from '@/workspace/store'
+import { openConvertDialog } from './convert'
 
 /** Tab title of a document: „Angebot 2026-018 · Berger“. */
 export function documentTabTitle(doc: { type: DocumentType; number: string | null; customer: { name: string } }): string {
@@ -27,13 +28,12 @@ export function documentTabTitle(doc: { type: DocumentType; number: string | nul
 export function useDocumentActions() {
   const create = useCreateDocument()
   const duplicate = useDuplicateDocument()
-  const convert = useConvertOffer()
 
   const open = (doc: Parameters<typeof documentTabTitle>[0] & { id: string }) =>
     workspaceStore.getState().openTab({ page: 'document', id: doc.id }, { title: documentTabTitle(doc) })
 
   return {
-    busy: create.isPending || duplicate.isPending || convert.isPending,
+    busy: create.isPending || duplicate.isPending,
     /** New draft (offer gets its number now, invoice when issued) – opens it in a tab. */
     async createNew(type: DocumentType, link: { customerId?: string; siteId?: string } = {}) {
       try {
@@ -53,15 +53,9 @@ export function useDocumentActions() {
         // toast by the mutation cache
       }
     },
-    /** Offer → invoice draft (keeps the positions; alternatives are chosen in the editor, phase 2). */
-    async createInvoice(offer: { id: string; number: string | null }) {
-      try {
-        const { invoice } = await convert.mutateAsync(offer.id)
-        open(invoice)
-        toast.success(`Rechnungsentwurf aus Angebot ${offer.number ?? ''} erstellt`)
-      } catch {
-        // toast by the mutation cache
-      }
+    /** Offer → invoice draft: dialog with the choice of alternatives, then the invoice opens in a tab. */
+    createInvoice(offer: { id: string }) {
+      openConvertDialog(offer.id)
     },
   }
 }

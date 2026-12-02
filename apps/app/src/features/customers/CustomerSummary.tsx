@@ -2,10 +2,10 @@
 import { useCustomer, useCustomerOverview } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { documentTabTitle } from '@/features/documents/actions'
-import { DocumentStatus } from '@/features/documents/DocumentsPage'
+import { DocumentStatus } from '@/features/documents/common'
 import { formatDateTime, formatMoney } from '@/lib/format'
 import { workspaceStore } from '@/workspace/store'
-import { customerKind } from './CustomerView'
+import { customerKind } from './common'
 
 export function CustomerSummary({ id }: { id: string }) {
   const customer = useCustomer(id)

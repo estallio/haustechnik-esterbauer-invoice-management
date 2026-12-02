@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { ArticleDetails } from '@/features/articles/ArticleDetails'
 import { CustomerSummary } from '@/features/customers/CustomerSummary'
 import { DocumentDetails, SelectionSummary } from '@/features/documents/DocumentDetails'
-import { previewUrl } from '@/features/documents/DocumentsPage'
+import { PreviewPane } from '@/features/documents/PreviewPane'
+import { cn } from '@/lib/utils'
 import { selectActiveTab, useWorkspace } from '@/workspace/store'
 import type { WorkspaceTab } from '@/workspace/store'
 import { useUi } from '@/workspace/ui'
@@ -34,7 +35,10 @@ export function ContextPane() {
 
   return (
     <aside
-      className="flex w-[320px] min-w-0 flex-none flex-col border-l border-line bg-white max-[1100px]:hidden"
+      className={cn(
+        'flex min-w-0 flex-none flex-col border-l border-line bg-white max-[1100px]:hidden',
+        contextTab === 'preview' && documentId ? 'w-[min(560px,38vw)]' : 'w-[320px]',
+      )}
       aria-label="Kontextbereich"
     >
       <div className="pt" role="tablist" aria-label="Kontextbereich">
@@ -99,22 +103,7 @@ function Details({ tab, selection, documentId }: { tab: WorkspaceTab; selection:
 
 function Preview({ documentId }: { documentId: string | null }) {
   if (!documentId) return <div className="say px-[18px] py-4">Beleg auswählen, um die PDF-Vorschau zu sehen.</div>
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <iframe
-        key={documentId}
-        title="PDF-Vorschau"
-        src={`${previewUrl(documentId)}#toolbar=0&view=FitH`}
-        className="min-h-0 flex-1 border-0 bg-side"
-      />
-      <div className="say flex items-center gap-2 border-t border-line px-3 py-2">
-        Vorschau des aktuellen Stands – kein Ausstellen.
-        <a className="ml-auto text-brand-strong" href={previewUrl(documentId)} target="_blank" rel="noopener">
-          Groß öffnen
-        </a>
-      </div>
-    </div>
-  )
+  return <PreviewPane key={documentId} documentId={documentId} />
 }
 
 function AssistantPlaceholder() {

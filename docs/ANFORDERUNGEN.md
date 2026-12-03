@@ -88,8 +88,10 @@ Design-Entwürfe (privat, claude.ai):
   Katalogsuche, Ansicht/Tabs). Er arbeitet **im Dialog und Schritt für Schritt**: fragt nach, wenn etwas fehlt
   („Für welchen Kunden?“ → „Für einen neuen“), legt zuerst den Kunden an, zeigt das Ergebnis zur Bestätigung
   („Passt das so?“), dann die Rechnung, und füllt sie danach gemeinsam mit dem Benutzer per Sprache/Text weiter.
-  Änderungen werden immer erst nach Bestätigung durch den Benutzer ausgeführt – dann **als der angemeldete Benutzer**
-  (gleiche Rechte wie in der Oberfläche). Externe Agents über MCP bleiben eingeschränkt (nur Entwürfe).
+  Änderungen führt er **direkt** aus (als der angemeldete Benutzer, gleiche Rechte wie in der Oberfläche) und zeigt
+  sie **sofort an Ort und Stelle** im Kunden bzw. Beleg – kurz hervorgehoben. Statt Bestätigungskarten gibt es
+  **Rückgängig** (je Aktion ein Schritt). Nur Ausstellen, Löschen bestehender Daten und Umnummerieren brauchen eine
+  ausdrückliche Bestätigung. Externe Agents über MCP bleiben eingeschränkt (nur Entwürfe).
 - **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln
   und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern, Ausstellen nur wenn
   erlaubt).

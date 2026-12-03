@@ -19,6 +19,18 @@
 .as-rb.go { background: var(--color-brand-strong); border-color: var(--color-brand-strong); color: #fff; }
 .as-rb.go:disabled { background: var(--color-muted-bg); border-color: var(--color-line-2); color: var(--color-ink-3); }
 @keyframes as-spin { to { transform: rotate(360deg); } }
+.as-fold { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; font: inherit; color: var(--color-ink-2); align-self: flex-start; }
+.as-fold:hover { color: var(--color-ink); }
+
+/* Live status while the assistant works (S4E platform: spinner, shimmering label, elapsed time). */
+.as-live { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--color-ink-3); min-width: 0; }
+.as-live .run { color: var(--color-brand); animation: as-spin 1.2s linear infinite; }
+.as-live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: as-enter 220ms ease-out both; }
+.as-live-time { flex: none; font-variant-numeric: tabular-nums; color: var(--color-ink-3); }
+.as-shimmer { background: linear-gradient(90deg, var(--color-ink-3) 40%, var(--color-ink) 50%, var(--color-ink-3) 60%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: as-shimmer 2s linear infinite; }
+@keyframes as-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@keyframes as-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .as-live .run, .as-shimmer, .as-live-label { animation: none; } .as-shimmer { color: var(--color-ink-3); background: none; } }
 @media (prefers-reduced-motion: reduce) { .as-steps .run { animation: none; } }
 
 /* Voice input (board UA-Sprechen / voice.css: .comp.rec, .wave, .timer, .ptt, .rb.stop) */

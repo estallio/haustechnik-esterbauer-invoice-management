@@ -56,7 +56,12 @@ export const SetListViewInputSchema = z.object({
   q: z.string().max(200).optional().describe('Suchtext (Kunden, Katalog)'),
   supplierId: z.string().min(1).optional().describe('Nur catalog: Lieferant'),
 })
-export const CloseTabsInputSchema = z.object({ tabIds: z.array(z.string().min(1)).min(1).max(12) })
+export const CloseTabsInputSchema = z
+  .object({
+    tabIds: z.array(z.string().min(1)).max(30).optional().describe('tabId aus activeView.tabs'),
+    all: z.boolean().optional().describe('true: alle Tabs außer dem Start-Tab'),
+  })
+  .refine((v) => v.all === true || (v.tabIds?.length ?? 0) > 0, { message: 'tabIds oder all angeben' })
 export const OpenPreviewInputSchema = z.object({ documentId: z.string().min(1) })
 export const SetEditorViewInputSchema = z.object({
   documentId: z.string().min(1),
@@ -89,7 +94,7 @@ export const UI_TOOLS = {
     inputSchema: SetListViewInputSchema,
   },
   close_tabs: {
-    description: 'Schließt Tabs, die du (der Assistent) geöffnet hast und die keine ungespeicherten Änderungen haben (tabId aus activeView.tabs).',
+    description: 'Schließt Tabs wie ein Klick auf das × (ungespeicherte Änderungen werden vorher gespeichert; der Start-Tab bleibt). `all: true` schließt alle anderen Tabs.',
     inputSchema: CloseTabsInputSchema,
   },
   open_preview: {
@@ -131,6 +136,11 @@ export const EditorContextSchema = z.object({
   customerName: z.string(),
   siteName: z.string().nullable(),
   subject: z.string(),
+  /** Einleitung / Schlusstext as the editor shows them (line breaks kept). */
+  headerText: z.string().max(4000).optional(),
+  footerText: z.string().max(4000).optional(),
+  date: z.string().optional(),
+  validUntil: z.string().nullable().optional(),
   vatRate: z.number(),
   discountPercent: z.number(),
   netTotal: z.string(),

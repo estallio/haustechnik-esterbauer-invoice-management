@@ -37,7 +37,7 @@ import {
   TotalsPreviewInputSchema,
   TotalsPreviewSchema,
 } from '../../services/schemas.ts'
-import type { DocumentCreateInput, DocumentResult, DocumentUpdateInput } from '../../services/schemas.ts'
+import type { DocumentCreateInput, DocumentListResult, DocumentResult, DocumentUpdateInput } from '../../services/schemas.ts'
 import { defineTool } from '../tool.ts'
 import type { ToolModule, ToolOutput } from '../tool.ts'
 import { checksText, documentLine, documentText } from './format.ts'
@@ -70,6 +70,26 @@ const UpdateInput = DocumentUpdateInputSchema.omit({ status: true, number: true,
   status: z.literal('DRAFT').optional().describe('Nur DRAFT (In Arbeit) – andere Status setzen Menschen in der App'),
 })
 
+/**
+ * Sums of the listed documents (cent-exact, from the stored totals) – the assistant never adds amounts itself, e.g. for
+ * „Wie viel Umsatz im November?“. Issued invoices separately (= revenue); only when every hit is listed.
+ */
+function sumText(result: DocumentListResult): string {
+  if (result.items.length < 2 || result.items.length < result.total) return ''
+  const sum = (docs: DocumentListResult['items']) => ({
+    net: docs.reduce((n, d) => n + d.totals.netCents, 0),
+    gross: docs.reduce((n, d) => n + d.totals.grossCents, 0),
+  })
+  const all = sum(result.items)
+  const issued = result.items.filter((d) => d.type === 'INVOICE' && d.issuedAt !== null)
+  const lines = [`Summe aller ${result.items.length}: ${formatMoney(all.net)} netto, ${formatMoney(all.gross)} brutto.`]
+  if (issued.length > 0 && issued.length < result.items.length) {
+    const s = sum(issued)
+    lines.push(`Davon ${issued.length} ausgestellte Rechnungen (Umsatz): ${formatMoney(s.net)} netto, ${formatMoney(s.gross)} brutto.`)
+  }
+  return `\n${lines.join('\n')}`
+}
+
 export const documentTools: ToolModule = (server, ctx) => {
   defineTool(
     server,
@@ -86,7 +106,7 @@ export const documentTools: ToolModule = (server, ctx) => {
     async (args) => {
       const result = await listDocuments(ctx, args)
       const lines = result.items.map((doc) => `- ${documentLine(doc)}`)
-      const text = `${result.total} Belege gefunden${result.items.length < result.total ? `, ${result.items.length} angezeigt (ab ${result.offset})` : ''}.${lines.length ? `\n${lines.join('\n')}` : ''}`
+      const text = `${result.total} Belege gefunden${result.items.length < result.total ? `, ${result.items.length} angezeigt (ab ${result.offset})` : ''}.${lines.length ? `\n${lines.join('\n')}` : ''}${sumText(result)}`
       return { data: result, text }
     },
   )

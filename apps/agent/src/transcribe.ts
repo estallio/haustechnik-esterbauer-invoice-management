@@ -23,13 +23,6 @@ const ALLOWED_TYPES = new Set([
   'audio/wave',
 ])
 
-/** Domain vocabulary as `context_bias` (up to 100 terms; Mistral says it is tuned for English, German is experimental). */
-export const DOMAIN_TERMS = [
-  'Pressfitting', 'Vorlauf', 'Rücklauf', 'Geberit', 'Viega', 'Wärmepumpe', 'Pufferspeicher', 'Heizkörper', 'Thermostat', 'Brennwerttherme',
-  'Fußbodenheizung', 'Speicher', 'Mischer', 'Absperrventil', 'Kugelhahn', 'Druckprobe', 'Wartung', 'Notdienst', 'Badsanierung', 'Steigleitung',
-  'Rechnung', 'Angebot', 'Anzahlung', 'Teilrechnung', 'Schlussrechnung', 'Lieferant', 'Regiestunden', 'Esterbauer', 'Netto', 'Brutto', 'Mehrwertsteuer',
-]
-
 /** Fixed text of the mock mode (no MISTRAL_API_KEY): matches a sentence the scripted dev model understands. */
 export const MOCK_TRANSCRIPT = 'Zeig mir die offenen Rechnungen von Huber'
 
@@ -81,8 +74,8 @@ export async function transcribeWithMistral(audio: File, config: AgentConfig, fe
   const form = new FormData()
   form.append('file', audio, `aufnahme.${extensionFor(audio.type)}`)
   form.append('model', config.transcribeModel)
+  // German only; no `context_bias` (Mistral: tuned for English – with German it produced foreign-language nonsense).
   form.append('language', 'de')
-  for (const term of DOMAIN_TERMS) form.append('context_bias', term)
   let response: Response
   try {
     response = await fetchImpl(`${config.mistralBaseUrl}/audio/transcriptions`, {

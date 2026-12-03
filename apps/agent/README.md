@@ -38,7 +38,7 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-latest`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`.
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
 ## Spracheingabe (`POST /agent/transcribe`)
 
@@ -46,9 +46,8 @@ Multipart mit dem Feld `audio` (WebM/Ogg/MP4/AAC/MP3/WAV) und optional `duration
 wie bei `/agent/chat`. Antwort `{ "text": "…" }`; Fehler `{ error, message }` mit deutscher Meldung: 400 leer/fehlt, 413 über 25 MB
 oder über ~2 Minuten, 415 Format, 401 nicht angemeldet, 502 Spracherkennung nicht erreichbar (Text des Anbieters wird weder
 weitergegeben noch geloggt). Weitergabe an `MISTRAL_BASE_URL/audio/transcriptions` (EU-Endpunkt), Modell
-`MISTRAL_TRANSCRIBE_MODEL` (Standard `voxtral-mini-latest`, Voxtral Mini Transcribe 2), `language=de`, dazu `context_bias` mit
-Fachwörtern (Pressfitting, Vorlauf, Rücklauf, Geberit, Viega, Wärmepumpe, Pufferspeicher …; Mistral nennt das für Englisch
-optimiert, für Deutsch experimentell, in `DOMAIN_TERMS` anpassbar). **Ohne `MISTRAL_API_KEY`** (Mock) liefert der Endpunkt den
+`MISTRAL_TRANSCRIBE_MODEL` (Standard `voxtral-mini-transcribe-3-0`, wie in der S4E-Plattform), `language=de`, ohne
+`context_bias` (laut Mistral für Englisch optimiert; mit deutschen Fachwörtern kamen teils fremdsprachige Fantasiesätze). **Ohne `MISTRAL_API_KEY`** (Mock) liefert der Endpunkt den
 festen Satz „Zeig mir die offenen Rechnungen von Huber“ mit `mock: true`. **Datenschutz:** Die Aufnahme bleibt im Arbeitsspeicher
 der Anfrage, wird nicht auf die Platte geschrieben und nicht geloggt. Die Oberfläche beschreibt `apps/app/README.md`.
 

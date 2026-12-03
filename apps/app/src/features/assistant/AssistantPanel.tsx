@@ -1,5 +1,6 @@
 // Assistant tab of the context pane: chat with streaming, tool activity, questions and approval cards, suggestion chips,
-// composer. Changes run directly as the signed-in user (highlighted, undoable); only issuing and deleting need a card.
+// composer and a live status line while it works. Changes run directly as the signed-in user (highlighted, undoable);
+// only issuing and deleting need a card.
 import { useChat } from '@ai-sdk/react'
 import { Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -9,7 +10,7 @@ import { selectActiveTab, useWorkspace } from '@/workspace/store'
 import './assistant.css'
 import { chatFor, resetChat } from './chat'
 import { Composer } from './Composer'
-import { MessageView } from './Messages'
+import { LiveStatus, MessageView, activityLabel, useRunClock } from './Messages'
 import { isAwaiting, pending, usePending } from './pending'
 import { suggestionsFor } from './suggestions'
 
@@ -25,6 +26,13 @@ export function AssistantPanel() {
   const pinned = useRef(true)
   const busy = status === 'submitted' || status === 'streaming'
   const awaiting = usePending(isAwaiting)
+  // Working = a request is running, or a client tool (view change, action) is still executing between two requests.
+  const lastMessage = messages.at(-1)
+  const toolsRunning =
+    lastMessage?.role === 'assistant' &&
+    lastMessage.parts.some((p) => 'toolCallId' in p && (p as { state: string }).state === 'input-available')
+  const working = busy || (toolsRunning && !awaiting)
+  const runStart = useRunClock(working)
 
   // Keep the newest content in view unless the user scrolled up.
   useEffect(() => {
@@ -82,11 +90,7 @@ export function AssistantPanel() {
         ) : (
           messages.map((m, i) => <MessageView key={m.id} message={m} streaming={busy && i === messages.length - 1} />)
         )}
-        {status === 'submitted' && messages.at(-1)?.role === 'user' && (
-          <div className="as-steps" aria-hidden="true">
-            <div>Denke nach …</div>
-          </div>
-        )}
+        {working && !awaiting && runStart !== null && <LiveStatus label={activityLabel(lastMessage)} startedAt={runStart} />}
         {error && (
           <div className="as-err" role="alert">
             <span className="flex-1">{error.message.length < 200 ? error.message : 'Der Assistent ist gerade nicht erreichbar.'}</span>

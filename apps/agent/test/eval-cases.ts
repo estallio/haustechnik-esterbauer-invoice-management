@@ -220,7 +220,8 @@ export const SCENARIOS: Scenario[] = [
   {
     name: 'Angebot in Rechnung umwandeln',
     answers: ['Ohne Alternativen, alles wie im Angebot.'],
-    turns: [{ user: 'Mach aus dem Angebot 2026-031 eine Rechnung.', all: ['search_documents', 'convert_offer_to_invoice'] }],
+    // Finding the offer by search or loading it directly are both fine.
+    turns: [{ user: 'Mach aus dem Angebot 2026-031 eine Rechnung.', anyOf: ['search_documents', 'get_document'], all: ['convert_offer_to_invoice'] }],
   },
   {
     name: 'Einkaufspreis und Aufschlag: die App rechnet',

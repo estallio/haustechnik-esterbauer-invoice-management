@@ -32,12 +32,16 @@ const LABELS: Record<string, [running: string, done: string]> = {
 
 export type ToolState = 'running' | 'done' | 'failed'
 
-export function toolLabel(name: string, state: ToolState, input?: unknown): string {
+export function toolLabel(name: string, state: ToolState, input?: unknown, output?: unknown): string {
   if (state === 'failed') return `${LABELS[name]?.[1] ?? 'Werkzeug'} – fehlgeschlagen`
   if (name === 'open_tabs' && state === 'done') {
     const count = (input as { targets?: unknown[] } | undefined)?.targets?.length
     const split = (input as { layout?: string } | undefined)?.layout === 'split'
     if (count) return `${count === 1 ? '1 Tab' : `${count} Tabs`} ${split ? 'nebeneinander ' : ''}geöffnet`
+  }
+  if (name === 'close_tabs' && state === 'done') {
+    const count = (output as { closed?: unknown[] } | undefined)?.closed?.length
+    if (count) return count === 1 ? '1 Tab geschlossen' : `${count} Tabs geschlossen`
   }
   const [running, done] = LABELS[name] ?? ['Arbeite …', 'Erledigt']
   return state === 'running' ? running : done

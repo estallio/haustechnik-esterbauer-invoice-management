@@ -11,7 +11,7 @@ export interface AgentConfig {
   /** Model id on La Plateforme: DeepSeek V4.1 Flash hosted by Mistral. */
   model: string
   reasoningEffort: ReasoningEffort
-  /** Speech-to-text model on La Plateforme (Voxtral); `voxtral-mini-latest` is Mistral's alias for the current Mini Transcribe. */
+  /** Speech-to-text model on La Plateforme (Voxtral); Voxtral Mini Transcribe 3 (same as the S4E platform). */
   transcribeModel: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
@@ -27,7 +27,7 @@ export const DEFAULT_MODEL = 'deepseek-v4-1-flash-1017'
 // EU endpoint (data stays in the EU, the model is EU-hosted). Override with MISTRAL_BASE_URL.
 export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
 
-export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-latest'
+export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
 
 const efforts: readonly string[] = ['none', 'low', 'high']
 

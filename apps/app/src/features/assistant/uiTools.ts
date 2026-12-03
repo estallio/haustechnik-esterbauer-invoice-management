@@ -15,8 +15,8 @@ import {
 } from '@hte/shared'
 import type { AppTarget, UiToolName } from '@hte/shared'
 import { previewUrl } from '@/features/documents/common'
-import { getEditor } from '@/features/editor/editorStore'
-import { workspace, workspaceStore } from '@/workspace/store'
+import { closeTabSafely, getEditor } from '@/features/editor/editorStore'
+import { HOME_TAB_ID, workspace, workspaceStore } from '@/workspace/store'
 
 export type UiToolResult =
   | { ok: true; tabId?: string; tabIds?: string[]; closed?: string[]; url?: string; message?: string }
@@ -58,10 +58,18 @@ export function runUiTool(name: UiToolName, input: unknown): UiToolResult | Prom
         return { ok: true, tabId: workspace.navigate(target) }
       }
       case 'close_tabs': {
-        const { tabIds } = CloseTabsInputSchema.parse(input)
-        const closed = workspace.closeTabs(tabIds)
-        const kept = tabIds.filter((id) => !closed.includes(id))
-        return { ok: true, closed, ...(kept.length ? { message: 'Nicht geschlossen (vom Benutzer geöffnet oder ungespeichert): ' + kept.join(', ') } : {}) }
+        // Like the user's ×: unsaved documents are saved first; a tab whose save fails stays open (with a toast).
+        const { tabIds, all } = CloseTabsInputSchema.parse(input)
+        const tabs = workspaceStore.getState().tabs.filter((t) => t.id !== HOME_TAB_ID)
+        const ids = all ? tabs.map((t) => t.id) : (tabIds ?? []).filter((id) => tabs.some((t) => t.id === id))
+        if (ids.length === 0) return { ok: false, error: all ? 'Es ist kein Tab offen (außer dem Start-Tab).' : 'Diese Tabs gibt es nicht (mehr).' }
+        return (async (): Promise<UiToolResult> => {
+          const closed: string[] = []
+          for (const id of ids) if (await closeTabSafely(id)) closed.push(id)
+          const kept = ids.filter((id) => !closed.includes(id))
+          if (closed.length === 0) return { ok: false, error: 'Nicht geschlossen: Speichern fehlgeschlagen (Hinweis in der App).' }
+          return { ok: true, closed, ...(kept.length ? { message: `Nicht geschlossen (Speichern fehlgeschlagen): ${kept.join(', ')}` } : {}) }
+        })()
       }
       case 'open_preview': {
         const { documentId } = OpenPreviewInputSchema.parse(input)

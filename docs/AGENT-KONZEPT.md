@@ -226,6 +226,16 @@ nur Admins nach „Trotzdem bearbeiten“). Der Agent-Server bekommt nie ändern
 Prompt-Injection: Tool-Daten sind Daten; jede Änderung ist sichtbar und rückgängig zu machen, Ausstellen/Löschen nur
 nach Bestätigung.
 
+### Rückmeldung während der Arbeit (wie s4e-platform, 03.12.2026)
+
+- Der Assistent schreibt **vor dem ersten Tool-Aufruf** einen kurzen Satz, was er jetzt tut; die Schlussantwort nennt
+  nur das Ergebnis.
+- Unter dem Chat steht, solange er arbeitet, eine **Statuszeile**: Spinner, schimmernder Text, Sekunden seit Beginn.
+  Text: das gerade laufende Werkzeug („Suche Positionen …“, „Beleg ändern …“), sonst „Ergebnisse werden ausgewertet …“,
+  „Antwort wird geschrieben …“ oder „Antwort wird vorbereitet …“. Nie die internen Überlegungen des Modells.
+- Gleiche Schritte hintereinander werden zu einer Zeile mit „(6×)“; mehr als drei Schritte klappen nach dem Lauf zu
+  „N Schritte“ zusammen (aufklappbar).
+
 ## 6. Sprache
 
 - **Push-to-Talk** statt Dauer-Streaming.

@@ -36,7 +36,35 @@ export interface AppDeps {
 }
 
 /** Calls `cleanup` once the stream has ended, failed or was cancelled by the client. */
-function withCleanup<T>(stream: ReadableStream<T>, cleanup: () => Promise<void>): ReadableStream<T> {
+/**
+ * Timing trace of one chat request (dev only, `AGENT_TRACE=1`): chunk types with seconds since the request started,
+ * deltas collapsed, tool names but never content. Shows where a slow turn spends its time.
+ */
+function tracer(enabled: boolean) {
+  const t0 = performance.now()
+  const events: string[] = []
+  let last = ''
+  const at = () => `+${((performance.now() - t0) / 1000).toFixed(1)}s`
+  return {
+    mark(label: string) {
+      if (enabled) events.push(`${at()} ${label}`)
+    },
+    chunk(chunk: unknown) {
+      if (!enabled) return
+      const c = chunk as { type?: string; toolName?: string }
+      const label = c.toolName ? `${c.type} ${c.toolName}` : (c.type ?? '?')
+      if (label === last) return
+      last = label
+      if (label.endsWith('-delta')) events.push(`${at()} ${label}…`)
+      else events.push(`${at()} ${label}`)
+    },
+    flush() {
+      if (enabled && events.length) console.log(`[agent] trace ${events.join(' | ')} | ${at()} end`)
+    },
+  }
+}
+
+function withCleanup<T>(stream: ReadableStream<T>, cleanup: () => Promise<void>, onChunk?: (chunk: T) => void): ReadableStream<T> {
   const reader = stream.getReader()
   let done = false
   const finish = async () => {
@@ -51,7 +79,10 @@ function withCleanup<T>(stream: ReadableStream<T>, cleanup: () => Promise<void>)
         if (end) {
           controller.close()
           await finish()
-        } else controller.enqueue(value)
+        } else {
+          onChunk?.(value)
+          controller.enqueue(value)
+        }
       } catch (error) {
         await finish()
         controller.error(error)
@@ -106,6 +137,7 @@ export async function createApp(deps: AppDeps = {}) {
     const parsed = ChatBodySchema.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'invalid_request', message: 'Ungültige Anfrage.' }, 422)
     const { messages, threadId, activeView } = parsed.data
+    const trace = tracer(process.env.AGENT_TRACE === '1')
 
     // Server tools: the API's MCP endpoint with the caller's own credentials (per request, so nothing is shared between users).
     const mcp = new MCPClient({
@@ -125,6 +157,7 @@ export async function createApp(deps: AppDeps = {}) {
       return c.json({ error: 'upstream', message: 'Die Werkzeuge des Assistenten sind gerade nicht erreichbar.' }, 502)
     }
 
+    trace.mark('tools listed')
     const requestContext = new RequestContext()
     if (activeView) requestContext.set(ACTIVE_VIEW_KEY, activeView)
 
@@ -152,7 +185,17 @@ export async function createApp(deps: AppDeps = {}) {
           abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(config.requestTimeoutMs)]),
         },
       })) as unknown as ReadableStream<UIMessageChunk>
-      return createUIMessageStreamResponse({ stream: withCleanup(stream, () => mcp.disconnect()) })
+      trace.mark('stream open')
+      return createUIMessageStreamResponse({
+        stream: withCleanup(
+          stream,
+          async () => {
+            trace.flush()
+            await mcp.disconnect()
+          },
+          (chunk) => trace.chunk(chunk),
+        ),
+      })
     } catch (error) {
       await mcp.disconnect().catch(() => undefined)
       throw error

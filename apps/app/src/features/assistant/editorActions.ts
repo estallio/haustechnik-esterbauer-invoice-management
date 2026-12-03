@@ -307,6 +307,37 @@ const HEADER_LABELS: Record<string, string> = {
 
 const clip = (text: string, n = 60) => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
 
+/**
+ * What changed in a text, readable in one line: only the differing part (widened to whole words), e.g.
+ * „Für Fragen stehen wir Ihnen jederzeit zur Verfügung!“ entfernt – not the unchanged beginning twice.
+ */
+export function textChange(before: string, after: string): string {
+  if (!before.trim()) return after.trim() ? `**„${clip(oneLine(after), 80)}“**` : '(leer)'
+  if (!after.trim()) return `„${clip(oneLine(before), 80)}“ → (leer)`
+  let start = 0
+  while (start < before.length && start < after.length && before[start] === after[start]) start++
+  let endB = before.length
+  let endA = after.length
+  while (endB > start && endA > start && before[endB - 1] === after[endA - 1]) {
+    endB--
+    endA--
+  }
+  // widen to word boundaries so the shown snippets are whole words
+  const inWord = (i: number) => i > 0 && i < before.length && !/\s/.test(before[i - 1]!) && !/\s/.test(before[i]!)
+  while (inWord(start)) start--
+  while (inWord(endB)) {
+    endB++
+    endA++
+  }
+  const removed = oneLine(before.slice(start, endB))
+  const added = oneLine(after.slice(start, endA))
+  if (!removed) return `ergänzt **„${clip(added, 80)}“**`
+  if (!added) return `**„${clip(removed, 80)}“ entfernt**`
+  return `„${clip(removed, 60)}“ → **„${clip(added, 60)}“**`
+}
+
+const oneLine = (text: string) => text.replace(/\s*\n+\s*/g, ' / ').replace(/^[\s/]+|[\s/]+$/g, '')
+
 function periodText(period: ServicePeriod | null | undefined): string {
   if (!period) return '(keiner)'
   if (period.kind === 'DATE') return period.date
@@ -658,7 +689,7 @@ function plan_(name: EditorActionName, rawInput: unknown, draft: Draft, ctx: Pla
           default: {
             const before = String((draft as unknown as Record<string, unknown>)[key] ?? '')
             next = { ...next, [key]: value }
-            summary.push(`${label}: ${before ? `„${clip(before)}“` : '–'} → **„${clip(String(value))}“**`)
+            summary.push(`${label}: ${textChange(before, String(value ?? ''))}`)
           }
         }
       }

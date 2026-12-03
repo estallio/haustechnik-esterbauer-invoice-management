@@ -54,8 +54,7 @@ describe('POST /agent/transcribe', () => {
     expect(call!.auth).toBe('Bearer secret-key')
     expect(call!.form.get('model')).toBe('voxtral-test')
     expect(call!.form.get('language')).toBe('de')
-    expect(call!.form.getAll('context_bias')).toContain('Pressfitting')
-    expect(call!.form.getAll('context_bias').length).toBeLessThanOrEqual(100)
+    expect(call!.form.getAll('context_bias')).toEqual([])
     expect((call!.form.get('file') as File).name).toBe('aufnahme.webm')
   })
 

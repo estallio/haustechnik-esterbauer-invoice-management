@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { workspaceStore } from '@/workspace/store'
-import { MessageView } from './Messages'
+import { MessageView, activityLabel, formatElapsed } from './Messages'
 
 const ws = () => workspaceStore.getState()
 
@@ -36,5 +36,38 @@ describe('assistant steps', () => {
     expect(ws().activeTabId).toBe(current)
     fireEvent.click(link)
     expect(ws().tabs.find((t) => t.id === ws().activeTabId)?.target).toEqual({ page: 'customer', id: 'k1' })
+  })
+})
+
+describe('progress', () => {
+  const done = (id: string, name: string) => ({ type: `tool-${name}`, toolCallId: id, state: 'output-available', input: {}, output: { ok: true } })
+
+  it('merges repeated steps and folds longer runs into „N Schritte“', () => {
+    render(
+      <MessageView
+        streaming={false}
+        message={message([
+          done('a', 'get_company_settings'),
+          ...['b', 'c', 'd', 'e', 'f', 'g'].map((id) => done(id, 'search_items')),
+          done('h', 'search_documents'),
+          done('i', 'get_document'),
+          done('j', 'search_customers'),
+        ])}
+      />,
+    )
+    const fold = screen.getByRole('button', { name: /10 Schritte/ })
+    expect(screen.queryByText('Positionen durchsucht')).toBeNull()
+    fireEvent.click(fold)
+    expect(screen.getByText('Positionen durchsucht')).toBeTruthy()
+    expect(screen.getByText('(6×)')).toBeTruthy()
+  })
+
+  it('names what is happening right now', () => {
+    expect(activityLabel(undefined)).toBe('Antwort wird vorbereitet …')
+    expect(activityLabel(message([{ type: 'tool-search_items', toolCallId: 't', state: 'input-available', input: {} }]))).toBe('Suche Positionen …')
+    expect(activityLabel(message([done('t', 'search_items')]))).toBe('Ergebnisse werden ausgewertet …')
+    expect(activityLabel(message([done('t', 'search_items'), { type: 'text', text: 'Es gibt' }]))).toBe('Antwort wird geschrieben …')
+    expect(activityLabel(message([{ type: 'tool-update_document', toolCallId: 't', state: 'input-available', input: {} }]))).toBe('Beleg ändern …')
+    expect(formatElapsed(65_000)).toBe('1 Min. 5 Sek.')
   })
 })

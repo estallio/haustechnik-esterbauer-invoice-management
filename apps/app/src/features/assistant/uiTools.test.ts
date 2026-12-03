@@ -47,6 +47,17 @@ describe('UI tools', () => {
     expect(JSON.stringify(workspaceStore.getState().tabs)).toBe(before)
   })
 
+  it('close_tabs closes the user\'s tabs too (like the ×); all: true keeps only the home tab', async () => {
+    const a = workspaceStore.getState().openTab({ page: 'customer', id: 'k1' })
+    workspaceStore.getState().openTab({ page: 'customer', id: 'k2' })
+    workspaceStore.getState().openTab({ page: 'customer', id: 'k3' })
+    expect(await runUiTool('close_tabs', { tabIds: [a] })).toEqual({ ok: true, closed: [a] })
+    expect(await runUiTool('close_tabs', { all: true })).toMatchObject({ ok: true, closed: expect.arrayContaining([expect.any(String)]) })
+    expect(tabs().map((t) => t.id)).toEqual(['home'])
+    expect(await runUiTool('close_tabs', { all: true })).toMatchObject({ ok: false })
+    expect(runUiTool('close_tabs', {})).toMatchObject({ ok: false })
+  })
+
   it('active view carries the active tab and open tabs', () => {
     const id = workspaceStore.getState().openTab({ page: 'customer', id: 'k1' }, { title: 'Kunde · Berger' })
     const view = buildActiveView()

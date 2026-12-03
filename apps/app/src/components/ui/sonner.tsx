@@ -15,9 +15,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          '--normal-bg': 'var(--popover)',
-          '--normal-text': 'var(--popover-foreground)',
-          '--normal-border': 'var(--border)',
+          // Tailwind-4-Tokens dieses Projekts heißen --color-…; ohne sie wären die Toasts durchsichtig
+          '--normal-bg': 'var(--color-popover)',
+          '--normal-text': 'var(--color-popover-foreground)',
+          '--normal-border': 'var(--color-border)',
           '--border-radius': 'var(--radius)',
         } as React.CSSProperties
       }

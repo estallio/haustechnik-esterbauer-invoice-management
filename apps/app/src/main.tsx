@@ -15,6 +15,11 @@ import './styles.css'
 
 const isSilent = (meta: Record<string, unknown> | undefined) => meta?.silent === true
 
+// Gleiche Fehler (z. B. „Server nicht erreichbar“ aus mehreren Abfragen) nur einmal anzeigen.
+const isNetworkError = (error: unknown) =>
+  !!error && typeof error === 'object' && 'status' in error && Number((error as { status: unknown }).status) === 0
+const toastId = (error: unknown, fallback?: string) => (isNetworkError(error) ? 'network' : fallback)
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -26,12 +31,12 @@ const queryClient = new QueryClient({
   // German error toasts for everything that isn't handled where it happens.
   queryCache: new QueryCache({
     onError: (error, query) => {
-      if (!isSilent(query.meta)) toast.error(errorMessage(error), { id: `q-${query.queryHash}` })
+      if (!isSilent(query.meta)) toast.error(errorMessage(error), { id: toastId(error, `q-${query.queryHash}`) })
     },
   }),
   mutationCache: new MutationCache({
     onError: (error, _vars, _ctx, mutation) => {
-      if (!isSilent(mutation.meta)) toast.error(errorMessage(error))
+      if (!isSilent(mutation.meta)) toast.error(errorMessage(error), { id: toastId(error) })
     },
   }),
 })

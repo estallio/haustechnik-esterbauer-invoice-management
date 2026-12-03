@@ -71,10 +71,17 @@ const STATUS_MESSAGES: Record<number, string> = {
 
 async function errorFromResponse(res: Response): Promise<ApiError> {
   let body: Partial<ApiErrorBody> & { code?: string } = {}
+  let isJson = false
   try {
     body = (await res.json()) as typeof body
+    isJson = true
   } catch {
     // not JSON (proxy error page, …)
+  }
+  // 502/503/504 without our JSON body come from a proxy in front of the API (e.g. Vite dev server, reverse proxy):
+  // the API itself is down – not the PDF service, which the API reports as JSON 502.
+  if (!isJson && (res.status === 502 || res.status === 503 || res.status === 504)) {
+    return new ApiError(0, { error: 'network_error', message: 'Der Server ist nicht erreichbar. Bitte Verbindung prüfen.' } as ApiErrorBody)
   }
   const code = body.error ?? body.code ?? `http_${res.status}`
   const message = body.message || STATUS_MESSAGES[res.status] || `Fehler ${res.status} vom Server.`

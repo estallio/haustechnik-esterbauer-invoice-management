@@ -1,5 +1,7 @@
 // Composer (boards UA-Nummern, UA-Sprechen): textarea, Enter sends, Shift+Enter newline; microphone: click starts, click (or
 // Enter) stops, Escape cancels; the transcript lands in the textarea to be corrected (optionally sent right away).
+// While the assistant waits for an answer (question or confirmation card), the composer takes the focus and holding Space in the
+// empty composer talks (like Strg+Leertaste) – with „Automatisch senden“ a spoken answer goes straight back.
 import { ArrowUp, Check, Mic, Square, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -22,12 +24,15 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
 
 export function Composer({
   busy,
+  awaiting = false,
   onSend,
   onStop,
   focusKey,
   transcribe = transcribeAudio,
 }: {
   busy: boolean
+  /** The assistant waits for an answer or a confirmation: focus here, Space (empty composer) talks. */
+  awaiting?: boolean
   onSend: (text: string) => void
   onStop: () => void
   focusKey?: unknown
@@ -66,6 +71,11 @@ export function Composer({
   useEffect(() => {
     ref.current?.focus()
   }, [focusKey])
+
+  // A question (or a confirmation card) arrived: ready to answer right away.
+  useEffect(() => {
+    if (awaiting) ref.current?.focus({ preventScroll: true })
+  }, [awaiting])
 
   // Grow with the content (max. 160 px, see CSS).
   useEffect(() => {
@@ -146,11 +156,22 @@ export function Composer({
           rows={2}
           value={text}
           aria-label="Nachricht an den Assistenten"
-          placeholder={transcribing ? 'Transkribiere …' : 'Fragen, sprechen oder Auftrag geben …'}
+          placeholder={
+            transcribing ? 'Transkribiere …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
+          }
           onChange={(e) => setText(e.target.value)}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
           onKeyDown={(e) => {
+            // Answering by voice: hold Space in the empty composer (release stops), like Strg+Leertaste.
+            if (e.key === ' ' && awaiting && !e.ctrlKey && !e.metaKey && !e.altKey && text === '' && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!e.repeat && (status === 'idle' || status === 'error')) {
+                held.current = true
+                void start()
+              }
+              return
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current) {
               e.preventDefault()
               // While speaking, Enter ends the recording instead of sending a half-written draft.
@@ -219,8 +240,8 @@ export function Composer({
         </div>
       </div>
       <div className="as-ptt">
-        <span className="as-kb">Strg Leertaste</span>
-        <span className="flex-1">halten zum Sprechen</span>
+        <span className="as-kb">{awaiting ? 'Leertaste' : 'Strg Leertaste'}</span>
+        <span className="flex-1">{awaiting ? 'halten zum Antworten' : 'halten zum Sprechen'}</span>
         <label className="as-auto">
           <input type="checkbox" checked={autoSend} onChange={(e) => toggleAutoSend(e.target.checked)} />
           Automatisch senden

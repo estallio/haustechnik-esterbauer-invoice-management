@@ -101,14 +101,30 @@ workspace.activeView()                                                 // aktive
 **Assistent (Kontextbereich → „Assistent“, Kopfzeile → „Assistent“).** `src/features/assistant/`: Chat mit `useChat` (`Chat`-Instanz je
 Benutzer außerhalb von React, damit ein Tabwechsel nichts verliert), Streaming, kompakte Werkzeug-Anzeige („Suche Belege …“), Vorschlags-Chips
 je Ansicht, Composer (Enter sendet, Umschalt+Enter Zeilenumbruch, Mikrofon für Spracheingabe, siehe unten), Kennzeichnung „KI-Assistent“. Jede
-Anfrage enthält die aktuelle Ansicht (`activeView`: aktiver Tab, offene Tabs, Auswahl; wird nicht gespeichert). Die UI-Tools (`navigate`,
-`open_tabs`, `focus_tab`, `highlight`) laufen im Browser über die `workspace`-Fassade (`uiTools.ts`, Schemas aus `@hte/shared`). Dev: `pnpm dev:agent`
-(Proxy `/agent` → `HTE_AGENT_URL`, Standard `http://localhost:3302`), Details in [`apps/agent/README.md`](../agent/README.md).
+Anfrage enthält die aktuelle Ansicht (`activeView`: aktiver Tab, offene Tabs, Auswahl, beim offenen Beleg `editor` mit Positionen, Nummern und
+IDs, dazu `notes` über Rückgängig-Aktionen; wird nicht gespeichert). Die Ansichts-Tools (`navigate`, `open_tabs`, `focus_tab`, `close_tabs`,
+`highlight`, `set_list_view`, `open_preview`, `set_editor_view`) laufen im Browser über die `workspace`-Fassade (`uiTools.ts`, Schemas aus
+`@hte/shared`). Dev: `pnpm dev:agent` (Proxy `/agent` → `HTE_AGENT_URL`, Standard `http://localhost:3302`), Details in
+[`apps/agent/README.md`](../agent/README.md).
+
+**Der Assistent handelt als Benutzer (Phase 3).** Er kann alles, was die Oberfläche kann (Register `ASSISTANT_ACTIONS` in `@hte/shared`,
+Parität-Liste `UI_CAPABILITIES`), und arbeitet im Dialog: Rückfragen (`ask_user`) erscheinen als Karte mit Knöpfen, beantwortet wird per
+Klick, Text oder Sprache. Aktionen führt der Browser **direkt** aus – mit der Sitzung des Benutzers, über den normalen API-Client bzw. den
+Editor-Store (`actions.ts`, reine Belegänderungen in `editorActions.ts`): der passende Tab öffnet sich, Geändertes wird ein paar Sekunden
+hervorgehoben („vom Assistenten“, `flash.ts`, Attribut `data-flash`), im Chat steht eine Zeile mit „Anzeigen“ und **„Rückgängig“**.
+Belegänderungen sind je Aktion ein Rückgängig-Schritt im Editor (Strg Z), danach Autosave mit `version`. Rückgängig im Chat löscht neu
+Angelegtes wieder (nur solange unverändert) bzw. setzt geänderte Kundendaten zurück. **Bestätigungskarte** nur für Rechnung ausstellen
+(mit den Prüfungen wie im Ausstellen-Dialog) und Löschen von Belegen/Kunden/Standorten, die es vor dem Gespräch schon gab. Zustand der
+offenen Rückfragen/Aktionen: `pending.ts`; Karten: `Cards.tsx`. Während eine Rückfrage offen ist, nimmt das Eingabefeld den Fokus und
+**Leertaste halten** (leeres Feld) spricht die Antwort; getippter Text beantwortet die offene Frage, statt eine neue Nachricht zu sein.
+Tests: `actions.test.ts` (jede Aktionsart, Rückgängig, Bestätigung, Fehler), `dialog.test.tsx` (Rückfrage → Aktion im Panel),
+`parity.test.ts` (jedes Editor-Kommando und jeder Mutations-Hook ist einer Fähigkeit zugeordnet, jede Aktion implementiert).
 
 **Spracheingabe.** Mikrofon-Knopf im Composer: Klick startet die Aufnahme (Wellenform und Zeit laufen), erneuter Klick auf den
 Haken oder Enter beendet sie, Esc bricht ab. Danach steht „Transkribiere …“, dann erscheint der Text **im Eingabefeld** und kann
 korrigiert werden; gesendet wird erst mit Enter. Wer „Automatisch senden“ unter dem Feld einschaltet (Standard: aus, wird im Browser
-gemerkt), schickt den Text sofort nach der Transkription ab. Alternativ **Strg+Leertaste halten** zum Sprechen, Loslassen beendet.
+gemerkt), schickt den Text sofort nach der Transkription ab. Alternativ **Strg+Leertaste halten** zum Sprechen, Loslassen beendet; bei
+einer offenen Rückfrage des Assistenten genügt **Leertaste halten** im leeren Eingabefeld.
 Maximal 2 Minuten je Aufnahme (danach stoppt sie von selbst), Server-Limit 25 MB. Aufnahmeformat: WebM/Opus, sonst MP4/AAC
 (Safari/WKWebView, per `isTypeSupported` geprüft). Ohne Mikrofon-Freigabe erscheint ein deutscher Hinweis. Code:
 `use-transcription.ts` (MediaRecorder, `AnalyserNode`), `RecordingWaveform.tsx` (Canvas), `transcribe.ts` (`POST /agent/transcribe`).

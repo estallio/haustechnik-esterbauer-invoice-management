@@ -1,6 +1,7 @@
-// Which server tools (MCP tools of the API) the assistant may use. Read-only in the MVP: nothing that creates, changes,
-// deletes or issues, and no PDFs/files (Base64 would blow up the context).
-import { UI_TOOL_NAMES } from '@hte/shared'
+// Which server tools (MCP tools of the API) the assistant may use: read-only. Changes never go through MCP (which acts
+// as an agent with restricted rules) – the assistant proposes them as client actions, the user confirms, the browser
+// performs them as the user. No PDFs/files as Base64 (would blow up the context).
+import { CLIENT_TOOL_NAMES } from '@hte/shared'
 
 export const SERVER_TOOL_ALLOWLIST = [
   'search_documents',
@@ -16,12 +17,18 @@ export const SERVER_TOOL_ALLOWLIST = [
   'check_document',
   'list_suppliers',
   'compare_prices',
+  'article_to_position',
+  'list_customer_sites',
+  'list_files',
+  'get_company_settings',
+  'get_number_ranges',
 ] as const
 
 const allowed = new Set<string>(SERVER_TOOL_ALLOWLIST)
-const reserved = new Set<string>(UI_TOOL_NAMES)
+// Client tools (view tools, ask_user, actions) share names with some MCP tools (create_document, …): the server ones are dropped.
+const reserved = new Set<string>(CLIENT_TOOL_NAMES)
 
-/** Keeps only allowlisted tools; a server tool may never shadow a UI tool. Returns the kept tools and the dropped names. */
+/** Keeps only allowlisted tools; a server tool may never shadow a client tool. Returns the kept tools and the dropped names. */
 export function filterTools<T>(tools: Record<string, T>): { tools: Record<string, T>; dropped: string[] } {
   const kept: Record<string, T> = {}
   const dropped: string[] = []

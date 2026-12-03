@@ -1,5 +1,5 @@
-// Assistant tab of the context pane: chat with streaming, tool activity, suggestion chips, composer. The assistant
-// can only read and show things in this version; every change stays with the user.
+// Assistant tab of the context pane: chat with streaming, tool activity, questions and approval cards, suggestion chips,
+// composer. Changes only happen after the user confirmed them on a card (then as the signed-in user).
 import { useChat } from '@ai-sdk/react'
 import { Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -10,6 +10,7 @@ import './assistant.css'
 import { chatFor, resetChat } from './chat'
 import { Composer } from './Composer'
 import { MessageView } from './Messages'
+import { isAwaiting, pending, usePending } from './pending'
 import { suggestionsFor } from './suggestions'
 
 export function AssistantPanel() {
@@ -23,6 +24,7 @@ export function AssistantPanel() {
   const bodyRef = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const busy = status === 'submitted' || status === 'streaming'
+  const awaiting = usePending(isAwaiting)
 
   // Keep the newest content in view unless the user scrolled up.
   useEffect(() => {
@@ -33,6 +35,8 @@ export function AssistantPanel() {
   const send = (text: string) => {
     pinned.current = true
     clearError()
+    // An open question or card takes the text as its answer / change request; the run then continues by itself.
+    if (pending.routeText(text)) return
     void sendMessage({ text })
   }
 
@@ -71,7 +75,8 @@ export function AssistantPanel() {
           <>
             <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
             <div className="say leading-relaxed">
-              Ich suche Belege, Kunden und Artikel, prüfe Nummernfolgen und öffne Seiten und Tabs für dich. Ändern musst du selbst, ich lese und zeige nur.
+              Ich suche Belege, Kunden und Artikel, öffne Seiten und Tabs und lege mit dir Kunden, Angebote und Rechnungen an – Schritt für
+              Schritt. Jede Änderung zeige ich dir zuerst; ausgeführt wird sie erst, wenn du bestätigst.
             </div>
           </>
         ) : (
@@ -102,7 +107,7 @@ export function AssistantPanel() {
           </div>
         )}
       </div>
-      <Composer busy={busy} onSend={send} onStop={() => void stop()} focusKey={version} />
+      <Composer busy={busy} awaiting={awaiting} onSend={send} onStop={() => void stop()} focusKey={version} />
     </div>
   )
 }

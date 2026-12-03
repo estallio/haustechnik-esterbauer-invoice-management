@@ -50,6 +50,14 @@ export const devScript: Script = (ctx) => {
     return { text: ids.length >= 2 ? `Ich habe ${names[0]} und ${names[1]} nebeneinander geöffnet.` : 'Ich habe nicht beide Kunden eindeutig gefunden.' }
   }
 
+  // An action (runs in the browser as the user): „Leg einen neuen Kunden Max Muster an“.
+  const kunde = /^(?:leg|lege)\s+(?:einen\s+)?(?:neuen\s+)?kunden\s+(.+?)\s+an[.!]?$/i.exec(ctx.userText.trim())
+  if (kunde) {
+    if (!ctx.calledTools.includes('create_customer')) return { toolCalls: [{ toolName: 'create_customer', input: { name: kunde[1] } }] }
+    const status = /"status":"(\w+)"/.exec(ctx.results.at(-1)?.text ?? '')?.[1]
+    return { text: status === 'executed' ? `Kunde ${kunde[1]} ist angelegt.` : `Das hat nicht geklappt (${status ?? 'unbekannt'}).` }
+  }
+
   if (/nummer/.test(text) && /(fehl|lücke|luecke)/.test(text)) {
     const y = Number(/\b(20\d\d)\b/.exec(text)?.[1] ?? year())
     if (done === 0) return { toolCalls: [{ toolName: 'find_number_gaps', input: { type: 'INVOICE', year: y } }] }
@@ -76,6 +84,6 @@ export const devScript: Script = (ctx) => {
   return {
     text:
       'Ich laufe im Testmodus (kein Mistral-Schlüssel gesetzt) und verstehe nur wenige Befehle, zum Beispiel: „Welche Rechnungsnummern fehlen 2026?“, ' +
-      '„Öffne Berger und Huber nebeneinander“ oder „Zeig mir die offenen Rechnungen von Huber.“',
+      '„Öffne Berger und Huber nebeneinander“, „Zeig mir die offenen Rechnungen von Huber“ oder „Leg einen neuen Kunden Max Muster an“.',
   }
 }

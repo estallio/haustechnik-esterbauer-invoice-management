@@ -135,7 +135,11 @@ export async function createApp(deps: AppDeps = {}) {
         agentId: AGENT_ID,
         version: 'v7',
         sendReasoning: false,
-        onError: () => 'Der Assistent konnte nicht antworten. Bitte versuche es noch einmal.',
+        onError: (error: unknown) => {
+          // Only the message (provider errors carry no secrets); the user gets a generic text.
+          console.error('[agent] stream error:', error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500))
+          return 'Der Assistent konnte nicht antworten. Bitte versuche es noch einmal.'
+        },
         params: {
           messages: messages as never,
           memory: { thread: `${user.id}:${threadId}`, resource: user.id },
@@ -144,6 +148,8 @@ export async function createApp(deps: AppDeps = {}) {
           clientTools: uiTools as never,
           maxSteps: config.maxSteps,
           providerOptions: providerOptions(config),
+          // A stalled model call must not leave the panel waiting forever; a closed browser tab stops the run.
+          abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(config.requestTimeoutMs)]),
         },
       })) as unknown as ReadableStream<UIMessageChunk>
       return createUIMessageStreamResponse({ stream: withCleanup(stream, () => mcp.disconnect()) })

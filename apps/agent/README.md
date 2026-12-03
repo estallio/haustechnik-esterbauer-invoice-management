@@ -1,8 +1,10 @@
 # @hte/agent
 
-KI-Assistent der App (Phase 1 von [`docs/AGENT-KONZEPT.md`](../../docs/AGENT-KONZEPT.md)): Hono + Mastra, Chat-Stream im
-AI-SDK-UI-Format, Text-Chat, Navigation/Tabs, nur lesende Tools. Die Oberfläche liegt in
-`apps/app/src/features/assistant/`.
+KI-Assistent der App (Phase 3 von [`docs/AGENT-KONZEPT.md`](../../docs/AGENT-KONZEPT.md)): Hono + Mastra, Chat-Stream im
+AI-SDK-UI-Format, Text und Sprache, Navigation/Tabs, Rückfragen und **volle Parität mit der Oberfläche**: Kunden, Standorte,
+Belege, Positionen, Katalog – im Dialog, Schritt für Schritt. Lesen über MCP der API; ändern als **Client-Aktionen**, die der
+Browser als angemeldeter Benutzer ausführt (sichtbar hervorgehoben, mit Rückgängig; Ausstellen/Löschen nach Bestätigung). Die
+Oberfläche liegt in `apps/app/src/features/assistant/`.
 
 **Modell (feste Vorgabe):** DeepSeek V4.1 Flash, gehostet von Mistral (La Plateforme), Reasoning-Aufwand **low**, über
 `@ai-sdk/mistral`. Nie OpenAI oder Anthropic. Modell-ID laut [Mistral-Doku](https://docs.mistral.ai/models/deepseek-v4-flash-1017.md)
@@ -20,7 +22,7 @@ pnpm --filter @hte/agent test   # Vitest mit Mock-Modell und Fake-API, kein Schl
 
 **Ohne `MISTRAL_API_KEY`** läuft ein skriptgesteuertes Mock-Modell (AI-SDK-`MockLanguageModelV4`, `src/dev-script.ts`): es versteht
 nur wenige feste Sätze („Welche Rechnungsnummern fehlen 2026?“, „Öffne Berger und Huber nebeneinander“, „Zeig mir die offenen
-Rechnungen von Huber“) und genügt, um Chat → Lese-Tool → UI-Tool durchzuklicken. Das Panel zeigt keinen Unterschied, der Server
+Rechnungen von Huber“, „Leg einen neuen Kunden Max Muster an“) und genügt, um Chat → Lese-Tool → UI-Tool → Aktion durchzuklicken. Das Panel zeigt keinen Unterschied, der Server
 loggt „test mode“, `GET /agent/info` liefert `mock: true`. Mit `NODE_ENV=production` startet der Server ohne Schlüssel nicht
 (Ausnahme `AGENT_ALLOW_MOCK=true`).
 
@@ -32,11 +34,11 @@ AGENT_MODEL=deepseek-v4-1-flash-1017      # Standard
 AGENT_REASONING_EFFORT=low                # Standard; none | low | high
 # MISTRAL_BASE_URL=https://api.eu.mistral.ai/v1   # Standard (EU-Endpunkt); anderer Endpunkt nur hier ändern
 pnpm dev:agent
-MISTRAL_API_KEY=… pnpm --filter @hte/agent eval   # 25 deutsche Testsätze gegen das echte Modell
+pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echte Modell (Schlüssel aus Umgebung oder ../../.env)
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (8), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-latest`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`.
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-latest`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`.
 
 ## Spracheingabe (`POST /agent/transcribe`)
 
@@ -57,21 +59,28 @@ der Anfrage, wird nicht auf die Platte geschrieben und nicht geloggt. Die Oberfl
 | `src/app.ts` | Hono: `POST /agent/chat` (UI-Message-Stream, `handleChatStream` v7), `POST /agent/transcribe`, `GET /agent/info`, `GET /health` |
 | `src/transcribe.ts` | Spracheingabe: Prüfung (Format, 25 MB, ~2 min), Aufruf von Mistral Voxtral, Mock-Text ohne Schlüssel |
 | `src/auth.ts` | Prüft die Sitzung per `GET /api/me` mit den **weitergereichten** Anmeldedaten (`cookie`, `authorization`, `x-api-key`, sonst nichts) |
-| `src/allowlist.ts` | Erlaubte Server-Tools (nur lesen) |
-| `src/ui-tools.ts`, `packages/shared/src/targets.ts` | UI-Tools als Schema ohne `execute`; Ziele = `AppTarget` (zod), geteilt mit der App |
+| `src/allowlist.ts` | Erlaubte Server-Tools (nur lesen); gleichnamige MCP-Tools der Client-Aktionen werden verworfen |
+| `src/ui-tools.ts`, `packages/shared/src/targets.ts`, `packages/shared/src/assistantActions.ts` | Client-Tools als Schema ohne `execute`: Ansicht (`AppTarget`, nie URLs), `ask_user`, Aktionen (`ASSISTANT_ACTIONS` mit `requiresConfirmation`) und die Parität-Liste `UI_CAPABILITIES` – ein Register für Agent und App |
 | `src/assistant.ts` | Mastra-Agent, Speicher, „Aktuelle Ansicht“ im System-Prompt |
-| `src/instructions.md` | System-Anweisungen (Deutsch, „du“, Tool-Ergebnisse sind Daten, nie selbst Geld rechnen, kurz, Navigation vorschlagen) |
+| `src/instructions.md` | System-Anweisungen (Deutsch, „du“, Schritt für Schritt, nachfragen statt raten, nichts erfinden, nie selbst Geld rechnen, Preise in Aktionen in Euro, kurz – wird evtl. vorgelesen) |
 | `src/scripted-model.ts`, `src/dev-script.ts` | Mock-Modell für Tests und Entwicklung ohne Schlüssel |
-| `test/` | Tool-Schleife, Auth-Weiterleitung, Allowlist, UI-Tools, Dev-Skript; `assistant.eval.ts` + `eval-cases.ts` = 25 Sätze gegen das echte Modell (übersprungen ohne Schlüssel) |
+| `test/` | Tool-Schleife, Auth-Weiterleitung, Allowlist/Parität, UI-Tools, Dev-Skript, `scenario.test.ts` (Mehrschritt-Dialog mit Mock-Modell: neuer Kunde → Rechnung → Positionen → Menge → Katalog → Rabatt → Ausstellen abgebrochen); `assistant.eval.ts` + `eval-cases.ts` = 25 Sätze + 17 Dialog-Szenarien gegen das echte Modell (Browser simuliert; übersprungen ohne Schlüssel) |
 
 **Ablauf einer Anfrage.** Der Browser schickt `{ threadId, messages: [neue Nachricht], activeView }` mit dem Session-Cookie. Der Server
 prüft die Sitzung bei der API, öffnet pro Anfrage einen `MCPClient` auf `API_INTERNAL_URL/mcp` mit denselben Anmeldedaten (die API
 behandelt MCP immer als Agent: nur Entwürfe, keine Nummern, kein Ausstellen), filtert die Tools durch die Allowlist und streamt die
 Antwort. Die Allowlist: `search_documents`, `get_document`, `customer_overview`, `find_number_gaps`, `search_items`, `search_articles`,
-`get_article`, `search_customers`, `get_customer`, `calculate_totals`, `check_document`, `list_suppliers`, `compare_prices`. Alles andere
-(anlegen, ändern, löschen, ausstellen, PDFs/Dateien als Base64) erreicht das Modell nicht, auch wenn die API es anbietet.
+`get_article`, `search_customers`, `get_customer`, `calculate_totals`, `check_document`, `list_suppliers`, `compare_prices`,
+`article_to_position`, `list_customer_sites`, `list_files`, `get_company_settings`, `get_number_ranges`. Ändernde MCP-Tools und PDFs/Dateien
+als Base64 erreicht das Modell nie; Änderungen sind Client-Aktionen (siehe unten). Die Agent-Regeln der API für externe Agents bleiben
+unverändert.
 
-**UI-Tools** (`navigate`, `open_tabs`, `focus_tab`, `highlight`) hat der Server nur als Schema. Der Lauf endet mit `input-available`, der
+**Aktionen** (`create_customer`, `update_document`, `add_positions`, `update_item`, `insert_article`, `issue_document`, …, Register in
+`@hte/shared`): Der Browser führt sie als Benutzer aus und antwortet mit `{ status: "executed", summary, …IDs }` oder `{ status: "failed",
+error }`; Aktionen mit `requiresConfirmation` (Ausstellen, Löschen von Bestehendem) zeigen zuerst eine Karte und können auch `rejected` oder
+`change_requested` liefern. Preise gibt das Modell in Euro an, die App rechnet Beträge und Verkaufspreise selbst.
+
+**Client-Tools** (Ansicht, `ask_user`, Aktionen) hat der Server nur als Schema. Der Lauf endet mit `input-available`, der
 Browser führt sie über die Workspace-Fassade aus (`openedBy: 'assistant'`), meldet das Ergebnis per `addToolOutput` und
 `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` setzt fort. Freie URLs gibt es nicht: das Schema ist die
 Vereinigung der `AppTarget`-Formen.

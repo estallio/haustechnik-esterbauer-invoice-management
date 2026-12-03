@@ -19,6 +19,15 @@ const LABELS: Record<string, [running: string, done: string]> = {
   open_tabs: ['Öffne Tabs …', 'Tabs geöffnet'],
   focus_tab: ['Wechsle Tab …', 'Tab gewechselt'],
   highlight: ['Zeige Position …', 'Position gezeigt'],
+  set_list_view: ['Setze Filter …', 'Liste gefiltert'],
+  close_tabs: ['Schließe Tabs …', 'Tabs geschlossen'],
+  open_preview: ['Speichere für die Vorschau …', 'PDF-Vorschau öffnen'],
+  set_editor_view: ['Passe Ansicht an …', 'Ansicht angepasst'],
+  article_to_position: ['Berechne Preisvorschlag …', 'Preisvorschlag berechnet'],
+  list_customer_sites: ['Lade Standorte …', 'Standorte geladen'],
+  list_files: ['Lade Dateien …', 'Dateien geladen'],
+  get_company_settings: ['Lade Firmendaten …', 'Firmendaten geladen'],
+  get_number_ranges: ['Lade Nummernkreise …', 'Nummernkreise geladen'],
 }
 
 export type ToolState = 'running' | 'done' | 'failed'

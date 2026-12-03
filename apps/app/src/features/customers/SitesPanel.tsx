@@ -38,7 +38,7 @@ export function SitesPanel({ customerId }: { customerId: string }) {
         </Button>
       </div>
       {items.map((site) => (
-        <div key={site.id} className="site">
+        <div key={site.id} className="site" data-flash-key={`site:${site.id}`}>
           <MapPin className="mt-0.5 size-4 flex-none text-ink-3" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <div className="font-semibold">{site.name}</div>

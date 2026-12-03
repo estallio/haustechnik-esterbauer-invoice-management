@@ -73,7 +73,8 @@ Design-Entwürfe (privat, claude.ai):
   OpenAI- oder Anthropic-Modelle**.
 - **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
   Aufnahme-Animation) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
-  zum Vergleich), passt die Ansicht an und führt Aktionen aus – Änderungen erst nach Bestätigung.
+  zum Vergleich), passt die Ansicht an und führt Aktionen aus – direkt, sichtbar und rückgängig zu machen (Details
+  unten).
 - Fähigkeiten:
   - fehlende/übersprungene Rechnungsnummern finden
   - Status eines Kunden, offene Rechnungen, Standorte

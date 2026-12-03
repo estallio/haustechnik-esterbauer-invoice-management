@@ -40,18 +40,26 @@ export async function startFakeApi(options: { allTools?: boolean } = {}): Promis
         return { content: [{ type: 'text' as const, text: text(args as never) }] }
       }) as never)
     define('find_number_gaps', { type: z.enum(['OFFER', 'INVOICE']).optional(), year: z.number().int().optional() }, () => 'Rechnungsnummern (RE-{YYYY}-{SEQ:3}):\n- 2026: bis RE-2026-020, 19 Nummern vergeben; fehlend: RE-2026-007')
-    define('search_customers', { q: z.string().optional() }, (a: { q?: string }) =>
-      a.q?.toLowerCase().includes('berger') ? '1 Kunden gefunden:\n- Familie Berger [id: c-berger]' : a.q?.toLowerCase().includes('huber') ? '1 Kunden gefunden:\n- Huber GmbH [id: c-huber]' : '0 Kunden gefunden.',
+    const customers: Record<string, string> = { berger: 'Familie Berger [id: c-berger]', huber: 'Huber GmbH [id: c-huber]' }
+    // The eval also knows Maier (a customer with sites) and documents; Gruber stays unknown (must not be invented).
+    if (options.allTools) customers.maier = 'Josef Maier, Linz [id: c-maier]'
+    define('search_customers', { q: z.string().optional() }, (a: { q?: string }) => {
+      const hit = Object.entries(customers).find(([key]) => a.q?.toLowerCase().includes(key))
+      return hit ? `1 Kunden gefunden:\n- ${hit[1]}` : '0 Kunden gefunden.'
+    })
+    define('search_documents', { q: z.string().optional() }, () =>
+      options.allTools
+        ? '3 Belege gefunden.\n- Angebot 2026-031 · Beim Kunden · 12.11.2026 · Familie Berger · Badsanierung · 12.400,00 € brutto [id: d-1]\n- Angebot 2026-029 · Angenommen · 02.11.2026 · Huber GmbH · Badsanierung · 9.800,00 € brutto [id: d-2]\n- Angebot 2026-024 · Abgelehnt · 20.10.2026 · Josef Maier · Badsanierung · 11.200,00 € brutto [id: d-3]'
+        : '0 Belege gefunden.',
     )
-    define('search_documents', { q: z.string().optional() }, () => '0 Belege gefunden.')
     if (options.allTools) {
       // Eval: every allowlisted tool with a loose schema and a canned answer (the eval only checks which tools the model picks).
       const loose = { q: z.string().optional() }
       const canned: Record<string, string> = {
         search_customers: '1 Kunden gefunden:\n- Kunde Beispiel [id: c-1]',
         search_documents: '2 Belege gefunden.\n- Angebot 2026-031 [id: d-1]\n- Angebot 2026-029 [id: d-2]',
-        get_document: 'Angebot 2026-031, Netto 1.000,00 €',
-        customer_overview: 'Kunde Beispiel: 0 offene Rechnungen',
+        get_document: 'Angebot 2026-031 · Beim Kunden · Familie Berger · Badsanierung, Netto 1.000,00 € [id: d-1] (Version 3)\nPositionen: 1. Badewanne ausbauen [id: p1] …',
+        customer_overview: 'Kunde: 0 offene Rechnungen. Standorte: Baustelle Leonding [id: site-1]',
         find_number_gaps: 'fehlend: 2026-007',
         search_items: '1 Treffer: Druckprobe',
         search_articles: '1 Treffer: Heizkörper [supplierId: s-1, articleNo: 4711]',
@@ -61,6 +69,11 @@ export async function startFakeApi(options: { allTools?: boolean } = {}): Promis
         check_document: 'keine Prüfungen',
         list_suppliers: '2 Lieferanten: Donau, Alpen [id: s-1]',
         compare_prices: 'Donau 100,00 €, Alpen 105,00 €',
+        article_to_position: '1 × Heizkörper: 145,00 € · Marge 45,00 € je Einheit',
+        list_customer_sites: '1 Standort: Baustelle Leonding [id: site-1]',
+        list_files: 'Keine Dateien.',
+        get_company_settings: 'Haustechnik Esterbauer, Linz',
+        get_number_ranges: 'Rechnungen RE-{YYYY}-{SEQ:3}, Vergabe beim Ausstellen',
       }
       for (const [name, text] of Object.entries(canned)) {
         if (['find_number_gaps', 'search_customers', 'search_documents'].includes(name)) continue
@@ -114,6 +127,7 @@ export const testConfig = (apiUrl: string): AgentConfig => ({
   databaseUrl: undefined,
   allowedOrigins: [],
   maxSteps: 8,
+  requestTimeoutMs: 60_000,
 })
 
 export const auth = { cookie: GOOD_COOKIE }
@@ -126,6 +140,8 @@ export interface ChunkSummary {
   toolCalls: { toolCallId: string; toolName: string; input: unknown }[]
   text: string
   errors: string[]
+  /** Id of the assistant message (`start` chunk). */
+  messageId?: string
 }
 
 /** Parses a UI message stream response (SSE of JSON chunks). */
@@ -136,7 +152,8 @@ export async function readUiStream(response: Response): Promise<ChunkSummary> {
     if (!line.startsWith('data:')) continue
     const payload = line.slice(5).trim()
     if (!payload || payload === '[DONE]') continue
-    const chunk = JSON.parse(payload) as { type: string; delta?: string; toolCallId?: string; toolName?: string; input?: unknown; errorText?: string }
+    const chunk = JSON.parse(payload) as { type: string; delta?: string; toolCallId?: string; toolName?: string; input?: unknown; errorText?: string; messageId?: string }
+    if (chunk.type === 'start' && chunk.messageId) out.messageId = chunk.messageId
     if (chunk.type === 'text-delta') out.text += chunk.delta ?? ''
     if (chunk.type === 'tool-input-available') out.toolCalls.push({ toolCallId: chunk.toolCallId!, toolName: chunk.toolName!, input: chunk.input })
     if (chunk.type === 'error') out.errors.push(chunk.errorText ?? '')
@@ -149,3 +166,54 @@ export function chatRequest(body: unknown, headers: Record<string, string> = aut
 }
 
 export const userMessage = (text: string, id = `m-${Math.random().toString(36).slice(2)}`) => ({ id, role: 'user', parts: [{ type: 'text', text }] })
+
+export interface ClientCall {
+  toolCallId: string
+  toolName: string
+  input: unknown
+}
+
+export interface TurnResult {
+  /** Client tool calls (view tools, ask_user, actions) in order, with what the browser answered. */
+  calls: (ClientCall & { output: unknown })[]
+  /** Final text of the assistant. */
+  text: string
+  errors: string[]
+  /** Requests sent for this turn (1 + continuations). */
+  requests: number
+}
+
+/**
+ * One user turn as the browser runs it: send the message, answer every client tool call (`respond`), send the
+ * continuation with the outputs (like useChat with `sendAutomaticallyWhen`), until the assistant answers with text only.
+ */
+export async function converse(
+  app: { fetch: (request: Request) => Response | Promise<Response> },
+  threadId: string,
+  text: string,
+  respond: (call: ClientCall) => unknown,
+  options: { activeView?: (() => unknown) | unknown; maxRequests?: number; clientTools: readonly string[] } ,
+): Promise<TurnResult> {
+  const view = () => (typeof options.activeView === 'function' ? (options.activeView as () => unknown)() : options.activeView)
+  const result: TurnResult = { calls: [], text: '', errors: [], requests: 0 }
+  let message: unknown = userMessage(text)
+  for (let i = 0; i < (options.maxRequests ?? 8); i++) {
+    result.requests += 1
+    const body: Record<string, unknown> = { threadId, messages: [message] }
+    const v = view()
+    if (v) body.activeView = v
+    const out = await readUiStream(await app.fetch(chatRequest(body)))
+    result.errors.push(...out.errors)
+    result.text = out.text
+    const client = out.toolCalls.filter((c) => options.clientTools.includes(c.toolName))
+    if (client.length === 0) return result
+    const parts = client.map((call) => {
+      const output = respond(call)
+      result.calls.push({ ...call, output })
+      return { type: `tool-${call.toolName}`, toolCallId: call.toolCallId, state: 'output-available', input: call.input, output }
+    })
+    message = { id: out.messageId ?? `a-${i}`, role: 'assistant', parts }
+  }
+  result.errors.push('too many requests')
+  return result
+}

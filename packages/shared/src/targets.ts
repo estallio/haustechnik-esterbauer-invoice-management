@@ -50,6 +50,19 @@ export const OpenTabsInputSchema = z.object({
 })
 export const FocusTabInputSchema = z.object({ tabId: z.string().min(1) })
 export const HighlightInputSchema = z.object({ target: AppTargetSchema })
+export const SetListViewInputSchema = z.object({
+  list: z.enum(['documents', 'customers', 'catalog']),
+  filter: DocumentsFilterSchema.optional().describe('Nur documents: Filter der Belegliste'),
+  q: z.string().max(200).optional().describe('Suchtext (Kunden, Katalog)'),
+  supplierId: z.string().min(1).optional().describe('Nur catalog: Lieferant'),
+})
+export const CloseTabsInputSchema = z.object({ tabIds: z.array(z.string().min(1)).min(1).max(12) })
+export const OpenPreviewInputSchema = z.object({ documentId: z.string().min(1) })
+export const SetEditorViewInputSchema = z.object({
+  documentId: z.string().min(1),
+  showPurchase: z.boolean().optional().describe('Einkaufspreise/Aufschlag einblenden'),
+  collapseGroups: z.boolean().optional().describe('Alle Gruppen zuklappen (true) oder aufklappen (false)'),
+})
 
 /** Tool name → description (German, for the model) and input schema. No `execute`: the browser runs these. */
 export const UI_TOOLS = {
@@ -71,9 +84,64 @@ export const UI_TOOLS = {
     description: 'Hebt einen Beleg oder eine Position hervor: öffnet/fokussiert den Beleg-Tab und springt zur Position (positionId).',
     inputSchema: HighlightInputSchema,
   },
+  set_list_view: {
+    description: 'Setzt Filter/Suche einer Liste im Start-Tab (Belegliste, Kundenliste, Artikelkatalog), sichtbar wie eine Eingabe des Benutzers.',
+    inputSchema: SetListViewInputSchema,
+  },
+  close_tabs: {
+    description: 'Schließt Tabs, die du (der Assistent) geöffnet hast und die keine ungespeicherten Änderungen haben (tabId aus activeView.tabs).',
+    inputSchema: CloseTabsInputSchema,
+  },
+  open_preview: {
+    description: 'Speichert offene Änderungen und zeigt im Chat einen Link zur PDF-Vorschau des Belegs (stellt nicht aus).',
+    inputSchema: OpenPreviewInputSchema,
+  },
+  set_editor_view: {
+    description: 'Ansicht im Beleg-Editor: Einkaufspreise einblenden, Gruppen auf-/zuklappen. Ändert keine Daten.',
+    inputSchema: SetEditorViewInputSchema,
+  },
 } as const
 export type UiToolName = keyof typeof UI_TOOLS
 export const UI_TOOL_NAMES = Object.keys(UI_TOOLS) as UiToolName[]
+
+/** One line of the open document as the assistant sees it (outline, not the full document). */
+export const EditorLineSchema = z.object({
+  id: z.string(),
+  /** Position number as in the editor: „2.3“, group „2“, alternative „2.3A“. */
+  pos: z.string(),
+  kind: z.enum(['group', 'position', 'alternative']),
+  title: z.string(),
+  quantity: z.number().optional(),
+  unit: z.string().optional(),
+  /** Unit price, formatted („245,00 €“). */
+  price: z.string().optional(),
+  discountPercent: z.number().optional(),
+  /** Line total (after line discount), formatted. */
+  total: z.string().optional(),
+})
+
+/** Summary of the document open in the active tab's editor (incl. unsaved changes). */
+export const EditorContextSchema = z.object({
+  documentId: z.string(),
+  type: z.enum(['OFFER', 'INVOICE']),
+  number: z.string().nullable(),
+  status: z.string(),
+  issued: z.boolean(),
+  customerId: z.string().nullable(),
+  customerName: z.string(),
+  siteName: z.string().nullable(),
+  subject: z.string(),
+  vatRate: z.number(),
+  discountPercent: z.number(),
+  netTotal: z.string(),
+  grossTotal: z.string(),
+  /** Selected line (pos number or id). */
+  selected: z.string().nullable(),
+  items: z.array(EditorLineSchema).max(300),
+  /** More lines than listed. */
+  truncated: z.boolean().optional(),
+})
+export type EditorContext = z.infer<typeof EditorContextSchema>
 
 /** The view context sent with every chat request (not stored in the thread). */
 export const ActiveViewSchema = z.object({
@@ -98,5 +166,9 @@ export const ActiveViewSchema = z.object({
   activeGroupId: z.string().optional(),
   /** Selected documents in the list / current row. */
   selection: z.object({ kind: z.string(), ids: z.array(z.string()).max(50) }).optional(),
+  /** The document open in the active tab (editor state incl. unsaved changes). */
+  editor: EditorContextSchema.optional(),
+  /** What the user did with the assistant's actions since the last request (e.g. „… rückgängig gemacht“). */
+  notes: z.array(z.string().max(300)).max(20).optional(),
 })
 export type ActiveView = z.infer<typeof ActiveViewSchema>

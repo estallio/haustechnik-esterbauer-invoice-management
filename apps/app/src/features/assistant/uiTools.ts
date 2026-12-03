@@ -1,15 +1,35 @@
-// The assistant's UI tools, executed in the browser (AI SDK client-tool flow). Input comes from the model, so it is
-// validated with the schemas shared with the agent server (@hte/shared); everything goes through the typed workspace
-// facade (`openedBy: 'assistant'`: marked tabs, notice with „Rückgängig“, unsaved changes are never discarded).
-import { FocusTabInputSchema, HighlightInputSchema, NavigateInputSchema, OpenTabsInputSchema, UI_TOOL_NAMES } from '@hte/shared'
-import type { UiToolName } from '@hte/shared'
+// The assistant's view tools, executed in the browser right away (AI SDK client-tool flow, no confirmation: they only
+// change what is shown). Input comes from the model, so it is validated with the schemas shared with the agent server
+// (@hte/shared); everything goes through the typed workspace facade (`openedBy: 'assistant'`: marked tabs, notice with
+// „Rückgängig“, unsaved changes are never discarded).
+import {
+  CloseTabsInputSchema,
+  FocusTabInputSchema,
+  HighlightInputSchema,
+  NavigateInputSchema,
+  OpenPreviewInputSchema,
+  OpenTabsInputSchema,
+  SetEditorViewInputSchema,
+  SetListViewInputSchema,
+  UI_TOOL_NAMES,
+} from '@hte/shared'
+import type { AppTarget, UiToolName } from '@hte/shared'
+import { previewUrl } from '@/features/documents/common'
+import { getEditor } from '@/features/editor/editorStore'
 import { workspace, workspaceStore } from '@/workspace/store'
 
-export type UiToolResult = { ok: true; tabId?: string; tabIds?: string[]; message?: string } | { ok: false; error: string }
+export type UiToolResult =
+  | { ok: true; tabId?: string; tabIds?: string[]; closed?: string[]; url?: string; message?: string }
+  | { ok: false; error: string }
 
 export const isUiTool = (name: string): name is UiToolName => (UI_TOOL_NAMES as string[]).includes(name)
 
-export function runUiTool(name: UiToolName, input: unknown): UiToolResult {
+const invalid = (error: unknown): UiToolResult => ({
+  ok: false,
+  error: error instanceof Error && error.name === 'ZodError' ? 'Ungültiges Ziel oder ungültige Eingabe.' : 'Das ging nicht.',
+})
+
+export function runUiTool(name: UiToolName, input: unknown): UiToolResult | Promise<UiToolResult> {
   try {
     switch (name) {
       case 'navigate': {
@@ -31,8 +51,39 @@ export function runUiTool(name: UiToolName, input: unknown): UiToolResult {
         // Shows the document (or customer) and jumps to the position (`positionId` is part of the target).
         return { ok: true, tabId: workspace.openTab(target) }
       }
+      case 'set_list_view': {
+        const { list, filter, q, supplierId } = SetListViewInputSchema.parse(input)
+        const target: AppTarget =
+          list === 'documents' ? { page: 'documents', ...(filter ? { filter } : {}) } : list === 'customers' ? { page: 'customers', ...(q ? { q } : {}) } : { page: 'catalog', ...(q ? { q } : {}), ...(supplierId ? { supplierId } : {}) }
+        return { ok: true, tabId: workspace.navigate(target) }
+      }
+      case 'close_tabs': {
+        const { tabIds } = CloseTabsInputSchema.parse(input)
+        const closed = workspace.closeTabs(tabIds)
+        const kept = tabIds.filter((id) => !closed.includes(id))
+        return { ok: true, closed, ...(kept.length ? { message: 'Nicht geschlossen (vom Benutzer geöffnet oder ungespeichert): ' + kept.join(', ') } : {}) }
+      }
+      case 'open_preview': {
+        const { documentId } = OpenPreviewInputSchema.parse(input)
+        const editor = getEditor(documentId)
+        // The preview shows the saved state: save pending edits first (as the editor's „PDF-Vorschau öffnen“ does).
+        return (editor ? editor.flush() : Promise.resolve(true)).then(
+          (saved): UiToolResult => ({ ok: true, url: previewUrl(documentId), ...(saved ? {} : { message: 'Ungespeicherte Änderungen fehlen in der Vorschau.' }) }),
+        )
+      }
+      case 'set_editor_view': {
+        const { documentId, showPurchase, collapseGroups } = SetEditorViewInputSchema.parse(input)
+        const editor = getEditor(documentId)
+        if (!editor) return { ok: false, error: 'Dieser Beleg ist nicht im Editor offen.' }
+        if (showPurchase !== undefined) editor.setView({ showPurchase })
+        if (collapseGroups !== undefined) {
+          const groupIds = editor.state.draft.items.filter((i) => i.type === 'GROUP').map((i) => i.id)
+          editor.setCollapsedAll(groupIds, collapseGroups)
+        }
+        return { ok: true }
+      }
     }
   } catch (error) {
-    return { ok: false, error: error instanceof Error && error.name === 'ZodError' ? 'Ungültiges Ziel oder ungültige Eingabe.' : 'Das ging nicht.' }
+    return invalid(error)
   }
 }

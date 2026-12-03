@@ -18,6 +18,8 @@ export interface AgentConfig {
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
   allowedOrigins: string[]
   maxSteps: number
+  /** Upper limit of one chat request (all model steps), ms. */
+  requestTimeoutMs: number
 }
 
 /** DeepSeek V4.1 Flash on La Plateforme (docs.mistral.ai/models/deepseek-v4-flash-1017: API id `deepseek-v4-1-flash-1017`). */
@@ -45,6 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    maxSteps: Number(env.AGENT_MAX_STEPS || 8),
+    maxSteps: Number(env.AGENT_MAX_STEPS || 10),
+    requestTimeoutMs: Number(env.AGENT_REQUEST_TIMEOUT_MS || 120_000),
   }
 }

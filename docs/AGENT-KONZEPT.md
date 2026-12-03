@@ -1,6 +1,6 @@
 # Konzept: KI-Assistent in der App
 
-Stand 02.12.2026. Ergänzt [ANFORDERUNGEN.md § 5](ANFORDERUNGEN.md) und [MODERNISIERUNG.md](MODERNISIERUNG.md).
+Stand 03.12.2026 (Phase 3: volle Parität, Dialog, direkt handeln mit Rückgängig). Ergänzt [ANFORDERUNGEN.md § 5](ANFORDERUNGEN.md) und [MODERNISIERUNG.md](MODERNISIERUNG.md).
 Versionen und Preise wurden am 02.12.2026 geprüft und ändern sich schnell. Vor der Umsetzung erneut prüfen.
 
 ## 1. Ziel
@@ -11,8 +11,14 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
 - Push-to-Talk mit Wellenform-Animation, das Transkript landet bearbeitbar im Eingabefeld.
 - Der Assistent beantwortet Fragen und **steuert die Oberfläche**: Er öffnet Seiten, öffnet mehrere Tabs nebeneinander
   und setzt Filter.
-- Er bereitet Änderungen vor. **Jede Änderung bestätigt der Benutzer in der UI.** Agents legen ohnehin nur Entwürfe an
-  (Agent-Regeln der API).
+- Er **kann alles, was die Oberfläche kann**, und arbeitet im **Dialog, Schritt für Schritt**: fragt nach, wenn etwas
+  fehlt („Für welchen Kunden?“), legt den Kunden an, fragt „Passt das so?“, legt die Rechnung an und füllt sie mit dem
+  Benutzer per Sprache/Text.
+- **Er handelt direkt als der angemeldete Benutzer** (Entscheidung 03.12.2026, statt Freigabekarte je Änderung): die
+  Änderung erscheint sofort dort, wo sie passiert (Tab wird geöffnet, Zeilen/Felder kurz hervorgehoben „vom
+  Assistenten“), und ist **rückgängig zu machen** (im Chat „Rückgängig“, im Editor Strg Z). Nur **Ausstellen** und
+  **Löschen** von Bestehendem bestätigt der Benutzer vorher auf einer Karte (§ 5). Externe Agents (MCP, API-Schlüssel)
+  bleiben eingeschränkt (Agent-Regeln der API).
 
 ### User Stories
 
@@ -22,11 +28,12 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
 | 2 | „Vergleich die letzten drei Angebote für Badsanierung.“ | Sucht die Angebote und öffnet 3 Tabs in einer geteilten Ansicht. |
 | 3 | „Fehlen Rechnungsnummern heuer?“ | Liefert die Lücken im Nummernkreis mit Ursache als Tabelle im Chat, mit Links. |
 | 4 | „Wie steht's mit Kunde Maier, welche Baustellen?“ | Zeigt Status, Baustellen, offene Angebote/Posten und öffnet den Kunden-Tab. |
-| 5 | „Mach ein Angebot für Gruber wie das von Berger, Heizkörpertausch.“ | Schlägt einen Entwurf aus Vorlage oder Vorbeleg vor → Freigabekarte → Entwurf öffnen. |
-| 6 | „Gliedere das Angebot in Gruppen.“ | Schlägt Gruppen vor, gestrichelt im Editor → Übernehmen/Verwerfen. |
-| 7 | „Übernimm den Text zur Druckprobe aus dem Angebot 2026-031.“ | Kopiert Positionen/Texte als Vorschlag. |
-| 8 | „Material für 2 Heizkörper 600 × 1000.“ *(Phase 4)* | Durchsucht Kataloge: Artikelnr., Einkaufspreis, kundenspezifischer Verkaufspreis (EK 10 € → A 15 €, B 12 €). Fügt sie als Gruppe ein (Vorschlag). |
-| 9 | „10 % Rabatt auf das ganze Angebot.“ | Vorschlag `discountPercent = 10` mit neuer Summe (`calculate_totals`). |
+| 5 | „Mach ein Angebot für Gruber wie das von Berger, Heizkörpertausch.“ | Sucht Kunde und Vorbeleg, legt den Entwurf an, übernimmt Positionen (`copy_items`), öffnet ihn – mit Rückgängig. |
+| 6 | „Gliedere das Angebot in Gruppen.“ | `convert_to_groups` im Editor (ein Rückgängig-Schritt), neue Gruppen hervorgehoben. |
+| 7 | „Übernimm den Text zur Druckprobe aus dem Angebot 2026-031.“ | `search_items` → `copy_items` in den offenen Beleg. |
+| 8 | „Material für 2 Heizkörper 600 × 1000.“ | Durchsucht Kataloge (`search_articles`, `compare_prices`), fügt den Artikel ein (`insert_article`); den Preis rechnet die App (EK + Aufschlag). |
+| 9 | „10 % Rabatt auf das ganze Angebot.“ | `update_document { discountPercent: 10 }`; die neue Summe rechnet die App. |
+| 10 | „Leg mir eine neue Rechnung an.“ → „Für einen neuen Kunden: Hans Maier, …“ | `ask_user` → `create_customer` → „Passt das so?“ → `create_document` (Tab öffnet sich) → „Welche Positionen?“ → `add_positions`, `update_item` („Position 1 auf 5 Stunden“) … |
 
 ## 2. Vorbild s4e-platform (eigenes Projekt, nur gelesen)
 
@@ -87,8 +94,8 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
  │ links    │ [Angebot 2027-014][Kunde Huber][Liste ▾]   │ Details│Vorschau│Assistent│
  │          │ TanStack Router + Workspace-Store          │ useChat (AI SDK v7)      │
  │          │      ▲ UI-Tools (im Browser ausgeführt):   │ Mikrofon → Wellenform    │
- │          │      └ navigate, open_tabs, set_list_view, │ Freigabekarten           │
- │          │        highlight, propose_document_changes │                          │
+ │          │      └ navigate, open_tabs, set_list_view, │ Rückfragen, Ergebnisse   │
+ │          │        ask_user, Aktionen (als Benutzer)  │ mit „Rückgängig“         │
  └──────────┴───────────────┬────────────────────────────┴───────────┬──────────────┘
           /api/* (REST)     │                 /agent/chat (UI-Message-Stream, SSE)
                             │                 /agent/transcribe (Audio, multipart)
@@ -116,8 +123,14 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
 | **Transkription** | `useTranscription` → `POST /agent/transcribe` → STT-Adapter (Mistral Voxtral) → `{ text }`. Audio nur im Speicher, max. 2 min / 25 MB, kein Logging des Inhalts. Fachvokabular als Prompt/Keywords, soweit der Anbieter das kann (Pressfitting, Vorlauf, Geberit, Viega …). |
 | **Agent-Server** (`apps/agent`, neuer Container) | Hono + `@mastra/core` 1.86 + `@mastra/ai-sdk` (`handleChatStream`, AI SDK v7) + `@mastra/memory`/`@mastra/pg`. Prüft die Session per `GET /api/me`, setzt `RequestContext` (Benutzer, Rolle, `activeView`). |
 | **Server-Tools = MCP** | `MCPClient` (`@mastra/mcp`) auf `http://api:3000/mcp`. Eigenes `fetch` leitet das Session-Token des Benutzers weiter. Pro Request `listToolsets()`, weil `/mcp` jede Anfrage authentifiziert. Tool-Allowlist im Agent: kein `issue_document` (solange `agentsMayIssue` aus ist), kein `get_issued_pdf`/`preview_document_pdf` als Base64 in den Kontext (sprengt ihn) – PDFs nur als Link/Datei-ID. |
-| **UI-Tools = Client-Tools** | Im Agent nur als Schema ohne `execute` definiert. Der Lauf endet mit `input-available`, der Browser führt sie in `onToolCall` aus, gibt das Ergebnis mit `addToolOutput` zurück, `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` setzt fort. |
+| **Client-Tools** (Ansicht, `ask_user`, **Aktionen**) | Im Agent nur als Schema ohne `execute` definiert, alle aus einem Register in `@hte/shared` (`UI_TOOLS`, `ASK_USER_TOOL`, `ASSISTANT_ACTIONS`). Der Lauf endet mit `input-available`, der Browser führt sie in `onToolCall` aus (Aktionen über den normalen API-Client bzw. den Editor-Store, als der angemeldete Benutzer), gibt das Ergebnis mit `addToolOutput` zurück, `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` setzt fort. |
 | **Neue Services + MCP-Tools in `apps/api`** | Erweiterungspunkt `src/mcp/tools/index.ts`: `find_number_gaps`, `get_customer_overview`, `search_positions` (Positionen/Texte aus alten Belegen), später `search_articles`, `get_article`, `suggest_sales_price`. Damit können auch Claude Desktop/Code sie nutzen. |
+
+**Lesen über MCP, Ändern im Browser (Phase 3):** Lesende Tools laufen über `/mcp` (dort immer als Agent). Ändernde
+Tools des In-App-Assistenten sind dagegen **Client-Aktionen**: Der Browser führt sie mit der Sitzung des Benutzers über
+dieselben Wege aus wie die Oberfläche (REST-Client, Editor-Store mit Autosave/Version/Rückgängig). Gleich benannte
+MCP-Tools (`create_document`, `update_document`, …) filtert der Agent heraus; die API-Regeln für externe Agents bleiben
+unverändert.
 
 **Warum MCP statt Service-Aufrufen im Prozess (wie in s4e):**
 
@@ -159,38 +172,59 @@ Ziele außerhalb der Liste kann es nicht geben.
 | `focus_tab` / `close_tabs` | Wechseln oder schließen. | Schließt nur Agent-Tabs ohne ungespeicherte Änderungen. |
 | `set_list_view({ list, filter, sort })` | Filter/Sortierung einer Liste setzen. | Wie eine Benutzereingabe, sichtbar in der Filterleiste. |
 | `highlight({ documentId, positionId })` | Scrollt Editor und PDF-Vorschau zur Position. | Nur Anzeige. |
-| `propose_document_changes(…)` | Vorschlag im Editor (siehe § 5). | Wird erst durch den Benutzer gespeichert. |
-| `ask_user` (Mastra) | Rückfrage mit Auswahl (z. B. „Welcher Huber?“). | – |
+| `open_preview({ documentId })` | Speichert und zeigt im Chat den Link zur PDF-Vorschau. | Stellt nie aus. |
+| `set_editor_view({ documentId, showPurchase?, collapseGroups? })` | Einkauf einblenden, Gruppen auf-/zuklappen. | Ändert keine Daten. |
+| `ask_user({ question, choices? })` | Rückfrage als Karte mit Knöpfen; Antwort per Klick, Text oder Sprache. | – |
+| Aktionen (`create_customer`, `add_positions`, …) | Ändern, siehe § 5. | Direkt mit Rückgängig; Ausstellen/Löschen mit Karte. |
 
-Jeder Chat-Request schickt `activeView` mit: aktiver Tab, offene Tabs (Typ, ID, Titel, `dirty`), markierte Position.
-Der Agent versteht so „dieses Angebot“. Gespeichert wird das nicht.
+Jeder Chat-Request schickt `activeView` mit: aktiver Tab, offene Tabs (Typ, ID, Titel, `dirty`), Auswahl, beim offenen
+Beleg `editor` (ID, Art, Kunde, Summen, Positionen mit Nummern „2.3“/„2.3A“ und IDs, markierte Zeile, inkl.
+ungespeicherter Änderungen) und `notes` (was der Benutzer seit der letzten Anfrage rückgängig gemacht hat). Der Agent
+versteht so „dieses Angebot“ und „ändere Position 2.3 auf 5 Stück“. Gespeichert wird das nicht.
 
 Ergebnisse (Nummernlücken, Preisvergleich) zeigt der Chat als **Tool-Karten** (Tabelle mit Links). Lange Listen öffnet
 der Assistent als gefilterte Liste (`filter.ids`).
 
-## 5. Bestätigungsmodell
+## 5. Handeln, Rückgängig, Bestätigung (Phase 3, Entscheidung 03.12.2026)
 
-| Kategorie | Tools | Bestätigung |
+**Der In-App-Assistent handelt als der angemeldete Benutzer – direkt, sichtbar, rückgängig zu machen.** Eine
+Freigabekarte für jede Änderung war zu umständlich („das ist nervig“). Deshalb:
+
+| Kategorie | Tools | Ablauf |
 |---|---|---|
-| Lesen | `search_*`, `get_*`, `check_document`, `calculate_totals`, `find_number_gaps`, Katalogsuche | keine |
-| Ansicht | `navigate`, `open_tabs`, `set_list_view`, `highlight` | keine. Sichtbar, mit Rückgängig, Schutz ungespeicherter Änderungen. |
-| **Änderung am geöffneten Beleg** (Gruppieren, Positionen/Texte kopieren, Rabatt, Material) | `propose_document_changes({ documentId, baseVersion, ops, summary })` | **Vorschau im Editor** (gestrichelt, Summen-Differenz, Live-PDF). [Übernehmen] / [Verwerfen] / einzeln abwählen. Die UI speichert als **Benutzer** per REST (`PATCH` mit `version`). Das Ergebnis (`accepted`/`partial`/`rejected`) geht an den Agent zurück. |
-| **Neue Datensätze** | `create_document`, `duplicate_document`, `convert_offer_to_invoice`, `create_customer` | **Freigabekarte im Chat** (Mastra `requireToolApproval` für diese Toolnamen, AI SDK `approval-requested` → `addToolApprovalResponse`). Text wie „Neues Angebot für Gruber aus ‚Heizkörpertausch Berger', 14 Positionen, 4.230,00 € netto“. Danach Tab öffnen. |
-| Mit Freigabekarte | Nie ausgestellte Entwürfe löschen (`delete_document`) | Vom Benutzer im Chat bestätigt; die API erlaubt Agents nur Entwürfe ohne Ausstellung. |
-| Nie | Ausstellen, ausgestellte Belege löschen, Nummern, Status ≠ Entwurf, Einstellungen | Nicht im Toolset, zusätzlich von der API blockiert (Agent-Regeln, `agentsMayIssue` aus). |
+| Lesen | `search_*`, `get_*`, `check_document`, `calculate_totals`, `find_number_gaps`, Katalog, `list_files` | MCP, keine Bestätigung |
+| Ansicht | `navigate`, `open_tabs`, `focus_tab`, `close_tabs`, `highlight`, `set_list_view`, `open_preview`, `set_editor_view` | sofort, sichtbar, Workspace-Rückgängig, ungespeicherte Tabs werden nie verworfen |
+| Rückfrage | `ask_user` | Karte mit Knöpfen; Antwort per Klick, Text oder Sprache ist das Tool-Ergebnis |
+| **Ändern** | `create_customer`, `update_customer`, `create_site`, `update_site`, `create_document`, `update_document`, `duplicate_document`, `convert_offer_to_invoice`, `add_positions`, `update_item`, `remove_items`, `move_item`, `duplicate_item`, `add_group`, `add_alternative`, `convert_to_groups`, `copy_items`, `insert_article` | **sofort** als Benutzer; der passende Tab öffnet sich, Geändertes wird kurz hervorgehoben („vom Assistenten“), im Chat eine Zeile mit Link und **„Rückgängig“** |
+| **Mit Bestätigungskarte** (`requiresConfirmation`) | `issue_document`, `delete_document`, `delete_customer`, `delete_site` | Karte mit Zusammenfassung (beim Ausstellen die Prüfungen wie im Ausstellen-Dialog; Fehler blockieren) → „Ausführen“ / „Abbrechen“. Löschen von etwas, das **in diesem Gespräch** angelegt wurde, läuft ohne Karte. |
+| Nie | Umnummerieren, Einstellungen, Import, Datei-Upload | nicht im Toolset (Parität-Liste: bewusst ausgenommen) |
 
-`ops` ist ein kleines, typisiertes Patch-Format auf `items`/Kopf, validiert mit den zod-Schemas aus `@hte/shared`:
-`insertItems`, `updateItem`, `moveItems`, `wrapInGroup`, `setDiscount`, `setText`.
+**Rückgängig je Aktion:**
 
-Der Vorschlag vermeidet 409-Konflikte mit offenen Bearbeitungen. Er wird gegen `baseVersion` angewandt, und wenn der Beleg
-inzwischen geändert wurde, setzt der Editor ihn neu auf.
+- Belegänderungen laufen über den **Editor-Store** als **ein Rückgängig-Schritt** (Strg Z / „Rückgängig“ im Editor nimmt
+  genau diese Aktion zurück), danach wird wie gewohnt gespeichert (`PATCH` mit `version`). „Rückgängig“ im Chat macht
+  dasselbe, solange die Aktion der letzte Schritt im Editor ist – sonst der Hinweis „im Beleg mit Strg Z zurück“.
+- Neu angelegt (Kunde, Beleg, Kopie, Rechnung aus Angebot, Standort): Rückgängig **löscht** den Datensatz wieder – nur
+  solange er unverändert ist (Beleg: gleiche Version, nie ausgestellt; Kunde: unverändert und ohne Belege), sonst eine
+  Erklärung. Rechnung aus Angebot: das Angebot bekommt seinen alten Status zurück.
+- Kunden/Standorte ändern: Rückgängig setzt die vorherigen Werte zurück (wenn inzwischen nichts anderes geändert wurde).
+- Was der Benutzer rückgängig gemacht hat, geht mit der nächsten Anfrage als `activeView.notes` an das Modell.
 
-**Freigaben serverseitig absichern (Muster aus s4e):**
+**Ein Register für Parität:** `packages/shared/src/assistantActions.ts` enthält jede Aktion (zod-Schema, deutsche
+Beschreibung, `requiresConfirmation`) und `UI_CAPABILITIES` (jede Benutzeraktion der Oberfläche → Tools oder begründete
+Ausnahme). Der Agent baut daraus seine Tool-Definitionen, der Browser-Executor (`apps/app/src/features/assistant/
+actions.ts`) implementiert jede Aktion; Tests prüfen beides und dass jedes Editor-Kommando und jeder Mutations-Hook der
+UI einer Fähigkeit zugeordnet ist.
 
-- Vor `resumeStream` prüfen, ob der offene Lauf zu Thread und Benutzer gehört.
-- Die API prüft ohnehin jede Änderung.
-- Geld rechnet nie das Modell: Summen kommen aus `calculate_totals`, Preise aus `suggest_sales_price` (deterministisch,
-  mit Begründung „EK 10,00 € + 50 % Aufschlag“, nur für diese Position).
+**Kontext für Sprache:** Positionen spricht das Modell über die Nummern aus `activeView.editor` an (`ref: "2.3"`).
+Preise in Aktionen sind in **Euro** (gesprochen „zwölf fünfzig“ → 12.5); die App rechnet Cent, Summen, Rabatte und den
+Verkaufspreis aus Einkauf + Aufschlag (`suggestSalesPrice`) selbst und prüft jede Eingabe mit den zod-Schemas.
+Ungültige Eingaben (unbekannte Position, falsche Werte) gehen als `failed` an das Modell zurück, es korrigiert sich.
+
+**Absicherung:** Die API prüft jede Änderung mit den Rechten des Benutzers (wie in der Oberfläche; ausgestellte Belege
+nur Admins nach „Trotzdem bearbeiten“). Der Agent-Server bekommt nie ändernde MCP-Tools. Geld rechnet nie das Modell.
+Prompt-Injection: Tool-Daten sind Daten; jede Änderung ist sichtbar und rückgängig zu machen, Ausstellen/Löschen nur
+nach Bestätigung.
 
 ## 6. Sprache
 
@@ -332,12 +366,13 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
    - Port von `useTranscription` + `RecordingWaveform`, `/agent/transcribe` mit Adapter.
    - Anbieter-Test mit echten Aufnahmen.
    - Tauri-Mikrofonrechte (macOS/Windows), Tastenkürzel.
-3. **Aktionen**
-   - Freigabekarten für `create_document`/`duplicate_document`/`convert_offer_to_invoice`/`create_customer`.
-   - `propose_document_changes` mit gestrichelter Vorschau im Editor.
-   - Vorlagen (Kennzeichen „Vorlage“ an Angeboten), `search_positions` für Texte/Positionen aus alten Belegen.
-   - Stories 5–7 und 9.
-   - Kennzeichnung „vom Assistenten vorgeschlagen“ im Protokoll.
+3. **Aktionen – volle Parität (umgesetzt 03.12.2026)**
+   - Aktions-Register in `@hte/shared` (22 Aktionen, `ask_user`, 8 Ansichts-Tools), Executor im Browser, direkt mit
+     Rückgängig, Bestätigungskarte nur für Ausstellen/Löschen (§ 5). Editor-Kontext je Anfrage.
+   - Sprache: bei offener Rückfrage Leertaste halten (leeres Eingabefeld) oder Strg+Leertaste; „Automatisch senden“.
+   - Tests: Executor, Dialog im Panel, Parität, Mehrschritt-Dialog mit Mock-Modell; Eval mit 17 Dialog-Szenarien.
+   - Offen: Vorlagen (Kennzeichen „Vorlage“), Kennzeichnung „vom Assistenten“ im Protokoll der API, Datei-Upload per
+     Assistent, unaufgeforderte Vorschläge („fehlt vermutlich …“) als Geistzeilen im Editor.
 4. **Kataloge** (nach Schritt 6)
    - `search_articles`/`get_article` über den Datanorm-Import (pg_trgm).
    - `suggest_sales_price`: EK + Aufschlag je Lieferant/Warengruppe + Kundenkondition, zuletzt beim Kunden verrechneter
@@ -356,7 +391,7 @@ inzwischen geändert wurde, setzt der Editor ihn neu auf.
 | STT-Anbieter | **Voxtral** (Mistral). Dialekt-Aufnahmetest vor dem Livebetrieb. |
 | Push-to-Talk vs. Echtzeit | **Push-to-Talk**. Transkript vor dem Senden sichtbar, Auto-Senden optional. |
 | Sprachausgabe | **Nein** im MVP. |
-| Änderungen: Vorschlag oder direkt per MCP? | **Vorschlag im Editor** für offene Belege, Freigabekarte für neue Entwürfe. |
+| Änderungen: Vorschlag oder direkt? | **Entschieden 03.12.2026: direkt als Benutzer im Browser** (sichtbar hervorgehoben, Rückgängig); Bestätigungskarte nur für Ausstellen und Löschen von Bestehendem. Nie über MCP. |
 | Vorlagen | Kennzeichen `isTemplate` am Angebot (kleine Schema-Erweiterung) statt eigener Entität. |
 | Anrede | **du** (internes Werkzeug), in `instructions.md` änderbar. |
 | Aufbewahrung Chat-Verlauf | 90 Tage, dann automatisch löschen. |

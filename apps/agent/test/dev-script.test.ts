@@ -37,4 +37,18 @@ describe('dev mock model', () => {
       target: { page: 'documents', filter: { type: 'INVOICE', view: 'open-invoices', customerId: 'c-huber' } },
     })
   })
+
+  it('„Leg einen neuen Kunden Max Muster an“ → create_customer (client action), then the answer from its result', async () => {
+    const app = await createTestApp(api.url, scriptedModel(devScript))
+    const first = await readUiStream(await app.fetch(chatRequest({ threadId: 'd4', messages: [userMessage('Leg einen neuen Kunden Max Muster an')] })))
+    const call = first.toolCalls.find((c) => c.toolName === 'create_customer')
+    expect(call?.input).toEqual({ name: 'Max Muster' })
+    const continuation = {
+      id: first.messageId ?? 'a1',
+      role: 'assistant',
+      parts: [{ type: 'tool-create_customer', toolCallId: call!.toolCallId, state: 'output-available', input: call!.input, output: { status: 'executed', summary: 'ok', customerId: 'c1' } }],
+    }
+    const second = await readUiStream(await app.fetch(chatRequest({ threadId: 'd4', messages: [continuation] })))
+    expect(second.text).toBe('Kunde Max Muster ist angelegt.')
+  })
 })

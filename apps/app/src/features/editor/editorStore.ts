@@ -431,6 +431,9 @@ export function subscribeEditors(listener: () => void): () => void {
 
 export const getEditor = (id: string): EditorController | undefined => editors.get(id)
 
+/** The app's query client (set by `configureEditors`); the assistant's actions refresh lists with it. */
+export const editorQueryClient = (): QueryClient | null => queryClient
+
 /** Tab marker „ungespeichert“ of the tabs showing this editor. */
 function syncTabMarkers(editor: EditorController): void {
   const dirty = editor.pending

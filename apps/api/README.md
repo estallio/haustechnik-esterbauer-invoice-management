@@ -159,6 +159,10 @@ KEY=$(curl -s -X POST http://localhost:3000/api/auth/api-key/create -b cookies.t
 claude mcp add --transport http haustechnik http://localhost:3000/mcp --header "Authorization: Bearer $KEY"
 ```
 
+**In-App-Assistent (`apps/agent`)** nutzt `/mcp` nur zum **Lesen**. Änderungen führt er als Client-Aktionen im Browser aus –
+mit der Sitzung des Benutzers über die normalen REST-Endpunkte (gleiche Rechte wie die Oberfläche, sichtbar und rückgängig zu
+machen; Ausstellen/Löschen nach Bestätigung). Für externe Agents ändert sich dadurch nichts.
+
 **Regeln für Agents.** Siehe „Agent-Regeln“ oben: Entwürfe anlegen, nie ausgestellte Entwürfe ändern und löschen
 (`update_document` hat keine Felder für Nummer, Bestätigung oder andere Status); `issue_document` nur mit
 `agentsMayIssue`. Antworten enthalten die Prüfungen (`checks`, im Text als „Prüfungen:“). Fehler kommen als Tool-Fehler

@@ -240,7 +240,7 @@ function Overview({
             <div className="say py-2">Noch keine Belege.</div>
           )}
         </section>
-        <section aria-label="Stammdaten">
+        <section aria-label="Stammdaten" data-flash-key={`customer:${customer.id}`}>
           <MasterData customer={customer} editing={editing} setEditing={setEditing} />
         </section>
       </div>

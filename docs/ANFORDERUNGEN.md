@@ -83,6 +83,13 @@ Design-Entwürfe (privat, claude.ai):
   - Produkte in Katalogen suchen, Einkaufspreis beim Anbieter nennen, Verkaufspreis für die aktuelle Position vorschlagen
   - Rabatt auf den ganzen Beleg setzen
   - Entwürfe löschen
+- **Volle Parität im In-App-Assistenten (Entscheidung 03.12.2026):** Der Assistent kann alles, was die Oberfläche kann
+  (Kunden, Standorte, Belege, Positionen/Gruppen/Alternativen, Texte, Rabatte, Umwandeln, Ausstellen, Dateien,
+  Katalogsuche, Ansicht/Tabs). Er arbeitet **im Dialog und Schritt für Schritt**: fragt nach, wenn etwas fehlt
+  („Für welchen Kunden?“ → „Für einen neuen“), legt zuerst den Kunden an, zeigt das Ergebnis zur Bestätigung
+  („Passt das so?“), dann die Rechnung, und füllt sie danach gemeinsam mit dem Benutzer per Sprache/Text weiter.
+  Änderungen werden immer erst nach Bestätigung durch den Benutzer ausgeführt – dann **als der angemeldete Benutzer**
+  (gleiche Rechte wie in der Oberfläche). Externe Agents über MCP bleiben eingeschränkt (nur Entwürfe).
 - **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln
   und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern, Ausstellen nur wenn
   erlaubt).

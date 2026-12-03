@@ -1,5 +1,5 @@
 // Assistant tab of the context pane: chat with streaming, tool activity, questions and approval cards, suggestion chips,
-// composer. Changes only happen after the user confirmed them on a card (then as the signed-in user).
+// composer. Changes run directly as the signed-in user (highlighted, undoable); only issuing and deleting need a card.
 import { useChat } from '@ai-sdk/react'
 import { Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -76,7 +76,7 @@ export function AssistantPanel() {
             <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
             <div className="say leading-relaxed">
               Ich suche Belege, Kunden und Artikel, öffne Seiten und Tabs und lege mit dir Kunden, Angebote und Rechnungen an – Schritt für
-              Schritt. Jede Änderung zeige ich dir zuerst; ausgeführt wird sie erst, wenn du bestätigst.
+              Schritt. Änderungen siehst du sofort im Kunden oder Beleg und kannst sie rückgängig machen; nur Ausstellen und Löschen bestätigst du.
             </div>
           </>
         ) : (

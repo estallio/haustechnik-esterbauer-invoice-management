@@ -71,6 +71,13 @@
       "when": 1796396435612,
       "tag": "0009_assistant_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796416222248,
+      "tag": "0010_drop_app_settings",
+      "breakpoints": true
     }
   ]
 }

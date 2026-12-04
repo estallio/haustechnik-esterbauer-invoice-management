@@ -3,13 +3,13 @@ import { CompanySchema, DEFAULT_NUMBER_ASSIGNMENT, DEFAULT_NUMBER_RANGES, DOCUME
 import type { Company, NumberAssignment, NumberRangeType, NumberRanges } from '@hte/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { appSettings, companySettings, numberRanges } from '../db/schema/index.ts'
+import { companySettings, numberRanges } from '../db/schema/index.ts'
 import type { ServiceContext } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, parseOrThrow } from './errors.ts'
 import { requireAdmin } from './permissions.ts'
-import { AppSettingsUpdateSchema, NumberRangesUpdateSchema } from './schemas.ts'
-import type { AppSettings, AppSettingsUpdate, NumberRangesUpdate } from './schemas.ts'
+import { NumberRangesUpdateSchema } from './schemas.ts'
+import type { NumberRangesUpdate } from './schemas.ts'
 
 // ---------- Company ----------
 
@@ -103,26 +103,4 @@ export async function updateNumberRanges(ctx: ServiceContext, input: NumberRange
     }
   })
   return getNumberRanges(ctx)
-}
-
-// ---------- App settings ----------
-
-const DEFAULT_APP_SETTINGS: AppSettings = { agentsMayIssue: false }
-
-export async function getAppSettings(ctx: Pick<ServiceContext, 'db'>): Promise<AppSettings> {
-  const [row] = await ctx.db.select().from(appSettings).where(eq(appSettings.id, 1))
-  return row ? { agentsMayIssue: row.agentsMayIssue } : { ...DEFAULT_APP_SETTINGS }
-}
-
-/** Changes app settings (admins only), e.g. `agentsMayIssue`. */
-export async function updateAppSettings(ctx: ServiceContext, input: AppSettingsUpdate): Promise<AppSettings> {
-  requireAdmin(ctx, 'App-Einstellungen ändern')
-  const update = parseOrThrow(AppSettingsUpdateSchema, input, 'App-Einstellungen')
-  const next = { ...(await getAppSettings(ctx)), ...Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined)) }
-  const updatedAt = nowOf(ctx)
-  await ctx.db
-    .insert(appSettings)
-    .values({ id: 1, agentsMayIssue: next.agentsMayIssue, updatedAt })
-    .onConflictDoUpdate({ target: appSettings.id, set: { agentsMayIssue: next.agentsMayIssue, updatedAt } })
-  return next
 }

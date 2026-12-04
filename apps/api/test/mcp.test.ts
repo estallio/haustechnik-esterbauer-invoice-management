@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
-import { createSupplier, issueDocument, setDiscountGroups, startCatalogImport, updateAppSettings, updateCompanySettings } from '../src/services/index.ts'
+import { createSupplier, issueDocument, setDiscountGroups, startCatalogImport, updateCompanySettings } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
 import { TEST_PASSWORD, cookieHeader, createTestApp, json, signIn, TEST_ORIGIN } from './helpers.ts'
 
@@ -219,11 +219,7 @@ describe('tools', () => {
     expect(textOf(checked)).toContain('Ausstellen nicht möglich')
     const withUid = await call(client, 'update_document', { id: invoice.id, version: 1, customer: { ...invoice.customer, uid: 'ATU12345678' } })
     expect(withUid.structuredContent!.checks).toEqual([])
-    // Agents may not issue unless an admin allows it.
-    const notAllowed = await call(client, 'issue_document', { id: invoice.id, version: 2 })
-    expect(notAllowed.isError).toBe(true)
-    expect(textOf(notAllowed)).toMatch(/forbidden.*agentsMayIssue/)
-    await updateAppSettings(t.ctx, { agentsMayIssue: true })
+    // Agents may issue (number, frozen PDF) like people.
     const exported = await call(client, 'issue_document', { id: invoice.id, version: 2 })
     expect(exported.isError).toBeFalsy()
     expect(exported.structuredContent!.document).toMatchObject({ number: '2027-001', status: 'SENT', statusLabel: 'Wartet auf Zahlung', version: 4 })
@@ -282,7 +278,6 @@ describe('tools', () => {
     })
     expect(totals.structuredContent!.totals).toEqual({ positionsSumCents: 11_700, discountCents: 585, netCents: 11_115, vatCents: 2_223, grossCents: 13_338 })
     expect((await call(client, 'search_documents', {})).structuredContent!.total).toBe(before)
-    await updateAppSettings(t.ctx, { agentsMayIssue: false })
     await client.close()
   })
 

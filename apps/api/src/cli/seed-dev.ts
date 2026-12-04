@@ -28,7 +28,6 @@ import {
   issueDocument,
   setDiscountGroups,
   startCatalogImport,
-  updateAppSettings,
   updateCompanySettings,
   updateDocument,
   uploadFile,
@@ -155,7 +154,6 @@ try {
     const at = (date: string): ServiceContext => ({ ...ctx, now: () => new Date(`${date}T09:00:00+01:00`) })
 
     await updateCompanySettings(ctx, readJson('company.example.json'))
-    await updateAppSettings(ctx, { agentsMayIssue: false })
 
     // Customers and sites
     const berger = await createCustomer(ctx, {

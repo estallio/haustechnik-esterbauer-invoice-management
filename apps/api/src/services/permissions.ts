@@ -1,7 +1,7 @@
 // Permissions: roles (`admin` / `user`) and the agent restrictions. Agents (MCP tools and REST requests with an API
 // key) may only work on drafts: create drafts (status DRAFT, numbers by the system), edit and delete documents that are
-// DRAFT and were never issued (no number changes, status only DRAFT), attach files, and issue only if
-// `agentsMayIssue` is enabled. Everything else (status changes, issued documents, deleting customers/files, settings,
+// DRAFT and were never issued (no number changes, status only DRAFT), attach files, and issue (assigns the number,
+// freezes the PDF). Everything else (status changes, issued documents, deleting customers/files, settings,
 // import, …) is done by people.
 import type { ServiceContext } from './context.ts'
 import { actorOf } from './context.ts'

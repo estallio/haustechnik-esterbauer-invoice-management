@@ -310,14 +310,6 @@ export const ConvertResultSchema = z.object({
   checks: z.array(DocumentCheckSchema),
 }).meta({ id: 'ConvertResult' })
 
-export const AppSettingsSchema = z.object({
-  /** Agents (MCP, API keys) may issue documents, i.e. assign invoice numbers and freeze the PDF. Default: false. */
-  agentsMayIssue: z.boolean(),
-}).meta({ id: 'AppSettings' })
-export type AppSettings = z.infer<typeof AppSettingsSchema>
-export const AppSettingsUpdateSchema = AppSettingsSchema.partial().meta({ id: 'AppSettingsUpdate' })
-export type AppSettingsUpdate = z.input<typeof AppSettingsUpdateSchema>
-
 // ---------- Customers ----------
 
 const optionalText = z.string().trim().nullable().optional()

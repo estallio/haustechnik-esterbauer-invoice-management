@@ -159,7 +159,7 @@ const issueRoute = createRoute({
     'Ausstellungsdatum (Hinweis `DATE_SET_TO_ISSUE_DATE`); Status `DRAFT` → `SENT`. Das PDF wird als Datei (`kind: issued_pdf`) ' +
     'gespeichert (`file`, Download `GET …/pdf`) und bleibt unverändert; erneutes Ausstellen speichert ein weiteres PDF. Schlägt die ' +
     'PDF-Erstellung fehl (Zeitlimit 20 s), wird nichts geändert (keine Nummer verbraucht). 503 `busy`, wenn der PDF-Dienst ' +
-    'ausgelastet ist. Agents nur mit `agentsMayIssue`. Für eine Vorschau ohne Ausstellen: `GET …/preview.pdf`.',
+    'ausgelastet ist. Für eine Vorschau ohne Ausstellen: `GET …/preview.pdf`.',
   request: { params: IdParamSchema, body: jsonBody(IssueInputSchema, false) },
   responses: { 200: jsonContent(IssueResultSchema, 'Ausgestellt, mit fixiertem PDF'), ...errorResponses(404, 409, 422, 502, 503) },
 })

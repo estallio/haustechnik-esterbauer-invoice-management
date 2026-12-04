@@ -122,7 +122,7 @@ Der Installateur kann ihm schreiben oder ihn **ansprechen**:
 | **Panel** (`apps/web/src/assistant/`) | Eigene shadcn-Komponenten auf `useChat` (`@ai-sdk/react`, `DefaultChatTransport` → `/agent/chat`). Thread, Composer (Port aus s4e), Tool-Karten (Ergebnis-Tabellen, Freigaben, Vorschläge), Vorschlags-Chips je Ansicht. Panel öffnen mit Strg+J, Push-to-Talk mit gehaltenem Strg+M. Hinweis „KI-Assistent“ (AI Act Art. 50). |
 | **Transkription** | `useTranscription` → `POST /agent/transcribe` → STT-Adapter (Mistral Voxtral) → `{ text }`. Audio nur im Speicher, max. 2 min / 25 MB, kein Logging des Inhalts. Fachvokabular als Prompt/Keywords, soweit der Anbieter das kann (Pressfitting, Vorlauf, Geberit, Viega …). |
 | **Agent-Server** (`apps/agent`, neuer Container) | Hono + `@mastra/core` 1.86 + `@mastra/ai-sdk` (`handleChatStream`, AI SDK v7) + `@mastra/memory`/`@mastra/pg`. Prüft die Session per `GET /api/me`, setzt `RequestContext` (Benutzer, Rolle, `activeView`). |
-| **Server-Tools = MCP** | `MCPClient` (`@mastra/mcp`) auf `http://api:3000/mcp`. Eigenes `fetch` leitet das Session-Token des Benutzers weiter. Pro Request `listToolsets()`, weil `/mcp` jede Anfrage authentifiziert. Tool-Allowlist im Agent: kein `issue_document` (solange `agentsMayIssue` aus ist), kein `get_issued_pdf`/`preview_document_pdf` als Base64 in den Kontext (sprengt ihn) – PDFs nur als Link/Datei-ID. |
+| **Server-Tools = MCP** | `MCPClient` (`@mastra/mcp`) auf `http://api:3000/mcp`. Eigenes `fetch` leitet das Session-Token des Benutzers weiter. Pro Request `listToolsets()`, weil `/mcp` jede Anfrage authentifiziert. Tool-Allowlist im Agent: kein `issue_document` als Server-Tool (Ausstellen läuft als Aktion mit Bestätigungskarte), kein `get_issued_pdf`/`preview_document_pdf` als Base64 in den Kontext (sprengt ihn) – PDFs nur als Link/Datei-ID. |
 | **Client-Tools** (Ansicht, `ask_user`, **Aktionen**) | Im Agent nur als Schema ohne `execute` definiert, alle aus einem Register in `@hte/shared` (`UI_TOOLS`, `ASK_USER_TOOL`, `ASSISTANT_ACTIONS`). Der Lauf endet mit `input-available`, der Browser führt sie in `onToolCall` aus (Aktionen über den normalen API-Client bzw. den Editor-Store, als der angemeldete Benutzer), gibt das Ergebnis mit `addToolOutput` zurück, `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` setzt fort. |
 | **Neue Services + MCP-Tools in `apps/api`** | Erweiterungspunkt `src/mcp/tools/index.ts`: `find_number_gaps`, `get_customer_overview`, `search_positions` (Positionen/Texte aus alten Belegen), später `search_articles`, `get_article`, `suggest_sales_price`. Damit können auch Claude Desktop/Code sie nutzen. |
 
@@ -364,7 +364,7 @@ nach Bestätigung.
   - UI-Tools nur mit typisierten Zielen.
   - Jede Änderung mit Bestätigung.
   - API-seitige Agent-Regeln.
-  - Kein Ausstellen durch Agents (nur wenn `agentsMayIssue` aktiviert wird).
+  - Ausstellen durch externe Agents (MCP, API-Schlüssel) ist erlaubt (Einstellung `agentsMayIssue` entfernt, 04.12.2026); der Assistent in der App stellt nur nach Bestätigungskarte aus.
   - Tool-Ergebnisse im Prompt als Daten kennzeichnen.
 - **Kosten**, Annahme ein Installateur:
   - 30 Anfragen/Tag × 22 Tage ≈ 660 Anfragen/Monat mit je ~3 Modellaufrufen (≈ 12k Input, davon ~2/3 aus dem Cache,

@@ -5,10 +5,9 @@ import { Building2, Hash, Search, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
-import { useAppSettings, useCompanySettings, useMe, useNumberRanges, useSettingsMutations } from '@/api/queries'
+import { useCompanySettings, useMe, useNumberRanges, useSettingsMutations } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
@@ -63,7 +62,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             )}
             {section === 'company' && <CompanySection readOnly={!isAdmin} />}
             {section === 'numbers' && <NumberRangesSection readOnly={!isAdmin} />}
-            {section === 'app' && <AppSection readOnly={!isAdmin} />}
+            {section === 'app' && <AppSection />}
           </div>
         </div>
         <div className="say flex flex-none items-center gap-2.5 border-t border-line px-7 py-2.5">
@@ -250,35 +249,15 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
   )
 }
 
-function AppSection({ readOnly }: { readOnly: boolean }) {
-  const settings = useAppSettings()
-  const { app: save } = useSettingsMutations()
+function AppSection() {
   return (
     <>
       <h1 className="h m-0 text-[21px]">API &amp; KI-Agenten</h1>
-      <section className="sx" aria-label="App-Einstellungen">
+      <section className="sx" aria-label="KI-Agenten">
         <h2>KI-Agenten</h2>
-        <div className="flex items-center gap-3">
-          <label className="min-w-0 flex-1" htmlFor="agents-may-issue">
-            Agents dürfen Rechnungen ausstellen
-            <div className="say">
-              Ausstellen vergibt die Rechnungsnummer und fixiert das PDF. Standard: aus – Agents legen nur Entwürfe an.
-            </div>
-          </label>
-          <Switch
-            id="agents-may-issue"
-            checked={settings.data?.agentsMayIssue ?? false}
-            disabled={readOnly || !settings.data || save.isPending}
-            onCheckedChange={(checked) =>
-              save.mutate(
-                { agentsMayIssue: checked },
-                {
-                  onSuccess: (s) =>
-                    toast.success(s.agentsMayIssue ? 'Agents dürfen jetzt ausstellen' : 'Agents dürfen nicht mehr ausstellen'),
-                },
-              )
-            }
-          />
+        <div className="say">
+          Agents (MCP, API-Schlüssel) dürfen Belege anlegen, Entwürfe bearbeiten und ausstellen. Status ändern, ausgestellte Belege
+          ändern, Einstellungen und Import bleiben Menschen vorbehalten.
         </div>
         <div className="say">API-Schlüssel für Agents (MCP) werden derzeit über die API angelegt (siehe apps/api/README.md).</div>
       </section>

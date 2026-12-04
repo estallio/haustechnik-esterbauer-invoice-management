@@ -28,7 +28,7 @@ import { callPdfService, limiterOf } from './pdf.ts'
 import type { RenderedPdf } from './pdf.ts'
 import { IssueInputSchema } from './schemas.ts'
 import type { DocumentResult, FileInfo, IssueInput, StoredDocument } from './schemas.ts'
-import { getAppSettings, requireCompanySettings } from './settings.ts'
+import { requireCompanySettings } from './settings.ts'
 
 export interface IssueResult extends DocumentResult {
   /** The frozen PDF (file of kind `issued_pdf`). */
@@ -64,9 +64,6 @@ interface Prepared {
 /** Issues a document (Rechnung ausstellen): final PDF frozen as file, number assigned if none. */
 export async function issueDocument(ctx: ServiceContext, id: string, input: IssueInput = {}): Promise<IssueResult> {
   const data = parseOrThrow(IssueInputSchema, input, 'Ausstellen')
-  if (isAgent(ctx) && !(await getAppSettings(ctx)).agentsMayIssue) {
-    throw forbidden('Agents dürfen Belege nicht ausstellen (Einstellung „agentsMayIssue“ ist aus). Bitte in der App ausstellen.')
-  }
   return serialized(id, () => limiterOf(ctx).run(() => runIssue(ctx, id, data.version)))
 }
 

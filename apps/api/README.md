@@ -90,8 +90,8 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   Umbenennung heißen `export`.
 - **Agent-Regeln** (MCP-Tools immer, REST mit API-Schlüssel): nur Entwürfe anlegen (Status `DRAFT`, Nummern vom System);
   nur **nie ausgestellte Entwürfe** ändern und löschen; keine Nummern, Status nur `DRAFT`; Dateien anhängen, aber nicht
-  umbenennen/löschen; keine Kunden/Standorte löschen, keine Einstellungen, kein Import; ausstellen nur, wenn ein
-  Administrator `agentsMayIssue` aktiviert (`PUT /api/settings/app`). Geprüft in derselben Transaktion wie die Änderung.
+  umbenennen/löschen; keine Kunden/Standorte löschen, keine Einstellungen, kein Import; **ausstellen
+  dürfen sie** (Nummer, fixiertes PDF, Status `SENT`). Geprüft in derselben Transaktion wie die Änderung.
   Verstöße: 403 `forbidden` bzw. MCP-Tool-Fehler.
 - **Eingaben**: Request-Body höchstens 1 MB (Import 50 MB; Datei-Uploads `FILE_MAX_MB` + Rand; `/mcp` passend zu
   `AGENT_FILE_MAX_MB` in Base64; sonst 413). Menge ±1.000.000, Einzelpreis ±10 Mio. €, Rabatt ±999,99 %, Belegsumme
@@ -129,7 +129,7 @@ Bearer-Token.
 | Kunden        | `GET/POST /api/customers`, `GET/PATCH/DELETE /api/customers/{id}`, `GET …/overview`, `GET/POST …/sites`, `PATCH/DELETE …/sites/{siteId}` |
 | Dateien       | `GET/POST /api/documents/{id}/files`, `GET/POST /api/customers/{id}/files` (Upload `multipart/form-data`, Feld `file`, optional `filename`), `GET/PATCH/DELETE /api/files/{fileId}`, `GET /api/files/{fileId}/content` |
 | Auswertungen  | `GET /api/number-gaps?type=&year=`, `GET /api/items/search?q=&kinds=&documentType=&customerId=&limit=` |
-| Einstellungen | `GET/PUT /api/settings/company`, `GET/PUT /api/settings/number-ranges`, `GET/PUT /api/settings/app` |
+| Einstellungen | `GET/PUT /api/settings/company`, `GET/PUT /api/settings/number-ranges` |
 | Import        | `POST /api/import/legacy`                                                                       |
 | Assistent     | `GET /api/assistant/chats?limit=&offset=`, `GET/PUT/DELETE /api/assistant/chats/{id}` (nur Session, siehe unten) |
 
@@ -188,8 +188,8 @@ mit der Sitzung des Benutzers über die normalen REST-Endpunkte (gleiche Rechte 
 machen; Ausstellen/Löschen nach Bestätigung). Für externe Agents ändert sich dadurch nichts.
 
 **Regeln für Agents.** Siehe „Agent-Regeln“ oben: Entwürfe anlegen, nie ausgestellte Entwürfe ändern und löschen
-(`update_document` hat keine Felder für Nummer, Bestätigung oder andere Status); `issue_document` nur mit
-`agentsMayIssue`. Antworten enthalten die Prüfungen (`checks`, im Text als „Prüfungen:“). Fehler kommen als Tool-Fehler
+(`update_document` hat keine Felder für Nummer, Bestätigung oder andere Status); `issue_document` stellt aus.
+Antworten enthalten die Prüfungen (`checks`, im Text als „Prüfungen:“). Fehler kommen als Tool-Fehler
 mit deutscher Meldung (bei blockiertem Ausstellen inkl. der Prüfungen). PDFs und Dateien kommen als eingebettete
 Ressource (Base64).
 
@@ -203,7 +203,7 @@ Ressource (Base64).
 | `delete_document`          | Nie ausgestellten Entwurf endgültig löschen                                |
 | `convert_offer_to_invoice` | Angebot → Rechnungsentwurf, Alternativen je Position wählen                |
 | `check_document`           | Prüfungen eines Belegs, `issuable`                                         |
-| `issue_document`           | Ausstellen: endgültiges PDF fixieren, Nummer, Status (nur mit `agentsMayIssue`) |
+| `issue_document`           | Ausstellen: endgültiges PDF fixieren, Nummer, Status |
 | `preview_document_pdf`     | PDF-Vorschau des aktuellen Stands (jeder Beleg; stellt nicht aus)           |
 | `get_issued_pdf`           | Beim Ausstellen fixiertes PDF                                              |
 | `calculate_totals`         | Summen-Vorschau für Positionen, ohne zu speichern                          |

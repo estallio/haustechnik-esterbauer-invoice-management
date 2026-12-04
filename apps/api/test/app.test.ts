@@ -133,7 +133,6 @@ describe('roles', () => {
       for (const [method, path, body] of [
         ['PUT', '/api/settings/company', company],
         ['PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{SEQ}' } }],
-        ['PUT', '/api/settings/app', { agentsMayIssue: true }],
         ['POST', '/api/import/legacy', { dump: [], dryRun: true }],
       ] as const) {
         const res = await user(method, path, body)
@@ -141,8 +140,6 @@ describe('roles', () => {
         expect(await res.json()).toMatchObject({ error: 'forbidden', message: expect.stringContaining('Administratoren') })
       }
       expect((await admin('PUT', '/api/settings/number-ranges', { INVOICE: { pattern: 'R-{SEQ}' } })).status).toBe(200)
-      expect(await (await admin('PUT', '/api/settings/app', { agentsMayIssue: true })).json()).toEqual({ agentsMayIssue: true })
-      expect(await (await user('GET', '/api/settings/app')).json()).toEqual({ agentsMayIssue: true })
       expect((await admin('POST', '/api/import/legacy', { dump: [], dryRun: true })).status).toBe(200)
     } finally {
       await t2.close()
@@ -201,9 +198,7 @@ describe('API keys (agents)', () => {
         ['PATCH', `/api/documents/${document.id}`, { version: 1, status: 'SENT' }],
         ['PATCH', `/api/documents/${sent.document.id}`, { version: 1, subject: 'x' }],
         ['DELETE', `/api/documents/${sent.document.id}`],
-        ['POST', `/api/documents/${document.id}/issue`, {}],
         ['PUT', '/api/settings/company', company],
-        ['PUT', '/api/settings/app', { agentsMayIssue: true }],
         ['POST', '/api/import/legacy', { dump: [], dryRun: true }],
       ]
       for (const [method, path, body] of denied) {

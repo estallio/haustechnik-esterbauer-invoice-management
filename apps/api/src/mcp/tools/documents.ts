@@ -1,5 +1,5 @@
 // Tools for offers and invoices. MCP tools always act as agent (see `services/permissions.ts`): create drafts, edit and
-// delete only drafts that were never issued (no number changes, status only DRAFT), issue only if `agentsMayIssue`.
+// delete only drafts that were never issued (no number changes, status only DRAFT), issue.
 // The services enforce this inside their transactions; the tool schemas just don't offer the rest.
 import { DocumentTypeSchema, formatMoney } from '@hte/shared'
 import { z } from 'zod'
@@ -241,8 +241,7 @@ export const documentTools: ToolModule = (server, ctx) => {
         'dem Nummernkreis (falls noch keine gesetzt ist – bei Rechnungen der Normalfall) und setzt den Status von DRAFT auf SENT ' +
         '(„Beim Kunden“ bzw. „Wartet auf Zahlung“). Das PDF kommt als eingebettete Ressource (Base64). Prüfungen mit Schweregrad error ' +
         'verhindern das Ausstellen (Tool-Fehler mit der Liste). Nur aufrufen, wenn der Benutzer den Beleg wirklich ausstellen will – die ' +
-        'Rechnungsnummer ist danach dauerhaft vergeben. Zum Ansehen ohne Ausstellen: preview_document_pdf. ' +
-        'Für Agents nur erlaubt, wenn ein Administrator „agentsMayIssue“ aktiviert hat (sonst Fehler `forbidden`).',
+        'Rechnungsnummer ist danach dauerhaft vergeben. Zum Ansehen ohne Ausstellen: preview_document_pdf.',
       input: IssueInputSchema.extend({ id: idField }),
       output: DocumentResultSchema.extend({ file: FileInfoSchema }),
     },

@@ -4,7 +4,6 @@ import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, api } from './client'
 import type {
-  AppSettings,
   Article,
   ArticleSearchResult,
   Company,
@@ -64,7 +63,6 @@ export const qk = {
   settings: {
     company: ['settings', 'company'] as const,
     numberRanges: ['settings', 'number-ranges'] as const,
-    app: ['settings', 'app'] as const,
   },
   catalog: {
     suppliers: ['catalog', 'suppliers'] as const,
@@ -354,9 +352,6 @@ export const useNumberRanges = () =>
     queryFn: ({ signal }) => api.get<NumberRanges>('/api/settings/number-ranges', undefined, signal),
   })
 
-export const useAppSettings = () =>
-  useQuery({ queryKey: qk.settings.app, queryFn: ({ signal }) => api.get<AppSettings>('/api/settings/app', undefined, signal) })
-
 export function useSettingsMutations() {
   const client = useQueryClient()
   return {
@@ -367,10 +362,6 @@ export function useSettingsMutations() {
     numberRanges: useMutation({
       mutationFn: (input: NumberRangesUpdate) => api.put<NumberRanges>('/api/settings/number-ranges', input),
       onSuccess: (data) => client.setQueryData(qk.settings.numberRanges, data),
-    }),
-    app: useMutation({
-      mutationFn: (input: Partial<AppSettings>) => api.put<AppSettings>('/api/settings/app', input),
-      onSuccess: (data) => client.setQueryData(qk.settings.app, data),
     }),
   }
 }

@@ -220,18 +220,6 @@ export const auditLog = pgTable(
   (t) => [index('audit_log_document_id_idx').on(t.documentId), index('audit_log_at_idx').on(t.at)],
 )
 
-/** Singleton row (id = 1) with app settings (missing row = defaults). */
-export const appSettings = pgTable(
-  'app_settings',
-  {
-    id: integer('id').primaryKey().default(1),
-    /** Agents (MCP, API keys) may issue documents (assign numbers, freeze the PDF). Default: false. */
-    agentsMayIssue: boolean('agents_may_issue').notNull().default(false),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [check('app_settings_singleton', sql`${t.id} = 1`)],
-)
-
 /**
  * Number range per type (`OFFER`, `INVOICE`, `CUSTOMER`); missing rows/values fall back to `DEFAULT_NUMBER_RANGES`
  * from `@hte/shared`.

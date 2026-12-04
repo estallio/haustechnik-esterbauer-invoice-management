@@ -1,7 +1,6 @@
 // Response/input types of the REST API, taken from the API's own zod schemas (type-only, erased at build time) so the
 // frontend never drifts from the server. Domain types and calculations come from @hte/shared.
 export type {
-  AppSettings,
   Customer,
   CustomerInput,
   CustomerOverview,

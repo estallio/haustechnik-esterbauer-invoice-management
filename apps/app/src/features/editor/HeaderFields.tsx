@@ -14,7 +14,8 @@ import { useDebounced } from '@/lib/useDebounced'
 import { worst } from './checks'
 import { useEditorView } from './context'
 import { useEditorState } from './editorStore'
-import { Field, ParsedField, dateField, optionalDateField, servicePeriodField } from './fields'
+import { CalendarField, dateCalendar, optionalDateCalendar, servicePeriodCalendar } from './CalendarField'
+import { Field, dateField, optionalDateField, servicePeriodField } from './fields'
 import { fieldId } from './live'
 import type { Draft } from './model'
 import { Choice } from '@/components/ui/choice'
@@ -55,7 +56,9 @@ export function HeaderFields({ readOnly }: { readOnly: boolean }) {
           />
         </Field>
         <Field label={isOffer ? 'Datum' : 'Rechnungsdatum'} htmlFor={fieldId(docId, 'date')}>
-          <ParsedField
+          <CalendarField
+            calendar={dateCalendar}
+            aria-label={isOffer ? 'Datum' : 'Rechnungsdatum'}
             id={fieldId(docId, 'date')}
             className={cn('inp', state('date').className)}
             disabled={readOnly}
@@ -66,7 +69,9 @@ export function HeaderFields({ readOnly }: { readOnly: boolean }) {
         </Field>
         {isOffer && (
           <Field label="Gültig bis" htmlFor={fieldId(docId, 'validUntil')}>
-            <ParsedField
+            <CalendarField
+              calendar={optionalDateCalendar}
+              aria-label="Gültig bis"
               id={fieldId(docId, 'validUntil')}
               className="inp"
               placeholder="TT.MM.JJJJ"
@@ -78,7 +83,9 @@ export function HeaderFields({ readOnly }: { readOnly: boolean }) {
           </Field>
         )}
         <Field label="Leistungszeitraum" htmlFor={fieldId(docId, 'servicePeriod')}>
-          <ParsedField
+          <CalendarField
+            calendar={servicePeriodCalendar}
+            aria-label="Leistungszeitraum"
             id={fieldId(docId, 'servicePeriod')}
             {...state('servicePeriod')}
             className={cn('inp', state('servicePeriod').className)}

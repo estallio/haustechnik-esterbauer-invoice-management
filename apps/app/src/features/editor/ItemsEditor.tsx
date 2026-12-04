@@ -713,9 +713,12 @@ function AlternativeRow({
             readOnly={readOnly}
             index={index}
             total={
+              // the alternative's own total, below it the difference to the position it replaces
               <span className="inline-block font-semibold leading-5">
-                {formatMoney(differenceCents, { sign: true })}
-                <span className="was">Zeile {formatMoney(lineTotalCents)}</span>
+                {formatMoney(lineTotalCents)}
+                <span className="was" title="Unterschied zur Position">
+                  {formatMoney(differenceCents, { sign: true })}
+                </span>
               </span>
             }
           />

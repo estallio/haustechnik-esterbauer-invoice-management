@@ -90,7 +90,10 @@ describe('ItemsEditor', () => {
     ).toEqual(['Wand-WC', 'Montage'])
     expect(table).toHaveTextContent('Alternative A zu Position 1.1')
     expect(table).toHaveTextContent(`statt ${money(84_000)}`)
-    expect(table).toHaveTextContent(money(totals.positions[0]!.alternatives[0]!.differenceCents, { sign: true }))
+    // alternative: its own total first, the difference to the position below it (no „Zeile“ label)
+    const alternative = totals.positions[0]!.alternatives[0]!
+    expect(table).toHaveTextContent(`${money(alternative.lineTotalCents)}${money(alternative.differenceCents, { sign: true })}`)
+    expect(table).not.toHaveTextContent(/Zeile \d/)
     expect(table).toHaveTextContent(`Summe Bad ${money(totals.groups[0]!.subtotalCents)}`)
     expect(screen.getByTestId('gross-total')).toHaveTextContent(money(totals.grossCents))
     expect(screen.getByRole('button', { name: 'Rabatt auf den Beleg' })).toHaveTextContent(money(-totals.documentDiscountCents))

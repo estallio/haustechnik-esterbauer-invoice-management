@@ -188,12 +188,15 @@ export async function createApp(deps: AppDeps = {}) {
       return c.json({ error: 'upstream', message: 'Die Werkzeuge des Assistenten sind gerade nicht erreichbar.' }, 502)
     }
     const model = body.data.variant === 'mini' ? config.openaiRealtimeMiniModel : config.openaiRealtimeModel
+    const prompt = transcriptionPrompt(names)
     const secret = await createClientSecret(
       config,
-      { model, instructions: realtimeInstructions(body.data.activeView, user.name), tools: [...serverTools, ...clientRealtimeTools()], transcriptionPrompt: transcriptionPrompt(names) },
+      { model, instructions: realtimeInstructions(body.data.activeView, user.name), tools: [...serverTools, ...clientRealtimeTools()], transcriptionPrompt: prompt },
       deps.openaiFetch,
     )
-    return c.json({ clientSecret: secret.value, expiresAt: secret.expiresAt, model, callsUrl: `${config.openaiBaseUrl}/realtime/calls` })
+    // The browser adds the assistant's last words to the hint after each answer (short replies like „das neueste“).
+    const transcription = { model: config.openaiTranscribeModel, prompt }
+    return c.json({ clientSecret: secret.value, expiresAt: secret.expiresAt, model, callsUrl: `${config.openaiBaseUrl}/realtime/calls`, transcription })
   })
 
   // A read-only server tool the OpenAI model called (allowlist, as the user).

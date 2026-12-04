@@ -86,7 +86,7 @@ Der Server
   der angemeldete Benutzer aus; alles andere 422.
 Ansichts-Werkzeuge und Aktionen laufen wie im Text-Chat im Browser (gleiches Rückgängig, gleiche Bestätigungskarten);
 `ask_user` fehlt – gefragt wird mündlich. Das Modell versteht das Audio selbst; der Text des Gesagten im Chat kommt von einer
-parallelen Transkription (`OPENAI_TRANSCRIBE_MODEL`) mit Hinweis auf Gewerk, Marken und die Kundennamen der Firma. Ohne Key: 404, die Auswahl erscheint nicht.
+parallelen Transkription (`OPENAI_TRANSCRIBE_MODEL`) mit Hinweis auf Gewerk, Marken und die Kundennamen der Firma; nach jeder Antwort hängt der Browser die letzten Worte des Assistenten an (`session.update`), damit kurze Antworten wie „das neueste“ nicht zu einem Kundennamen werden. Ohne Key: 404, die Auswahl erscheint nicht.
 
 ## Aufbau
 

@@ -17,6 +17,19 @@ export type OpenAIVariant = 'full' | 'mini'
 export const OPENAI_IDLE_MS = 45_000
 
 type ServerEvent = { type: string; [key: string]: unknown }
+
+const CONTEXT_CHARS = 300
+/**
+ * Hint for the visible transcript of the next reply: the fixed hint (trade, brands, customers) plus what the assistant
+ * just said, as the text the reply follows. Without it a two-word answer („das neueste“) is matched to the nearest word
+ * of the hint („Bäckerei“); the realtime model itself hears the audio and is not affected.
+ */
+export function transcriptionContext(base: string, assistantSaid: string): string {
+  const said = assistantSaid.replace(/\s+/g, ' ').trim()
+  if (!said) return base
+  const tail = said.length > CONTEXT_CHARS ? `…${said.slice(-CONTEXT_CHARS)}` : said
+  return `${base}\n\nAssistent: „${tail}“\nInstallateur:`
+}
 type Part = UIMessage['parts'][number]
 
 const levelOf = (analyser: AnalyserNode, buffer: Uint8Array<ArrayBuffer>) => {
@@ -105,7 +118,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
         credentials: 'include',
         body: JSON.stringify({ activeView: buildActiveView(), variant }),
       })
-      const session = (await sessionResponse.json().catch(() => null)) as { clientSecret?: string; callsUrl?: string; message?: string } | null
+      const session = (await sessionResponse.json().catch(() => null)) as { clientSecret?: string; callsUrl?: string; message?: string; transcription?: { model: string; prompt: string } } | null
       if (!sessionResponse.ok || !session?.clientSecret || !session.callsUrl) return fail(session?.message ?? 'OpenAI ist gerade nicht erreichbar.')
       try {
         mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
@@ -157,6 +170,15 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           return { ...m, parts }
         })
       const userText: Record<string, string> = {}
+      /** Per response: the output item its text came from last (a new item = a new sentence, needs a space). */
+      const textItem: Record<string, string> = {}
+      /** The visible transcript of the next reply gets the assistant's last words as context. */
+      const updateTranscriptionHint = (assistantSaid: string) => {
+        const t = session.transcription
+        if (!t) return
+        const transcription = { model: t.model, language: 'de', prompt: transcriptionContext(t.prompt, assistantSaid) }
+        send({ type: 'session.update', session: { type: 'realtime', audio: { input: { transcription } } } })
+      }
       let lastView = ''
       let lastSpeech = Date.now()
       let responding = false
@@ -252,17 +274,26 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           }
           case 'response.output_audio_transcript.delta': {
             const id = String(event.response_id)
+            const item = String(event.item_id ?? '')
             const delta = String(event.delta ?? '')
+            const newItem = textItem[id] !== undefined && textItem[id] !== item
+            textItem[id] = item
             patchPart(
               id,
               (p) => p.type === 'text',
-              (p) => ({ type: 'text', text: ((p as { text?: string } | undefined)?.text ?? '') + delta, state: 'streaming' }) as Part,
+              (p) => {
+                const before = (p as { text?: string } | undefined)?.text ?? ''
+                // a second spoken part of the same answer („…Brenner.“ + „Von Maria…“) starts a new sentence
+                const gap = newItem && before && !/\s$/.test(before) && !/^\s/.test(delta) ? ' ' : ''
+                return { type: 'text', text: before + gap + delta, state: 'streaming' } as Part
+              },
             )
             break
           }
           case 'response.output_audio_transcript.done': {
             const id = String(event.response_id)
             patchPart(id, (p) => p.type === 'text', (p) => ({ ...(p as object), type: 'text', state: 'done' }) as Part)
+            updateTranscriptionHint(String(event.transcript ?? ''))
             break
           }
           case 'response.function_call_arguments.done':

@@ -34,7 +34,9 @@ describe('OpenAI Realtime setup', () => {
     expect((await app.fetch(post('/agent/realtime/openai/session', {}, {}))).status).toBe(401)
     const response = await app.fetch(post('/agent/realtime/openai/session', { variant: 'mini' }))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ clientSecret: 'ek_test', expiresAt: 123, model: 'gpt-realtime-mini-test', callsUrl: 'http://openai.invalid/v1/realtime/calls' })
+    expect(await response.json()).toEqual({ clientSecret: 'ek_test', expiresAt: 123, model: 'gpt-realtime-mini-test', callsUrl: 'http://openai.invalid/v1/realtime/calls',
+      transcription: { model: 'gpt-4o-transcribe-test', prompt: expect.stringContaining('Geberit') },
+    })
     const [url, init] = openaiFetch.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('http://openai.invalid/v1/realtime/client_secrets')
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer sk-test')

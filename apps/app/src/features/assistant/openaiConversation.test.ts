@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import { transcriptionContext } from './openaiConversation'
+
+describe('transcriptionContext', () => {
+  const base = 'Installateur spricht mit seiner Rechnungs-App. Kunden: Maria Brenner, Bäckerei Huber GmbH.'
+
+  it('ends with the assistant’s last words, so a short reply is heard as the answer to them', () => {
+    const prompt = transcriptionContext(base, 'Welches soll ich öffnen,\n das neuere oder das vom 4.?')
+    expect(prompt.startsWith(base)).toBe(true)
+    expect(prompt.endsWith('Assistent: „Welches soll ich öffnen, das neuere oder das vom 4.?“\nInstallateur:')).toBe(true)
+  })
+
+  it('keeps only the end of a long answer and leaves the hint alone without one', () => {
+    const long = `${'Blabla '.repeat(100)}Soll ich das so übernehmen?`
+    const prompt = transcriptionContext(base, long)
+    expect(prompt).toContain('…')
+    expect(prompt).toContain('Soll ich das so übernehmen?“')
+    expect(prompt.length).toBeLessThan(base.length + 340)
+    expect(transcriptionContext(base, '  ')).toBe(base)
+  })
+})

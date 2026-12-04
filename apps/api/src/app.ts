@@ -7,6 +7,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
 import { registerAnalysis } from './routes/analysis.ts'
+import { registerAssistantChats } from './routes/assistantChats.ts'
 import { DEFAULT_CATALOG_MAX_BYTES, registerCatalog } from './routes/catalog.ts'
 import { registerCustomers } from './routes/customers.ts'
 import { registerDocuments } from './routes/documents.ts'
@@ -31,14 +32,16 @@ export type AppDeps = {
   /** File storage and limits (uploads, issued PDFs). */
   files?: FilesConfig
   /**
-   * Request body limits in bytes (default: 1 MB, legacy import 50 MB, catalog upload 200 MB; uploads and MCP: derived
-   * from the file limits).
+   * Request body limits in bytes (default: 1 MB, legacy import 50 MB, catalog upload 200 MB, saving an assistant chat
+   * 8 MB; uploads and MCP: derived from the file limits).
    */
-  bodyLimits?: { default?: number; import?: number; catalog?: number }
+  bodyLimits?: { default?: number; import?: number; catalog?: number; assistantChat?: number }
 }
 
 export const DEFAULT_BODY_LIMIT = 1024 * 1024
 export const IMPORT_BODY_LIMIT = 50 * 1024 * 1024
+/** Saving an assistant chat sends the whole conversation (tool results included). */
+export const ASSISTANT_CHAT_BODY_LIMIT = 8 * 1024 * 1024
 
 function limitBody(maxSize: number): MiddlewareHandler {
   const mb = (maxSize / 1024 / 1024).toLocaleString('de-AT', { maximumFractionDigits: 1 })
@@ -87,11 +90,13 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
     await next()
   })
 
-  // Request body limits: 1 MB by default; the legacy import, file uploads and MCP (files as Base64) may send more.
+  // Request body limits: 1 MB by default; the legacy import, file uploads, MCP (files as Base64) and saving an assistant
+  // chat may send more.
   const defaultLimit = limitBody(bodyLimits.default ?? DEFAULT_BODY_LIMIT)
   const importLimit = limitBody(bodyLimits.import ?? IMPORT_BODY_LIMIT)
   const catalogLimit = limitBody((bodyLimits.catalog ?? DEFAULT_CATALOG_MAX_BYTES) + ENVELOPE_BYTES)
   const uploadLimit = limitBody((files?.maxBytes ?? DEFAULT_FILE_MAX_BYTES) + ENVELOPE_BYTES)
+  const assistantChatLimit = limitBody(bodyLimits.assistantChat ?? ASSISTANT_CHAT_BODY_LIMIT)
   const mcpLimit = limitBody(Math.max(bodyLimits.default ?? DEFAULT_BODY_LIMIT, base64RequestBytes(files?.agentMaxBytes ?? DEFAULT_AGENT_FILE_MAX_BYTES)))
   app.use('*', (c, next) => {
     const path = c.req.path
@@ -99,6 +104,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
     if (c.req.method === 'POST' && /^\/api\/suppliers\/[^/]+\/catalog-imports$/.test(path)) return catalogLimit(c, next)
     if (c.req.method === 'POST' && /^\/api\/(documents|customers)\/[^/]+\/files$/.test(path)) return uploadLimit(c, next)
     if (path === '/mcp') return mcpLimit(c, next)
+    if (c.req.method === 'PUT' && /^\/api\/assistant\/chats\/[^/]+$/.test(path)) return assistantChatLimit(c, next)
     return defaultLimit(c, next)
   })
 
@@ -126,6 +132,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
   registerSettings(app)
   registerImport(app)
   registerCatalog(app)
+  registerAssistantChats(app)
   registerMcp(app)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', {
@@ -154,6 +161,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
       { name: 'analysis', description: 'Auswertungen für den Assistenten (Nummernlücken, Positionssuche)' },
       { name: 'settings', description: 'Firmendaten, Nummernkreise, App-Einstellungen' },
       { name: 'import', description: 'Import der Altdaten' },
+      { name: 'assistant', description: 'Gespeicherte Chats des In-App-Assistenten (nur eigene, nur mit Session)' },
     ],
   })
 

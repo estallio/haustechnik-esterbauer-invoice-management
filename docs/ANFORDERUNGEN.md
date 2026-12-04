@@ -93,6 +93,11 @@ Design-Entwürfe (privat, claude.ai):
   sie **sofort an Ort und Stelle** im Kunden bzw. Beleg – kurz hervorgehoben. Statt Bestätigungskarten gibt es
   **Rückgängig** (je Aktion ein Schritt). Nur Ausstellen, Löschen bestehender Daten und Umnummerieren brauchen eine
   ausdrückliche Bestätigung. Externe Agents über MCP bleiben eingeschränkt (nur Entwürfe).
+- **Chats werden gespeichert (Entscheidung 04.12.2026):** je Benutzer in der Datenbank (mit Backup), nach jeder
+  Antwort. Nach dem Neuladen öffnet sich der letzte Chat der letzten 24 Stunden wieder; ältere sind im **Verlauf**
+  (öffnen, weiterführen, löschen). Ein wieder geöffneter Chat gibt dem Modell seinen bisherigen Verlauf als Kontext mit.
+  Export als JSON Lines (`pnpm --filter @hte/api chats:export`), um daraus zu lernen (Testfälle, Beispiele, Kontext).
+  Chats enthalten Kundendaten; sie bleiben im eigenen System und werden mit dem Benutzer gelöscht.
 - **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln
   und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern, Ausstellen nur wenn
   erlaubt).

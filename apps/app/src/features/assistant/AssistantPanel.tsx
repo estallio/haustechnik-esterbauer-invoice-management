@@ -1,26 +1,35 @@
 // Assistant tab of the context pane: chat with streaming, tool activity, questions and approval cards, suggestion chips,
 // composer and a live status line while it works. Changes run directly as the signed-in user (highlighted, undoable);
-// only issuing and deleting need a card.
+// only issuing and deleting need a card. Chats are stored per user after every turn („Verlauf“); after a reload the
+// latest chat of the last 24 hours opens again.
 import { useChat } from '@ai-sdk/react'
-import { Plus } from 'lucide-react'
+import { History, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMe } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { selectActiveTab, useWorkspace } from '@/workspace/store'
 import './assistant.css'
-import { chatFor, resetChat } from './chat'
+import { openStoredChat, resetChat, sessionFor } from './chat'
+import type { ChatSession } from './chat'
+import { ChatHistory } from './ChatHistory'
 import { Composer } from './Composer'
+import { chatStore, chatTitle } from './history'
 import { LiveStatus, MessageView, activityLabel, useRunClock } from './Messages'
 import { isAwaiting, pending, usePending } from './pending'
 import { suggestionsFor } from './suggestions'
+
+/** Users whose latest chat was already looked for in this page load (reopen only once, not after „Neuer Chat“). */
+const restoreTried = new Set<string>()
+const RESTORE_WITHIN_MS = 24 * 60 * 60 * 1000
 
 export function AssistantPanel() {
   const me = useMe()
   const userId = me.data?.id ?? 'anonymous'
   const [version, setVersion] = useState(0)
-  // `version` re-reads the (possibly new) chat after „Neuer Chat“.
-  const chat = (void version, chatFor(userId))
-  const { messages, status, error, sendMessage, stop, regenerate, clearError } = useChat({ chat })
+  const [showHistory, setShowHistory] = useState(false)
+  // `version` re-reads the (possibly new) session after „Neuer Chat“ / opening a stored chat.
+  const session: ChatSession = (void version, sessionFor(userId))
+  const { messages, status, error, sendMessage, stop, regenerate, clearError } = useChat({ chat: session.chat })
   const page = useWorkspace((s) => selectActiveTab(s).target.page)
   const bodyRef = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -34,15 +43,72 @@ export function AssistantPanel() {
   const working = busy || (toolsRunning && !awaiting)
   const runStart = useRunClock(working)
 
+  const switchTo = (next: () => void) => {
+    next()
+    pinned.current = true
+    setShowHistory(false)
+    setVersion((v) => v + 1)
+  }
+
+  const openChat = async (id: string) => {
+    const store = chatStore()
+    if (!store) return
+    if (id === session.chatId) return setShowHistory(false)
+    try {
+      const stored = await store.get(id)
+      switchTo(() => openStoredChat(userId, stored))
+    } catch {
+      // stays on the list
+    }
+  }
+
+  // After a reload: reopen the latest chat of the last 24 hours (once per page load and user).
+  useEffect(() => {
+    const store = chatStore()
+    if (!me.data || !store || restoreTried.has(userId)) return
+    restoreTried.add(userId)
+    if (sessionFor(userId).chat.messages.length > 0) return
+    void (async () => {
+      try {
+        const [latest] = await store.list()
+        if (!latest || Date.now() - Date.parse(latest.updatedAt) > RESTORE_WITHIN_MS) return
+        const stored = await store.get(latest.id)
+        // The user may have started meanwhile: never replace a chat that has begun.
+        if (sessionFor(userId).chat.messages.length > 0) return
+        switchTo(() => openStoredChat(userId, stored))
+      } catch {
+        // no stored chat or API not reachable: start empty
+      }
+    })()
+  }, [me.data, userId])
+
+  // Save after every finished turn (also while a question waits for the answer).
+  const saved = useRef('')
+  useEffect(() => {
+    const store = chatStore()
+    if (!store || busy || messages.length === 0) return
+    const last = messages.at(-1)!
+    const signature = `${session.chatId}:${messages.length}:${last.id}:${JSON.stringify(last.parts).length}`
+    if (signature === saved.current) return
+    const timer = setTimeout(() => {
+      saved.current = signature
+      store.save(session.chatId, chatTitle(messages), messages).catch(() => {
+        saved.current = '' // try again after the next turn
+      })
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [busy, messages, session.chatId])
+
   // Keep the newest content in view unless the user scrolled up.
   useEffect(() => {
     const el = bodyRef.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [messages, status])
+  }, [messages, status, version])
 
   const send = (text: string) => {
     pinned.current = true
     clearError()
+    setShowHistory(false)
     // An open question or card takes the text as its answer / change request; the run then continues by itself.
     if (pending.routeText(text)) return
     void sendMessage({ text })
@@ -50,20 +116,18 @@ export function AssistantPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 flex-none items-center gap-2 border-b border-line px-4">
+      <div className="flex h-10 flex-none items-center gap-1 border-b border-line px-4">
         <span className="tag ai" title="Antworten kommen von einem KI-Modell und können Fehler enthalten.">
           KI-Assistent
         </span>
         <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={messages.length === 0 && !busy}
-          onClick={() => {
-            resetChat(userId)
-            setVersion((v) => v + 1)
-          }}
-        >
+        {chatStore() && (
+          <Button variant={showHistory ? 'secondary' : 'ghost'} size="sm" aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>
+            <History aria-hidden="true" />
+            Verlauf
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" disabled={messages.length === 0 && !busy} onClick={() => switchTo(() => resetChat(userId))}>
           <Plus aria-hidden="true" />
           Neuer Chat
         </Button>
@@ -79,29 +143,42 @@ export function AssistantPanel() {
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
         }}
       >
-        {messages.length === 0 ? (
-          <>
-            <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
-            <div className="say leading-relaxed">
-              Ich suche Belege, Kunden und Artikel, öffne Seiten und Tabs und lege mit dir Kunden, Angebote und Rechnungen an – Schritt für
-              Schritt. Änderungen siehst du sofort im Kunden oder Beleg und kannst sie rückgängig machen; nur Ausstellen und Löschen bestätigst du.
-            </div>
-          </>
+        {showHistory ? (
+          <ChatHistory
+            currentId={session.chatId}
+            onOpen={(id) => void openChat(id)}
+            onDeleted={(id) => {
+              if (id === session.chatId) switchTo(() => resetChat(userId))
+            }}
+          />
         ) : (
-          messages.map((m, i) => <MessageView key={m.id} message={m} streaming={busy && i === messages.length - 1} />)
-        )}
-        {working && !awaiting && runStart !== null && <LiveStatus label={activityLabel(lastMessage)} startedAt={runStart} />}
-        {error && (
-          <div className="as-err" role="alert">
-            <span className="flex-1">{error.message.length < 200 ? error.message : 'Der Assistent ist gerade nicht erreichbar.'}</span>
-            <Button size="sm" onClick={() => void regenerate()}>
-              Erneut versuchen
-            </Button>
-          </div>
+          <>
+            {messages.length === 0 ? (
+              <>
+                <div className="h text-[16px]">Fragen, sprechen oder Auftrag geben</div>
+                <div className="say leading-relaxed">
+                  Ich suche Belege, Kunden und Artikel, öffne Seiten und Tabs und lege mit dir Kunden, Angebote und Rechnungen an –
+                  Schritt für Schritt. Änderungen siehst du sofort im Kunden oder Beleg und kannst sie rückgängig machen; nur
+                  Ausstellen und Löschen bestätigst du.
+                </div>
+              </>
+            ) : (
+              messages.map((m, i) => <MessageView key={m.id} message={m} streaming={busy && i === messages.length - 1} />)
+            )}
+            {working && !awaiting && runStart !== null && <LiveStatus label={activityLabel(lastMessage)} startedAt={runStart} />}
+            {error && (
+              <div className="as-err" role="alert">
+                <span className="flex-1">{error.message.length < 200 ? error.message : 'Der Assistent ist gerade nicht erreichbar.'}</span>
+                <Button size="sm" onClick={() => void regenerate()}>
+                  Erneut versuchen
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
       <div className="flex flex-none flex-col gap-2 px-3 pb-1">
-        {messages.length === 0 && (
+        {messages.length === 0 && !showHistory && (
           <div className="flex flex-wrap gap-1.5">
             {suggestionsFor(page).map((s) => (
               <button key={s} type="button" className="pill h-auto border-solid py-1 text-left whitespace-normal" onClick={() => send(s)}>

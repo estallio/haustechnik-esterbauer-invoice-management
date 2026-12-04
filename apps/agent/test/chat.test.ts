@@ -44,6 +44,17 @@ describe('chat loop', () => {
     expect(system).toContain('"aktiverTab":"home"')
   })
 
+  it('a reopened chat sends its earlier part as history, which reaches the model as data', async () => {
+    const model = scriptedModel(script)
+    const app = await createTestApp(api.url, model)
+    const history = 'Benutzer: Leg ein Angebot für Huber an.\nAssistent: Angebot 2026-008 für Dr. Andrea Huber angelegt.'
+    await readUiStream(await app.fetch(chatRequest({ threadId: 't3', messages: [userMessage('Und jetzt?')], history })))
+    const system = model.doStreamCalls[0]!.prompt.filter((m) => m.role === 'system').map((m) => String(m.content)).join('\n')
+    expect(system).toContain('# Früherer Verlauf dieses Chats')
+    expect(system).toContain('Angebot 2026-008')
+    expect((await app.fetch(chatRequest({ threadId: 'ok', messages: [userMessage('a')], history: 'x'.repeat(24_001) }))).status).toBe(422)
+  })
+
   it('rejects invalid bodies and invalid view targets', async () => {
     const app = await createTestApp(api.url, scriptedModel(script))
     expect((await app.fetch(chatRequest({ threadId: 'x y', messages: [userMessage('a')] }))).status).toBe(422)

@@ -13,6 +13,7 @@ pnpm --filter @hte/api dev              # http://localhost:3000, wendet Migratio
 pnpm --filter @hte/api test             # Vitest mit PGlite, keine Datenbank nötig
 pnpm --filter @hte/api db:generate --name <name>   # neue Migration nach Schema-Änderung (drizzle-kit)
 pnpm --filter @hte/api user:create --email … --name … [--role admin|user]   # Benutzer anlegen (siehe unten)
+pnpm --silent --filter @hte/api chats:export > chats.jsonl                  # Assistenten-Chats exportieren (siehe unten)
 ```
 
 **Ohne Docker (nur Entwicklung):** `pnpm --filter @hte/api seed:dev` und `pnpm --filter @hte/api dev:local` – eingebettete
@@ -130,6 +131,7 @@ Bearer-Token.
 | Auswertungen  | `GET /api/number-gaps?type=&year=`, `GET /api/items/search?q=&kinds=&documentType=&customerId=&limit=` |
 | Einstellungen | `GET/PUT /api/settings/company`, `GET/PUT /api/settings/number-ranges`, `GET/PUT /api/settings/app` |
 | Import        | `POST /api/import/legacy`                                                                       |
+| Assistent     | `GET /api/assistant/chats?limit=&offset=`, `GET/PUT/DELETE /api/assistant/chats/{id}` (nur Session, siehe unten) |
 
 Antworten zu Belegen: `{ document, checks }` (GET, POST, PATCH, duplicate, group-items, copy-items), convert
 `{ invoice, offer, checks }`, issue zusätzlich `file` (das fixierte PDF), DELETE `{ document, checks }`,
@@ -140,6 +142,28 @@ Fehler (überall gleich, auch 401 und ungültiges JSON): `{ error, message, issu
 Version veraltet, `confirmation_required`), 413 (`payload_too_large`), 422 (ungültig; `issue_blocked` mit `checks`),
 429 (API-Schlüssel), 502 (PDF-Dienst), 503 (`busy`). Ausnahme: die Endpunkte von Better Auth unter `/api/auth/*`
 antworten in deren Format (`{ code, message }`).
+
+**Assistenten-Chats.** Der In-App-Assistent speichert jeden Chat pro Benutzer (Tabelle `assistant_chats`), damit er sich
+wieder öffnen, weiterführen und auswerten lässt. Jeder sieht und ändert **nur eigene** Chats; eine fremde oder unbekannte
+ID ergibt 404. Nur mit Session – API-Schlüssel bekommen 403, MCP hat keine Chat-Tools.
+
+- `GET /api/assistant/chats?limit=50&offset=0` → `{ items: [{ id, title, messageCount, createdAt, updatedAt }], total }`,
+  zuletzt geänderte zuerst.
+- `GET /api/assistant/chats/{id}` → `{ id, title, messageCount, createdAt, updatedAt, messages }`.
+- `PUT /api/assistant/chats/{id}` mit `{ title, messages }` legt an oder ersetzt (Antwort wie ein Listeneintrag). Die ID
+  wählt der Browser (`^[A-Za-z0-9_-]{1,64}$`); `title` 1–200 Zeichen (getrimmt); `messages` 1–1000 AI-SDK-`UIMessage`s
+  (`id`, `role` `user|assistant|system`, `parts`; alles Weitere wird unverändert gespeichert). Bis 8 MB, sonst 413.
+- `DELETE /api/assistant/chats/{id}` → 204.
+
+**Export** für Evals, Few-Shot-Beispiele und Auswertungen: `pnpm --silent --filter @hte/api chats:export [--user
+<email>] [--since <JJJJ-MM-TT>] > chats.jsonl` (im Container `docker compose exec api node --import tsx
+src/cli/chats-export.ts …`). JSON Lines, eine Zeile je Chat: `{ chatId, userEmail, title, createdAt, updatedAt,
+messageCount, messages }`; `--since` = ab diesem Tag geändert (00:00 UTC). Nur die Daten gehen nach stdout, Fortschritt und
+Fehler nach stderr. Mit PGlite (`dev:local`) vorher die API stoppen.
+
+**Datenschutz.** Chats enthalten Kundendaten (Namen, Adressen, Beträge, Belegtexte). Sie liegen in der Datenbank, sind
+damit Teil der normalen Datenbanksicherung und werden mit ihrem Benutzer gelöscht. Exportdateien wie eine Sicherung
+behandeln.
 
 ## MCP-Server
 

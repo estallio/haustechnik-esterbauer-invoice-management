@@ -236,6 +236,16 @@ nach Bestätigung.
 - Gleiche Schritte hintereinander werden zu einer Zeile mit „(6×)“; mehr als drei Schritte klappen nach dem Lauf zu
   „N Schritte“ zusammen (aufklappbar).
 
+### Gespeicherte Chats (04.12.2026)
+
+- Der Browser speichert jeden Chat nach jeder Antwort über `PUT /api/assistant/chats/{id}` (UI-Nachrichten wie im
+  Chat, je Benutzer; nur der eigene Benutzer sieht sie, keine MCP-Tools dafür).
+- Das Modell-Gedächtnis bleibt der Mastra-Thread. Ein wieder geöffneter Chat läuft in einem **neuen** Thread weiter;
+  sein früherer Teil geht als kompakter Text mit (`history`: Benutzer, Antworten, Rückfragen mit Antwort,
+  ausgeführte Aktionen – keine Suchergebnisse), damit nichts doppelt im Kontext steht und alte Tool-Ergebnisse nicht
+  wieder abgespielt werden. „Rückgängig“ gibt es nur für Aktionen der laufenden Sitzung.
+- Offene Rückfragen eines gespeicherten Chats gelten beim Wiederöffnen als abgebrochen.
+
 ## 6. Sprache
 
 - **Push-to-Talk** statt Dauer-Streaming.

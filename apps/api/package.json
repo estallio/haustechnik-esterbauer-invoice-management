@@ -17,7 +17,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "dev:local": "tsx watch --env-file-if-exists=.env.local src/dev-local.ts",
     "seed:dev": "node --env-file-if-exists=.env.local --import tsx src/cli/seed-dev.ts",
-    "user:create": "node --env-file-if-exists=../../.env --import tsx src/cli/user-create.ts"
+    "user:create": "node --env-file-if-exists=../../.env --import tsx src/cli/user-create.ts",
+    "chats:export": "node --env-file-if-exists=../../.env --import tsx src/cli/chats-export.ts"
   },
   "dependencies": {
     "@better-auth/api-key": "1.7.29",

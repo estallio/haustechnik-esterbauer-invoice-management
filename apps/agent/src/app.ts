@@ -9,7 +9,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { z } from 'zod'
 import { ActiveViewSchema } from '@hte/shared'
-import { ACTIVE_VIEW_KEY, AGENT_ID, createAssistant } from './assistant.ts'
+import { ACTIVE_VIEW_KEY, HISTORY_KEY, AGENT_ID, createAssistant } from './assistant.ts'
 import { AuthError, authenticate } from './auth.ts'
 import { filterTools } from './allowlist.ts'
 import { loadConfig } from './config.ts'
@@ -25,6 +25,11 @@ const ChatBodySchema = z.object({
   /** Chat id chosen by the browser; the server namespaces it with the user id. */
   threadId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   activeView: ActiveViewSchema.optional(),
+  /**
+   * A reopened chat: its earlier part as compact text (the server thread starts fresh after reopening, so the model
+   * still knows what was said and done). Sent with every request of a reopened chat.
+   */
+  history: z.string().max(24_000).optional(),
 })
 
 export interface AppDeps {
@@ -136,7 +141,7 @@ export async function createApp(deps: AppDeps = {}) {
     const { user, forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
     const parsed = ChatBodySchema.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'invalid_request', message: 'Ungültige Anfrage.' }, 422)
-    const { messages, threadId, activeView } = parsed.data
+    const { messages, threadId, activeView, history } = parsed.data
     const trace = tracer(process.env.AGENT_TRACE === '1')
 
     // Server tools: the API's MCP endpoint with the caller's own credentials (per request, so nothing is shared between users).
@@ -160,6 +165,7 @@ export async function createApp(deps: AppDeps = {}) {
     trace.mark('tools listed')
     const requestContext = new RequestContext()
     if (activeView) requestContext.set(ACTIVE_VIEW_KEY, activeView)
+    if (history) requestContext.set(HISTORY_KEY, history)
 
     try {
       // Mastra ships its own copy of the AI SDK v7 types; the stream is the same UI message chunk stream.

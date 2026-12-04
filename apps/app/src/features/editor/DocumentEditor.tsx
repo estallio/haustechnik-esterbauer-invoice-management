@@ -65,9 +65,11 @@ import { fieldId } from './live'
 import { ItemsEditor } from './ItemsEditor'
 import { LineDiscountButton, TotalsBar } from './Discounts'
 import { findItem, hasGroups, shortPos } from './model'
+import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 
 /** Memoized: the parts that show live totals/checks subscribe themselves, the rest doesn't re-render per keystroke. */
 export const DocumentEditor = memo(function DocumentEditor() {
+  const scrollRef = usePageScroll()
   const editor = useEditor()
   const { tabId } = useTab()
   const title = useEditorState(editor, (s) => documentTabTitle(s.draft))
@@ -122,7 +124,7 @@ export const DocumentEditor = memo(function DocumentEditor() {
     <div ref={root} className="@container/ed flex min-h-0 flex-1 flex-col" data-editor={editor.id}>
       {/* Title, actions and header fields scroll away with the positions (more room for them); the command bar stays on
           top while scrolling, the totals at the bottom. */}
-      <div className="min-h-0 flex-1 scroll-pt-12 overflow-auto" data-editor-scroll>
+      <div ref={scrollRef} className={PAGE_SCROLL_CLASS} data-editor-scroll>
         <EditorHeader />
         {issuedAt && unlocked && (
           <div className="navnote border-warn-soft bg-warn-soft text-warn" role="status">
@@ -363,7 +365,7 @@ function CommandBar() {
   const allCollapsed = groupIds.length > 0 && groupIds.every((id) => collapsed[id])
 
   return (
-    <div className="cb" role="toolbar" aria-label={label ? `Befehle für ${label}` : 'Befehle für den Beleg'}>
+    <div className="cb" role="toolbar" aria-label={label ? `Befehle für ${label}` : 'Befehle für den Beleg'} data-sticky>
       <span className={label ? 'ctx' : 'ctx idle'}>{label ?? 'Kein Element gewählt'}</span>
       <button type="button" className="cmd" onClick={() => addPosition(editor)}>
         <Plus />

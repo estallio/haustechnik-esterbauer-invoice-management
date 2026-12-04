@@ -20,9 +20,10 @@ import type { WorkspaceTab } from '@/workspace/store'
 import type { AppTarget } from '@/workspace/targets'
 import { useUi } from '@/workspace/ui'
 import { articleText } from './common'
-
+import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 
 export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'catalog' }> }) {
+  const scrollRef = usePageScroll()
   const { tabId } = useTab()
   const suppliers = useSuppliers()
   const [search, setSearch] = useState(target.q ?? '')
@@ -115,7 +116,7 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
             </div>
           ))}
       </nav>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={scrollRef} className={`${PAGE_SCROLL_CLASS} min-w-0`}>
         <div className="ph">
           <h1>Artikel &amp; Kataloge</h1>
           <label className="srch ml-2 h-[34px] max-w-[440px] flex-[1_1_300px]">
@@ -149,7 +150,7 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
             ))}
           </select>
         </div>
-        <div className="cb" role="toolbar" aria-label="Befehle für Artikel">
+        <div className="cb" role="toolbar" aria-label="Befehle für Artikel" data-sticky>
           <span className={current ? 'ctx' : 'ctx idle'}>{current ? current.articleNo : 'Kein Artikel ausgewählt'}</span>
           <button
             type="button"
@@ -178,7 +179,7 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
             <TooltipContent>Import über die Oberfläche kommt später (API: POST /api/suppliers/…/catalog-imports).</TooltipContent>
           </Tooltip>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto @container/articles">
+        <div className="@container/articles">
           <table className="list" aria-label="Artikel" tabIndex={0} onKeyDown={onKeyDown}>
             <thead>
               <tr>

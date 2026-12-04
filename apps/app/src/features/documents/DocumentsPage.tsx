@@ -30,6 +30,7 @@ import { useUi } from '@/workspace/ui'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { DocumentStatus, TypeTag, docTitle, previewUrl } from './common'
 import { VIEW_FILTERS, useTodoDocuments } from './views'
+import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 
 type Row = { kind: 'group'; key: string; label: string; tone?: 'danger' } | { kind: 'doc'; doc: DocumentSummary }
 
@@ -43,6 +44,7 @@ function yearRange(year: number | undefined): Pick<DocumentListParams, 'dateFrom
 }
 
 export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
+  const scrollRef = usePageScroll()
   const { tabId } = useTab()
   const selection = useUi((s) => s.selection[tabId])
   const select = useUi((s) => s.select)
@@ -187,7 +189,7 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
   const filterCount = (filter.status ? 1 : 0) + (filter.year ? 1 : 0)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={scrollRef} className={PAGE_SCROLL_CLASS}>
       <div className="ph">
         <h1>Angebote &amp; Rechnungen</h1>
         <div className="seg ml-2" role="group" aria-label="Art">
@@ -224,7 +226,7 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
         </span>
       </div>
 
-      <div className="@container">
+      <div className="@container" data-sticky>
         <div className="cb" role="toolbar" aria-label="Befehle für die Auswahl">
           {checkedDocs.length > 0 ? (
             <span className="ctx tnum">
@@ -369,7 +371,7 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div>
         <table ref={tableRef} className="list" aria-label="Angebote und Rechnungen" tabIndex={0} onKeyDown={onKeyDown}>
           <colgroup>
             <col style={{ width: 44 }} />

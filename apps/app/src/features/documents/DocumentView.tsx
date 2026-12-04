@@ -24,8 +24,10 @@ import { workspaceStore } from '@/workspace/store'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { ChecksList } from './ChecksList'
 import { DocumentStatus, Totals, TypeTag, docTitle, previewUrl, servicePeriodText } from './common'
+import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 
 export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => void }) {
+  const scrollRef = usePageScroll()
   const { tabId } = useTab()
   const query = useDocument(id)
   const actions = useDocumentActions()
@@ -52,7 +54,7 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
 
   const checks = query.data?.checks ?? []
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={scrollRef} className={PAGE_SCROLL_CLASS}>
       <div className="ph pb-2">
         <div className="min-w-[260px] flex-1">
           <div className="say flex items-center gap-2">
@@ -88,7 +90,7 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
           </Tooltip>
         )}
       </div>
-      <div className="cb" role="toolbar" aria-label="Befehle für den Beleg">
+      <div className="cb" role="toolbar" aria-label="Befehle für den Beleg" data-sticky>
         <span className="ctx">{doc.type === 'OFFER' ? 'Angebot' : 'Rechnung'}</span>
         <button type="button" className="cmd" onClick={() => window.open(previewUrl(doc.id), '_blank', 'noopener')}>
           <Eye />
@@ -122,7 +124,7 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
           Löschen
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto @container/doc">
+      <div className="@container/doc">
         <div className="mx-auto flex max-w-[1040px] flex-col gap-4 px-5 py-4">
           <DocumentHead doc={doc} />
           {checks.some((c) => c.severity !== 'info') && <ChecksList checks={checks} compact />}
@@ -149,7 +151,9 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
                 </span>
                 <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[12.5px]">
                   <li>Änderungen gelten nur für den Beleg in der App; erneutes Ausstellen erzeugt ein weiteres PDF.</li>
-                  <li>Nummer ändern oder Löschen braucht eine zusätzliche Bestätigung und wird protokolliert; die Nummer bleibt gesperrt.</li>
+                  <li>
+                    Nummer ändern oder Löschen braucht eine zusätzliche Bestätigung und wird protokolliert; die Nummer bleibt gesperrt.
+                  </li>
                   <li>Bei Fehlern in einer versendeten Rechnung besser stornieren und eine Gutschrift erstellen.</li>
                 </ul>
               </div>

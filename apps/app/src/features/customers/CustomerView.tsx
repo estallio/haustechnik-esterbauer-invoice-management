@@ -27,6 +27,7 @@ import type { CustomerFormValues } from './CustomerForm'
 import { CustomerFiles } from './CustomerFiles'
 import { SitesPanel } from './SitesPanel'
 import { customerKind } from './common'
+import { PageScroll } from '@/components/PageScroll'
 
 const TAB_LABELS: Record<CustomerTab, string> = { overview: 'Übersicht', sites: 'Standorte', documents: 'Belege', files: 'Dateien' }
 
@@ -68,13 +69,11 @@ export function CustomerView({ id, tab, embedded = false }: { id: string; tab: C
   }
 
   const o = overview.data
-  const counts: Partial<Record<CustomerTab, number>> = o
-    ? { sites: o.sites.length, documents: o.offers.count + o.invoices.count }
-    : {}
+  const counts: Partial<Record<CustomerTab, number>> = o ? { sites: o.sites.length, documents: o.offers.count + o.invoices.count } : {}
   const since = c.createdAt.slice(0, 4)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <PageScroll>
       <div className="ph pb-1.5">
         <div className="min-w-[260px] flex-1">
           <h1>{c.name}</h1>
@@ -93,49 +92,51 @@ export function CustomerView({ id, tab, embedded = false }: { id: string; tab: C
           Neues Angebot
         </Button>
       </div>
-      <div className="cb border-t-0" role="toolbar" aria-label="Befehle für Kunde">
-        <span className="ctx">Kunde</span>
-        <button
-          type="button"
-          className="cmd"
-          onClick={() => {
-            setTab('overview')
-            setEditing(true)
-          }}
-        >
-          <Pencil />
-          Bearbeiten
-        </button>
-        <button
-          type="button"
-          className="cmd"
-          disabled={actions.busy}
-          onClick={() => void actions.createNew('INVOICE', { customerId: c.id })}
-        >
-          <FilePlus2 />
-          Neue Rechnung
-        </button>
-        {c.email && (
-          <a className="cmd" href={`mailto:${c.email}`}>
-            <Mail />
-            E-Mail
-          </a>
-        )}
-        <span className="flex-1" />
-        <button type="button" className="cmd danger" onClick={() => setDeleting(true)}>
-          <Trash2 />
-          Löschen
-        </button>
-      </div>
-      <div className="tabs" role="tablist" aria-label="Kundendetails">
-        {(Object.keys(TAB_LABELS) as CustomerTab[]).map((key) => (
-          <button key={key} type="button" role="tab" aria-selected={currentTab === key} onClick={() => setTab(key)}>
-            {TAB_LABELS[key]}
-            {counts[key] !== undefined && <span className="c">{counts[key]}</span>}
+      <div data-sticky>
+        <div className="cb border-t-0" role="toolbar" aria-label="Befehle für Kunde">
+          <span className="ctx">Kunde</span>
+          <button
+            type="button"
+            className="cmd"
+            onClick={() => {
+              setTab('overview')
+              setEditing(true)
+            }}
+          >
+            <Pencil />
+            Bearbeiten
           </button>
-        ))}
+          <button
+            type="button"
+            className="cmd"
+            disabled={actions.busy}
+            onClick={() => void actions.createNew('INVOICE', { customerId: c.id })}
+          >
+            <FilePlus2 />
+            Neue Rechnung
+          </button>
+          {c.email && (
+            <a className="cmd" href={`mailto:${c.email}`}>
+              <Mail />
+              E-Mail
+            </a>
+          )}
+          <span className="flex-1" />
+          <button type="button" className="cmd danger" onClick={() => setDeleting(true)}>
+            <Trash2 />
+            Löschen
+          </button>
+        </div>
+        <div className="tabs" role="tablist" aria-label="Kundendetails">
+          {(Object.keys(TAB_LABELS) as CustomerTab[]).map((key) => (
+            <button key={key} type="button" role="tab" aria-selected={currentTab === key} onClick={() => setTab(key)}>
+              {TAB_LABELS[key]}
+              {counts[key] !== undefined && <span className="c">{counts[key]}</span>}
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+      <div className="px-5 py-4">
         {currentTab === 'overview' && <Overview customer={c} overview={o} editing={editing} setEditing={setEditing} />}
         {currentTab === 'sites' && <SitesPanel customerId={c.id} />}
         {currentTab === 'documents' && <CustomerDocuments customerId={c.id} />}
@@ -153,7 +154,7 @@ export function CustomerView({ id, tab, embedded = false }: { id: string; tab: C
           }
         }}
       />
-    </div>
+    </PageScroll>
   )
 }
 

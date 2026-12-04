@@ -18,6 +18,12 @@ export interface AgentConfig {
   /** Spoken answers: Voxtral TTS model and preset voice (`voice_481` „Heidi“, the German preset). */
   ttsModel: string
   ttsVoice: string
+  /** Comparison for the conversation mode: OpenAI Realtime (speech-to-speech). Without a key the option is hidden. */
+  openaiApiKey: string | undefined
+  openaiBaseUrl: string
+  openaiRealtimeModel: string
+  openaiRealtimeMiniModel: string
+  openaiVoice: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
@@ -36,6 +42,8 @@ export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
 export const DEFAULT_REALTIME_MODEL = 'voxtral-mini-transcribe-realtime-3'
 export const DEFAULT_TTS_MODEL = 'voxtral-mini-tts-3-0'
 export const DEFAULT_TTS_VOICE = 'voice_481'
+export const DEFAULT_OPENAI_REALTIME_MODEL = 'gpt-realtime-2.1'
+export const DEFAULT_OPENAI_REALTIME_MINI_MODEL = 'gpt-realtime-2.1-mini'
 
 const efforts: readonly string[] = ['none', 'low', 'high']
 
@@ -53,6 +61,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     realtimeModel: env.MISTRAL_REALTIME_MODEL?.trim() || DEFAULT_REALTIME_MODEL,
     ttsModel: env.MISTRAL_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL,
     ttsVoice: env.MISTRAL_TTS_VOICE?.trim() || DEFAULT_TTS_VOICE,
+    openaiApiKey: env.OPENAI_API_KEY?.trim() || undefined,
+    openaiBaseUrl: (env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+    openaiRealtimeModel: env.OPENAI_REALTIME_MODEL?.trim() || DEFAULT_OPENAI_REALTIME_MODEL,
+    openaiRealtimeMiniModel: env.OPENAI_REALTIME_MINI_MODEL?.trim() || DEFAULT_OPENAI_REALTIME_MINI_MODEL,
+    openaiVoice: env.OPENAI_VOICE?.trim() || 'marin',
     databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
     allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
       .split(',')

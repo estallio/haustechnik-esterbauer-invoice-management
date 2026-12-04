@@ -261,6 +261,11 @@ nach Bestätigung.
   - **Gesprächsmodus (04.12.2026):** freihändig – zuhören (Voxtral Realtime mit Satzende-Erkennung) → senden → vorlesen →
     wieder zuhören, Reinreden unterbricht. Komplett bei Mistral (EU). Satzende → erster Ton ≈ 4–4,5 s; Sprach-zu-Sprach-
     Modelle anderer Anbieter (< 1 s) sind als Vergleich geplant.
+  - **Vergleich OpenAI Realtime (04.12.2026, optional):** mit `OPENAI_API_KEY` wählbar („Gespräch: OpenAI / OpenAI mini“).
+    Browser ↔ OpenAI per WebRTC; der Agent-Server gibt nur einen kurzlebigen Schlüssel aus und führt die erlaubten
+    Lese-Werkzeuge als Benutzer aus. Der normale Chat bleibt bei Mistral/DeepSeek.
+    Gemessen (04.12.2026): Satzende → erster Ton ≈ 1,6–2,5 s (Satzende-Erkennung ≈ 0,9 s), „mini“ ≈ 2,2 s;
+    Reinreden stoppt die Ausgabe in ≈ 0,3 s; Werkzeuge (Suche, Navigation) funktionieren.
 - **Aufnahme**
   - `MediaRecorder` mit `isTypeSupported`-Probe: `audio/webm;codecs=opus`, sonst `audio/mp4`.
   - Safari/WKWebView kann WebM/Opus erst ab Safari 18.4, ältere macOS-Versionen liefern mp4/AAC

@@ -1,6 +1,6 @@
 // Spoken answers („Antworten vorlesen“): the assistant's text is read aloud sentence by sentence while it is still being
 // written – each finished sentence goes to POST /agent/speech (Voxtral TTS, German voice) and plays in order; the next
-// one is fetched while the current one plays. Questions (ask_user) are read too. Recording or sending stops it.
+// one is fetched while the current one plays. Questions (ask_user) are read too, unless the text just before already asked. Recording or sending stops it.
 import { getToolName, isToolUIPart } from 'ai'
 import type { UIMessage } from 'ai'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
@@ -232,6 +232,14 @@ export function useSpokenAnswers(chatId: string, messages: UIMessage[], enabled:
           const { state: s, input } = part as { state: string; input?: { question?: string; choices?: string[] } }
           if (s === 'input-streaming' || !input?.question) return
           progress.current.set(key, 1)
+          // The answer text right before the card often asks the same already – then the card is not read a second time.
+          const before = m.parts
+            .slice(0, i)
+            .filter((p) => p.type === 'text')
+            .map((p) => (p as { text: string }).text)
+            .join(' ')
+            .trim()
+          if (before.endsWith('?')) return
           const choices = input.choices?.length ? ` ${input.choices.join(', ')}?` : ''
           speaker.say(speakable(input.question) + choices)
         }

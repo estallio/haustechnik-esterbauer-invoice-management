@@ -50,6 +50,13 @@ describe('useSpokenAnswers', () => {
     expect(said.slice(2)).toEqual(['Für welchen Kunden? Huber, Neuer Kunde?'])
   })
 
+  it('does not read the question card again when the answer just asked it', () => {
+    const { rerender } = renderHook(({ messages }) => useSpokenAnswers('c1', messages, true), { initialProps: { messages: [] as UIMessage[] } })
+    const ask = { type: 'tool-ask_user', toolCallId: 't1', state: 'input-available', input: { question: 'Für welchen Kunden soll das neue Angebot sein?', choices: ['Huber'] } }
+    rerender({ messages: [assistant('a1', [{ type: 'text', text: 'Für welchen Kunden soll das Angebot sein?', state: 'done' }, ask])] })
+    expect(said).toEqual(['Für welchen Kunden soll das Angebot sein?'])
+  })
+
   it('reads nothing when switched off or after opening another chat', () => {
     const a = assistant('a1', [{ type: 'text', text: 'Hallo.', state: 'done' }])
     const { rerender } = renderHook(({ chat, messages, on }) => useSpokenAnswers(chat, messages, on), { initialProps: { chat: 'c1', messages: [] as UIMessage[], on: false } })

@@ -21,13 +21,13 @@
     "@mastra/mcp": "^2.11.0",
     "@mastra/memory": "^1.41.3",
     "@mastra/pg": "^1.38.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.0.187",
     "hono": "^4.13.23",
     "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",

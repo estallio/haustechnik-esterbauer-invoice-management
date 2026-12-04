@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isConversationSupported } from './conversation'
 import type { Conversation, ConversationPhase } from './conversation'
+import { VOICE_PROVIDERS, setVoiceProvider, useVoiceProvider } from './voiceProvider'
+import type { VoiceProvider } from './voiceProvider'
 import { RecordingWaveform } from './RecordingWaveform'
 import { setSpeakAnswers, speaker, useSpeakAnswers } from './speech'
 import { transcribeAudio } from './transcribe'
@@ -65,6 +67,7 @@ export function Composer({
   live.current = { text, autoSend, busy, onSend }
 
   const speakAnswers = useSpeakAnswers()
+  const { provider, openaiAvailable } = useVoiceProvider()
   const transcription = useTranscription(transcribe, (spoken) => {
     const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
     const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
@@ -328,6 +331,18 @@ export function Composer({
           <input type="checkbox" checked={speakAnswers} onChange={(e) => setSpeakAnswers(e.target.checked)} />
           Vorlesen
         </label>
+        {openaiAvailable && (
+          <label className="as-auto as-auto-next" title="Wer das Gespräch führt (Vergleich)">
+            Gespräch:
+            <select className="as-provider" value={provider} disabled={talking} onChange={(e) => setVoiceProvider(e.target.value as VoiceProvider)}>
+              {VOICE_PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
     </>
   )

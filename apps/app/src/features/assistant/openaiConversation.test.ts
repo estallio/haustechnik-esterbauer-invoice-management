@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { transcriptionContext } from './openaiConversation'
+import { isHintEcho, transcriptionContext } from './openaiConversation'
 
 describe('transcriptionContext', () => {
   const base = 'Installateur spricht mit seiner Rechnungs-App. Kunden: Maria Brenner, Bäckerei Huber GmbH.'
@@ -17,5 +17,21 @@ describe('transcriptionContext', () => {
     expect(prompt).toContain('Soll ich das so übernehmen?“')
     expect(prompt.length).toBeLessThan(base.length + 340)
     expect(transcriptionContext(base, '  ')).toBe(base)
+  })
+})
+
+describe('isHintEcho', () => {
+  const hint =
+    'Installateur (Sanitär, Heizung, Lüftung) spricht mit seiner Rechnungs-App: Angebote, Rechnungen, Positionen, Kunden. Marken: Viega, Geberit. Kunden: Bäckerei Huber GmbH, Gemeinde Altenberg bei Linz, Maria Brenner.'
+
+  it('recognises the hint coming back as the transcript (also with other punctuation)', () => {
+    expect(isHintEcho('Installateur, Sanitär, Heizung, Lüftung spricht mit seiner Rechnungs-App. Angebote, Rechnungen, Positionen, Kunden.', [hint])).toBe(true)
+    expect(isHintEcho('Marken: Viega, Geberit. Kunden: Bäckerei Huber GmbH, Gemeinde Altenberg bei Linz', ['x', hint])).toBe(true)
+  })
+
+  it('keeps real replies, even a customer name said on its own', () => {
+    expect(isHintEcho('Gemeinde Altenberg bei Linz', [hint])).toBe(false)
+    expect(isHintEcho('Nein, lass das, wir machen das später mit den Angeboten von Maria Brenner.', [hint])).toBe(false)
+    expect(isHintEcho('', [hint])).toBe(false)
   })
 })

@@ -24,6 +24,19 @@ const CONTEXT_CHARS = 300
  * just said, as the text the reply follows. Without it a two-word answer („das neueste“) is matched to the nearest word
  * of the hint („Bäckerei“); the realtime model itself hears the audio and is not affected.
  */
+const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const ECHO_MIN_CHARS = 45
+/**
+ * Whether a transcript is the hint coming back: on very short or unclear audio (an interruption, a cough) the
+ * transcription model sometimes returns its prompt instead of what was said. Short texts (a customer's name said on its
+ * own) are never treated as an echo.
+ */
+export function isHintEcho(transcript: string, hints: readonly string[]): boolean {
+  const text = normalize(transcript)
+  if (text.length < ECHO_MIN_CHARS) return false
+  return hints.some((hint) => normalize(hint).includes(text))
+}
+
 export function transcriptionContext(base: string, assistantSaid: string): string {
   const said = assistantSaid.replace(/\s+/g, ' ').trim()
   if (!said) return base
@@ -173,10 +186,16 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
       /** Per response: the output item its text came from last (a new item = a new sentence, needs a space). */
       const textItem: Record<string, string> = {}
       /** The visible transcript of the next reply gets the assistant's last words as context. */
+      /** The hints in use (the latest two: a reply may still be transcribed with the one before). */
+      const hints: string[] = session.transcription ? [session.transcription.prompt] : []
+      /** What the user said, or '' when the transcription only echoed its hint. */
+      const said = (text: string) => (isHintEcho(text, hints) ? '' : text)
       const updateTranscriptionHint = (assistantSaid: string) => {
         const t = session.transcription
         if (!t) return
-        const transcription = { model: t.model, language: 'de', prompt: transcriptionContext(t.prompt, assistantSaid) }
+        const prompt = transcriptionContext(t.prompt, assistantSaid)
+        hints.splice(0, hints.length, ...[t.prompt, hints.at(-1), prompt].filter((h): h is string => !!h))
+        const transcription = { model: t.model, language: 'de', prompt }
         send({ type: 'session.update', session: { type: 'realtime', audio: { input: { transcription } } } })
       }
       let lastView = ''
@@ -250,19 +269,19 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           case 'conversation.item.input_audio_transcription.delta': {
             const id = String(event.item_id)
             userText[id] = (userText[id] ?? '') + String(event.delta ?? '')
-            setPartial(userText[id]!.trim())
+            setPartial(said(userText[id]!.trim()))
             break
           }
           case 'input_audio_buffer.committed': {
             const id = String(event.item_id)
-            setMessages([...messages(), { id, role: 'user', parts: [{ type: 'text', text: (userText[id] ?? '').trim() || '…' }] }])
+            setMessages([...messages(), { id, role: 'user', parts: [{ type: 'text', text: said((userText[id] ?? '').trim()) || '…' }] }])
             go('thinking')
             respond()
             break
           }
           case 'conversation.item.input_audio_transcription.completed': {
             const id = String(event.item_id)
-            const text = String(event.transcript ?? '').trim()
+            const text = said(String(event.transcript ?? '').trim())
             patch(id, (m) => ({ ...m, parts: [{ type: 'text', text: text || '…' }] }))
             setPartial('')
             break

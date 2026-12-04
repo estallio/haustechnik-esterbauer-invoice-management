@@ -258,6 +258,9 @@ nach Bestätigung.
     bräuchten zusätzlich TTS (z. B. Voxtral TTS) – offen.
   - **Vorlesen (04.12.2026):** Schalter „Vorlesen“; Voxtral TTS (Stimme „Heidi“, deutsch) über `POST /agent/speech`,
     Satz für Satz, während die Antwort noch entsteht – der erste Satz ist ≈ 1 s nach seinem Eintreffen zu hören.
+  - **Gesprächsmodus (04.12.2026):** freihändig – zuhören (Voxtral Realtime mit Satzende-Erkennung) → senden → vorlesen →
+    wieder zuhören, Reinreden unterbricht. Komplett bei Mistral (EU). Satzende → erster Ton ≈ 4–4,5 s; Sprach-zu-Sprach-
+    Modelle anderer Anbieter (< 1 s) sind als Vergleich geplant.
 - **Aufnahme**
   - `MediaRecorder` mit `isTypeSupported`-Probe: `audio/webm;codecs=opus`, sonst `audio/mp4`.
   - Safari/WKWebView kann WebM/Opus erst ab Safari 18.4, ältere macOS-Versionen liefern mp4/AAC

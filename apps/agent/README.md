@@ -61,7 +61,9 @@ Der Browser streamt das Mikrofon als Binär-Frames (PCM 16 bit LE, 16 kHz, mono,
 `language=de`, 240 ms Verzögerung und einer kurzen Liste von Marken/Fachwörtern als `context_bias` (`DOMAIN_TERMS` in
 `src/realtime.ts`; im Test: „Viega“ statt „Vega“, bei Rauschen kein erfundener Text). Grenzen: 2 Minuten Audio, 64 kB je Frame.
 Gemessen (04.12.2026, 8 s Satz): erste Wörter ≈ 0,3–0,5 s hinter der Sprache, fertiger Text 0,4–0,8 s nach dem Ende.
-Ohne `MISTRAL_API_KEY` liefert der Endpunkt den festen Mock-Satz. Ein Reverse Proxy vor dem Agenten muss für diesen Pfad
+Mit `?turns=1` (Gesprächsmodus) schaltet der Agent Voxtrals Satzende-Erkennung ein (`turn_detection`, `TURN_DETECTION` in
+`src/realtime.ts`: mindestens 500 ms Pause, spätestens nach 2,5 s) und reicht `{"type":"turn","event":"start"|"eager_end"|
+"resume"|"end"}` an den Browser weiter. Ohne `MISTRAL_API_KEY` liefert der Endpunkt den festen Mock-Satz. Ein Reverse Proxy vor dem Agenten muss für diesen Pfad
 WebSocket-Upgrades durchlassen (Vite-Dev-Proxy: `ws: true`).
 
 ## Sprachausgabe (`POST /agent/speech`)

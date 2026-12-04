@@ -12,6 +12,7 @@ import './assistant.css'
 import { openStoredChat, resetChat, sessionFor } from './chat'
 import type { ChatSession } from './chat'
 import { ChatHistory } from './ChatHistory'
+import { useConversation } from './conversation'
 import { Composer } from './Composer'
 import { chatStore, chatTitle } from './history'
 import { LiveStatus, MessageView, activityLabel, useRunClock } from './Messages'
@@ -46,7 +47,10 @@ export function AssistantPanel() {
   // „Vorlesen“: new answers are read aloud while they stream in.
   const speakAnswers = useSpeakAnswers()
   const speaking = useSpeaking()
-  useSpokenAnswers(session.chatId, messages, speakAnswers)
+  // „Gespräch“: hands-free; sends what was said, reads the answer, listens again.
+  const conversation = useConversation({ onSend: (text) => send(text), working, speaking })
+  const talking = conversation.phase !== 'off'
+  useSpokenAnswers(session.chatId, messages, speakAnswers || talking)
 
   const switchTo = (next: () => void) => {
     speaker.stop()
@@ -197,7 +201,7 @@ export function AssistantPanel() {
           </div>
         )}
       </div>
-      {speaking && (
+      {speaking && !talking && (
         <div className="as-speaking" role="status">
           <Volume2 className="size-3.5" aria-hidden="true" />
           <span className="flex-1">Liest vor …</span>
@@ -206,7 +210,7 @@ export function AssistantPanel() {
           </button>
         </div>
       )}
-      <Composer busy={busy} awaiting={awaiting} onSend={send} onStop={() => void stop()} focusKey={version} />
+      <Composer conversation={conversation} busy={busy} awaiting={awaiting} onSend={send} onStop={() => void stop()} focusKey={version} />
     </div>
   )
 }

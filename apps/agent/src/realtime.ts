@@ -3,8 +3,9 @@
 // The agent relays to Mistral Voxtral Realtime (EU endpoint, key stays on the server). Audio and text are never stored
 // or logged.
 //
-// Browser → agent: binary PCM frames, text `{"type":"end"}`.
-// Agent → browser: `{"type":"ready"}`, `{"type":"delta","text"}`, `{"type":"done","text"}`, `{"type":"error","message"}`.
+// Browser → agent: binary PCM frames, text `{"type":"end"}`. `?turns=1`: Voxtral's end-of-turn detection (conversation mode).
+// Agent → browser: `{"type":"ready"}`, `{"type":"delta","text"}`, `{"type":"done","text"}`, `{"type":"error","message"}`,
+// with `turns=1` also `{"type":"turn","event":"start"|"eager_end"|"resume"|"end"}`.
 import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -51,7 +52,16 @@ export interface RealtimeDeps {
   upstreamUrl?: string
 }
 
-type ToClient = { type: 'ready' } | { type: 'delta'; text: string } | { type: 'done'; text: string } | { type: 'error'; message: string }
+/**
+ * End-of-turn detection for the conversation mode: Voxtral scores whether the speaker is still in a meaningful segment;
+ * a turn ends after at least 500 ms pause once the score falls, at the latest after 2.5 s pause.
+ */
+export const TURN_DETECTION = { start_threshold: 0.5, eager_end_threshold: 0.5, end_threshold: 0.33, min_silence_ms: 500, end_timeout_ms: 2500 }
+const TURN_EVENTS = new Set(['start', 'eager_end', 'resume', 'end'])
+
+type ToClient =
+  | { type: 'turn'; event: string }
+  | { type: 'ready' } | { type: 'delta'; text: string } | { type: 'done'; text: string } | { type: 'error'; message: string }
 
 const MESSAGES = {
   upstream: 'Die Spracherkennung ist gerade nicht erreichbar. Bitte versuche es noch einmal oder tippe den Text.',
@@ -99,14 +109,17 @@ export function attachRealtime(server: Server, deps: RealtimeDeps): WebSocketSer
     if (path !== REALTIME_PATH) return socket.destroy()
     if (!originAllowed(request, deps.config.allowedOrigins)) return reject(socket, 403, 'Forbidden')
     authenticate(deps.config.apiUrl, headersOf(request), deps.fetchImpl).then(
-      () => wss.handleUpgrade(request, socket, head, (client) => session(client, deps)),
+      () => {
+        const turns = new URLSearchParams((request.url ?? '').split('?')[1] ?? '').get('turns') === '1'
+        wss.handleUpgrade(request, socket, head, (client) => session(client, deps, turns))
+      },
       (error: unknown) => reject(socket, error instanceof AuthError && error.status === 401 ? 401 : 502, error instanceof AuthError && error.status === 401 ? 'Unauthorized' : 'Bad Gateway'),
     )
   })
   return wss
 }
 
-function session(client: WebSocket, deps: RealtimeDeps) {
+function session(client: WebSocket, deps: RealtimeDeps, turns: boolean) {
   const send = (message: ToClient) => {
     if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message))
   }
@@ -153,6 +166,7 @@ function session(client: WebSocket, deps: RealtimeDeps) {
           target_streaming_delay_ms: STREAMING_DELAY_MS,
           language: 'de',
           context_bias: DOMAIN_TERMS,
+          ...(turns ? { turn_detection: TURN_DETECTION } : {}),
         },
       }),
     )
@@ -168,6 +182,7 @@ function session(client: WebSocket, deps: RealtimeDeps) {
       return
     }
     if (event.type === 'transcription.text.delta' && typeof event.text === 'string') send({ type: 'delta', text: event.text })
+    else if (turns && event.type?.startsWith('turn.') && TURN_EVENTS.has(event.type.slice(5))) send({ type: 'turn', event: event.type.slice(5) })
     else if (event.type === 'transcription.done') {
       send({ type: 'done', text: typeof event.text === 'string' ? event.text.trim() : '' })
       client.close(1000)

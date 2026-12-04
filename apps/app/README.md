@@ -136,6 +136,14 @@ Maximal 2 Minuten je Aufnahme (danach stoppt sie von selbst), Server-Limit 25 MB
 und seine Rückfragen werden **Satz für Satz** vorgelesen, schon während er noch schreibt (`speech.ts`: Markdown → gesprochener
 Text, fertige Sätze → `POST /agent/speech`, Wiedergabe der Reihe nach über Web Audio). Ältere Nachrichten und wieder geöffnete
 Chats werden nicht vorgelesen. Sprechen, Senden, „Neuer Chat“ oder „Stopp“ (Leiste „Liest vor …“) beenden das Vorlesen.
+
+**Gespräch (freihändig).** Knopf mit der Welle neben dem Mikrofon: das Mikrofon bleibt offen (Echo-Unterdrückung an), die
+Wörter erscheinen live, Voxtral erkennt das Ende eines Satzes (semantische Pausenerkennung, ≥ 0,5 s Pause) und der Text geht
+von selbst ab; die Antwort wird vorgelesen, danach hört er wieder zu. **Reinreden unterbricht** das Vorlesen (mindestens zwei
+Wörter, die nicht aus der Vorlese-Stimme stammen; das Echo der eigenen Stimme wird herausgefiltert). Braucht das Modell länger
+als 2,5 s, sagt er „Einen Moment.“. Ende: Knopf ×, Esc, „Gespräch beenden“ / „Ende“ / „Danke, das war’s“, oder 30 s lang
+nichts gesagt. Gemessen (04.12.2026): Satzende → erster Ton ≈ 4–4,5 s (≈ 2,3 s Satzende-Erkennung, ≈ 2 s Modell + Stimme),
+bei langsamer Modellantwort mehr. Code: `conversation.ts` (Ablauf), `realtime.ts` (`MicCapture`, `?turns=1`).
 **Datenschutz:** Die Aufnahme liegt nur im Arbeitsspeicher, wird nicht gespeichert und geht über den Agent-Server an Mistral
 (Voxtral, EU-Endpunkt); nur der Text bleibt. **Tauri:** macOS braucht `NSMicrophoneUsageDescription` in der `Info.plist` und das
 Entitlement `com.apple.security.device.audio-input`, Windows/WebView2 fragt von selbst (siehe `docs/AGENT-KONZEPT.md`, Abschnitt

@@ -123,9 +123,15 @@ class Speaker {
   private source: AudioBufferSourceNode | null = null
   private abort = new AbortController()
   private running = false
+  /** What the current (or last) read-out said – the conversation mode ignores it when the mic hears it back. */
+  recentText = ''
+
+  /** After `stop` the rest of that answer stays silent, until the next message (`unlock`). */
+  private muted = false
 
   /** Called on a user gesture (send, toggle): browsers only allow sound after one. */
   unlock() {
+    this.muted = false
     if (typeof AudioContext === 'undefined') return
     this.ctx ??= new AudioContext()
     if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {})
@@ -133,8 +139,9 @@ class Speaker {
 
   say(text: string) {
     const clean = text.trim()
-    if (!clean || typeof AudioContext === 'undefined') return
+    if (!clean || this.muted || typeof AudioContext === 'undefined') return
     this.ctx ??= new AudioContext()
+    this.recentText = this.running ? `${this.recentText} ${clean}` : clean
     const signal = this.abort.signal
     // Fetch right away (the previous piece may still be playing), decode in order.
     for (let i = 0; i < clean.length; i += MAX_PIECE) {
@@ -174,6 +181,7 @@ class Speaker {
   }
 
   stop() {
+    this.muted = true
     this.abort.abort()
     this.abort = new AbortController()
     this.queue = []

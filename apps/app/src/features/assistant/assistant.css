@@ -48,6 +48,8 @@
 .as-ptt > .flex-1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .as-kb { flex: none; border: 1px solid var(--color-line-2); border-radius: 5px; padding: 0 5px; background: var(--color-muted-bg); font-size: 11px; }
 .as-auto-next { margin-left: 8px; }
+.as-note { display: flex; align-items: flex-start; gap: 6px; border: 1px solid var(--color-line-2); background: var(--color-muted-bg); color: var(--color-ink-2); border-radius: 10px; padding: 6px 8px; font-size: 12.5px; }
+.as-talk-tag { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-brand-strong); flex: none; }
 .as-speaking { display: flex; align-items: center; gap: 6px; margin: 0 12px 6px; font-size: 12px; color: var(--color-brand-strong); }
 .as-speaking button { border: 1px solid var(--color-line-2); background: #fff; border-radius: 999px; padding: 1px 8px; font: inherit; color: var(--color-ink-2); }
 .as-auto { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; flex: none; }

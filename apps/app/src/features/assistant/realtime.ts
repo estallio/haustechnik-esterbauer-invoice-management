@@ -44,9 +44,15 @@ export function isRealtimeSupported(): boolean {
   return typeof WebSocket !== 'undefined' && typeof AudioWorkletNode !== 'undefined' && typeof AudioContext !== 'undefined'
 }
 
-const defaultUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/agent/transcribe/realtime`
+const defaultUrl = (turns: boolean) =>
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/agent/transcribe/realtime${turns ? '?turns=1' : ''}`
 
-type ServerMessage = { type: 'ready' } | { type: 'delta'; text: string } | { type: 'done'; text: string } | { type: 'error'; message: string }
+/** Voxtral's end-of-turn detection (conversation mode): start, probably done, went on, done. */
+export type TurnEvent = 'start' | 'eager_end' | 'resume' | 'end'
+
+type ServerMessage =
+  | { type: 'turn'; event: TurnEvent }
+  | { type: 'ready' } | { type: 'delta'; text: string } | { type: 'done'; text: string } | { type: 'error'; message: string }
 
 /**
  * One live recording. Open it as early as possible (the socket handshake runs while the mic starts), `attach` the mic,
@@ -64,11 +70,15 @@ export class RealtimeTranscription {
   private finalText: string | null = null
   private error: Error | null = null
 
+  private readonly onTurn: ((event: TurnEvent) => void) | undefined
+
   constructor(
     private readonly onPartial: (text: string) => void,
-    url: string = defaultUrl(),
+    url?: string,
+    options: { onTurn?: (event: TurnEvent) => void } = {},
   ) {
-    this.ws = new WebSocket(url)
+    this.onTurn = options.onTurn
+    this.ws = new WebSocket(url ?? defaultUrl(!!options.onTurn))
     this.ws.binaryType = 'arraybuffer'
     this.ws.onopen = () => {
       for (const buffer of this.queue.splice(0)) this.ws.send(buffer)
@@ -86,7 +96,8 @@ export class RealtimeTranscription {
       } else if (message.type === 'done') {
         this.finalText = (message.text || this.text).trim()
         this.settle?.resolve(this.finalText)
-      } else if (message.type === 'error') this.fail(message.message)
+      } else if (message.type === 'turn') this.onTurn?.(message.event)
+      else if (message.type === 'error') this.fail(message.message)
     }
     this.ws.onerror = () => this.fail()
     this.ws.onclose = () => {
@@ -100,6 +111,16 @@ export class RealtimeTranscription {
     this.error = new Error(message)
     this.settle?.reject(this.error)
     this.detach()
+  }
+
+  /** Text recognised so far. */
+  get current(): string {
+    return this.text.trim()
+  }
+
+  /** Audio from a shared microphone (conversation mode); `attach` does the same for a single recording. */
+  push(buffer: ArrayBuffer) {
+    this.send(buffer)
   }
 
   private send(buffer: ArrayBuffer) {
@@ -162,5 +183,55 @@ export class RealtimeTranscription {
     this.settle?.resolve('')
     this.detach()
     if (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN) this.ws.close()
+  }
+}
+
+/**
+ * The microphone for a whole conversation: one stream (echo cancellation on, so the read-out is not heard back), one
+ * AudioContext, PCM 16 kHz chunks to whoever listens right now, and an analyser for the waveform.
+ */
+export class MicCapture {
+  analyser: AnalyserNode | null = null
+  private stream: MediaStream | null = null
+  private ctx: AudioContext | null = null
+  private node: AudioWorkletNode | null = null
+  private listener: ((pcm: ArrayBuffer) => void) | null = null
+
+  async start(): Promise<void> {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    this.stream = stream
+    const ctx = new AudioContext()
+    this.ctx = ctx
+    await ctx.audioWorklet.addModule(workletUrl())
+    const source = ctx.createMediaStreamSource(stream)
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 2048
+    source.connect(analyser)
+    this.analyser = analyser
+    const node = new AudioWorkletNode(ctx, 'hte-pcm16', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 })
+    node.port.onmessage = (event: MessageEvent<{ pcm: ArrayBuffer }>) => {
+      if (event.data.pcm.byteLength > 0) this.listener?.(event.data.pcm)
+    }
+    source.connect(node)
+    const mute = ctx.createGain()
+    mute.gain.value = 0
+    node.connect(mute).connect(ctx.destination)
+    this.node = node
+  }
+
+  /** Where the audio goes now (null: nowhere, the mic stays open). */
+  listen(listener: ((pcm: ArrayBuffer) => void) | null) {
+    this.listener = listener
+  }
+
+  stop() {
+    this.listener = null
+    this.node?.disconnect()
+    for (const track of this.stream?.getTracks() ?? []) track.stop()
+    void this.ctx?.close().catch(() => {})
+    this.node = null
+    this.stream = null
+    this.ctx = null
+    this.analyser = null
   }
 }

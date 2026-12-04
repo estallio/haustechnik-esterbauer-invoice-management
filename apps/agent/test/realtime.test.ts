@@ -57,6 +57,9 @@ beforeAll(async () => {
       const message = JSON.parse(data.toString()) as { type: string }
       log.push(message)
       if (message.type === 'session.update') socket.send(JSON.stringify({ type: 'session.updated' }))
+      if (message.type === 'input_audio.append' && log.length === 2 && (log[0]!.session as { turn_detection?: unknown }).turn_detection) {
+        socket.send(JSON.stringify({ type: 'turn.start', time_s: 0 }))
+      }
       if (message.type === 'input_audio.append' && upstreamError) {
         socket.send(JSON.stringify({ type: 'error', error: { message: 'internal detail sk-123', code: 3000 } }))
       }
@@ -103,6 +106,18 @@ describe('realtime transcription', () => {
     expect((log[0]!.session as { context_bias: string[] }).context_bias).toContain('Viega')
     expect(log.filter((m) => m.type === 'input_audio.append')).toHaveLength(2)
     expect(log.at(-1)).toEqual({ type: 'input_audio.end' })
+    await a.close()
+  })
+
+  it('turns on end-of-turn detection on request and forwards the turn events', async () => {
+    const a = await agent()
+    const before = received.length
+    const plain = await run(a.url, [Buffer.alloc(3200)])
+    expect(plain.messages.some((m) => m.type === 'turn')).toBe(false)
+    expect(received[before]![0]!.session).not.toHaveProperty('turn_detection')
+    const result = await run(`${a.url}?turns=1`, [Buffer.alloc(3200)])
+    expect(received[before + 1]![0]!.session).toMatchObject({ turn_detection: { min_silence_ms: 500 } })
+    expect(result.messages).toContainEqual({ type: 'turn', event: 'start' })
     await a.close()
   })
 

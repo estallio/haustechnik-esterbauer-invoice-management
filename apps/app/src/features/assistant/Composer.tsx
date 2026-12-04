@@ -3,9 +3,11 @@
 // speech-to-text the words appear in the textarea while speaking (read-only until the recording ends).
 // While the assistant waits for an answer (question or confirmation card), the composer takes the focus and holding Space in the
 // empty composer talks (like Strg+Leertaste) – with „Automatisch senden“ a spoken answer goes straight back.
-import { ArrowUp, Check, Mic, Square, TriangleAlert, X } from 'lucide-react'
+import { ArrowUp, AudioLines, Check, Info, Mic, Square, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { isConversationSupported } from './conversation'
+import type { Conversation, ConversationPhase } from './conversation'
 import { RecordingWaveform } from './RecordingWaveform'
 import { setSpeakAnswers, speaker, useSpeakAnswers } from './speech'
 import { transcribeAudio } from './transcribe'
@@ -22,6 +24,13 @@ function readAutoSend(): boolean {
   }
 }
 
+const PHASE_TEXT: Record<Exclude<ConversationPhase, 'off'>, string> = {
+  starting: 'Mikrofon wird gestartet …',
+  listening: 'Ich höre zu …',
+  thinking: 'Denkt nach …',
+  speaking: 'Spricht – reinreden unterbricht',
+}
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 export function Composer({
@@ -32,6 +41,7 @@ export function Composer({
   focusKey,
   transcribe = transcribeAudio,
   realtime,
+  conversation,
 }: {
   busy: boolean
   /** The assistant waits for an answer or a confirmation: focus here, Space (empty composer) talks. */
@@ -43,6 +53,8 @@ export function Composer({
   transcribe?: Transcribe
   /** Live text while speaking (default: where the browser supports it); tests switch it off. */
   realtime?: boolean
+  /** Conversation mode (hands-free): shown instead of the normal controls while it runs. */
+  conversation?: Conversation
 }) {
   const [text, setText] = useState('')
   const [autoSend, setAutoSend] = useState(readAutoSend)
@@ -90,9 +102,10 @@ export function Composer({
     if (awaiting) ref.current?.focus({ preventScroll: true })
   }, [awaiting])
 
-  // While speaking live: the draft plus what was recognised so far.
-  const showsLive = voiceActive && partial !== ''
-  const shown = showsLive ? (text.trim() ? `${text.trimEnd()} ${partial}` : partial) : text
+  const talking = !!conversation && conversation.phase !== 'off'
+  // While speaking live: the draft plus what was recognised so far (in a conversation: only what is said now).
+  const showsLive = (voiceActive && partial !== '') || talking
+  const shown = talking ? conversation.partial : showsLive ? (text.trim() ? `${text.trimEnd()} ${partial}` : partial) : text
 
   // Grow with the content (max. 160 px, see CSS); keep the newest words in view.
   useEffect(() => {
@@ -177,7 +190,11 @@ export function Composer({
           className={showsLive ? 'as-live-text' : undefined}
           aria-label="Nachricht an den Assistenten"
           placeholder={
-            transcribing ? 'Transkribiere …' : recording ? 'Ich höre zu …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
+            talking
+              ? conversation.phase === 'listening'
+                ? 'Sprich einfach – ich schicke es ab, sobald du fertig bist.'
+                : ''
+              : transcribing ? 'Transkribiere …' : recording ? 'Ich höre zu …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
           }
           onChange={(e) => setText(e.target.value)}
           onCompositionStart={() => (composing.current = true)}
@@ -200,6 +217,15 @@ export function Composer({
             }
           }}
         />
+        {conversation?.notice && !talking && (
+          <div className="as-note" role="status">
+            <Info className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{conversation.notice}</span>
+            <button type="button" className="as-err-x" aria-label="Hinweis schließen" onClick={conversation.clearNotice}>
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {error && (
           <div className="as-err" role="alert">
             <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -209,6 +235,25 @@ export function Composer({
             </button>
           </div>
         )}
+        {talking ? (
+          <div className="as-cbar" aria-label="Gespräch läuft">
+            <button type="button" className="as-rb" aria-label="Gespräch beenden" onClick={conversation.stop}>
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+            {conversation.phase === 'listening' ? (
+              <RecordingWaveform analyserRef={conversation.analyserRef} active />
+            ) : (
+              <span className="as-vstate" role="status">
+                {conversation.phase !== 'speaking' && <span className="as-spin" aria-hidden="true" />}
+                {PHASE_TEXT[conversation.phase as Exclude<ConversationPhase, 'off'>]}
+              </span>
+            )}
+            <span className="as-talk-tag">
+              <AudioLines className="size-3.5" aria-hidden="true" />
+              Gespräch
+            </span>
+          </div>
+        ) : (
         <div className="as-cbar">
           {voiceActive ? (
             <button type="button" className="as-rb" aria-label="Aufnahme abbrechen" onClick={cancel}>
@@ -231,6 +276,16 @@ export function Composer({
             </span>
           )}
           {!voiceActive && <span className="flex-1" />}
+          {conversation && !voiceActive && isConversationSupported() && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" className="as-rb" aria-label="Gespräch starten" onClick={() => void conversation.start()}>
+                  <AudioLines className="size-3.5" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Gespräch: freihändig sprechen, Antworten werden vorgelesen (Esc beendet)</TooltipContent>
+            </Tooltip>
+          )}
           {!transcribing && status !== 'starting' && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -258,6 +313,7 @@ export function Composer({
               </button>
             ))}
         </div>
+        )}
       </div>
       <div className="as-ptt">
         <span className="as-kb">{awaiting ? 'Leertaste' : 'Strg Leertaste'}</span>

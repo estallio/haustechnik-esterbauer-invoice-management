@@ -73,7 +73,7 @@ Design-Entwürfe (privat, claude.ai):
   OpenAI- oder Anthropic-Modelle**.
 - **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
   Aufnahme-Animation, **Live-Text beim Sprechen** über Voxtral Realtime) oder schreibt; Antworten kann er auf Wunsch **vorlesen**
-  (Voxtral TTS, deutsche Stimme). Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
+  (Voxtral TTS, deutsche Stimme); im **Gesprächsmodus** spricht man freihändig mit ihm (zuhören → antworten → zuhören). Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
   zum Vergleich), passt die Ansicht an und führt Aktionen aus – direkt, sichtbar und rückgängig zu machen (Details
   unten).
 - Fähigkeiten:

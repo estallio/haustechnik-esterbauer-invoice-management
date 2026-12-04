@@ -72,7 +72,7 @@ Design-Entwürfe (privat, claude.ai):
 - Modell: **DeepSeek V4.1 Flash, gehostet von Mistral** (Reasoning „None“ – im Test gleich gut, gut doppelt so schnell wie „Low“, Entscheidung 04.12.2026), Spracherkennung Mistral Voxtral – **keine
   OpenAI- oder Anthropic-Modelle**.
 - **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
-  Aufnahme-Animation) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
+  Aufnahme-Animation, **Live-Text beim Sprechen** über Voxtral Realtime) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege
   zum Vergleich), passt die Ansicht an und führt Aktionen aus – direkt, sichtbar und rückgängig zu machen (Details
   unten).
 - Fähigkeiten:

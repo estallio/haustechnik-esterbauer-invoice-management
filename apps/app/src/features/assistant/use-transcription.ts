@@ -1,6 +1,9 @@
 // Microphone recording for the assistant (pattern: s4e-platform use-transcription): MediaRecorder + AnalyserNode for the
-// waveform; the recording goes to POST /agent/transcribe and comes back as text. The audio only exists in memory.
+// waveform. Live mode (default where the browser can): the mic also streams to Voxtral Realtime and the text appears
+// while speaking (`partial`); the final text is there ~0.5 s after stopping. If the live socket fails, the recording
+// goes to POST /agent/transcribe as before. The audio only exists in memory.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { RealtimeTranscription, isRealtimeSupported } from './realtime'
 
 export type TranscriptionStatus = 'idle' | 'starting' | 'recording' | 'transcribing' | 'error'
 
@@ -42,8 +45,12 @@ export const transcriptionErrorText = (error: TranscriptionError | null, detail?
   }
 }
 
-export function useTranscription(transcribe: Transcribe, onText: (text: string) => void) {
+export function useTranscription(transcribe: Transcribe, onText: (text: string) => void, options: { realtime?: boolean } = {}) {
+  const realtime = options.realtime ?? isRealtimeSupported()
   const [status, setStatus] = useState<TranscriptionStatus>('idle')
+  /** Live text of the running recording (realtime mode). */
+  const [partial, setPartial] = useState('')
+  const liveRef = useRef<RealtimeTranscription | null>(null)
   const [error, setError] = useState<TranscriptionError | null>(null)
   const [errorDetail, setErrorDetail] = useState<string | undefined>()
   const [elapsed, setElapsed] = useState(0)
@@ -75,10 +82,17 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
     audioCtxRef.current = null
   }, [])
 
+  const dropLive = useCallback(() => {
+    liveRef.current?.cancel()
+    liveRef.current = null
+    setPartial('')
+  }, [])
+
   useEffect(
     () => () => {
       requestRef.current?.abort()
       requestRef.current = null
+      liveRef.current?.cancel()
       cleanup()
     },
     [cleanup],
@@ -87,11 +101,12 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
   const cancel = useCallback(() => {
     requestRef.current?.abort()
     requestRef.current = null
+    dropLive()
     cleanup()
     setError(null)
     setStatus('idle')
     setElapsed(0)
-  }, [cleanup])
+  }, [cleanup, dropLive])
 
   const fail = useCallback((code: TranscriptionError, detail?: string) => {
     requestRef.current = null
@@ -111,12 +126,26 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
     requestRef.current = request
     setError(null)
     setElapsed(0)
+    setPartial('')
     setStatus('starting')
+    // The socket handshake runs while the browser starts the microphone.
+    let live: RealtimeTranscription | null = null
+    if (realtime) {
+      try {
+        live = new RealtimeTranscription((text) => {
+          if (!request.signal.aborted) setPartial(text)
+        })
+      } catch {
+        live = null
+      }
+    }
+    liveRef.current = live
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       // The permission may arrive after the panel closed or the recording was cancelled.
       if (request.signal.aborted) {
         for (const track of stream.getTracks()) track.stop()
+        live?.cancel()
         return
       }
       streamRef.current = stream
@@ -128,8 +157,15 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
         analyser.fftSize = 2048
         source.connect(analyser)
         analyserRef.current = analyser
+        // A live socket that cannot get the audio is dropped; the batch upload takes over.
+        live?.attach(audioCtx, source).catch(() => {
+          live?.cancel()
+          if (liveRef.current === live) liveRef.current = null
+        })
       } catch {
-        // The waveform is optional; recording works without an analyser.
+        // The waveform is optional; recording works without an analyser (and then without live text).
+        live?.cancel()
+        liveRef.current = null
       }
       const mimeType = pickRecorderMimeType()
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
@@ -142,23 +178,46 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
       recorder.onstop = async () => {
         const seconds = (Date.now() - startedAt) / 1000
         const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
-        cleanup()
-        if (request.signal.aborted) return
+        if (request.signal.aborted) return cleanup()
         if (blob.size === 0 || seconds * 1000 < MIN_RECORDING_MS) {
+          cleanup()
+          dropLive()
           requestRef.current = null
           setStatus('idle')
           setElapsed(0)
           return
         }
         setStatus('transcribing')
+        // Live mode: the last samples still have to leave the worklet, so the audio graph stays until the text is there.
+        const running = liveRef.current
+        if (running && !running.failed) {
+          try {
+            const text = await running.finish()
+            cleanup()
+            if (request.signal.aborted) return
+            liveRef.current = null
+            setPartial('')
+            if (text.trim()) onTextRef.current(text.trim())
+            requestRef.current = null
+            setStatus('idle')
+            return
+          } catch {
+            if (request.signal.aborted) return cleanup()
+            // falls back to the batch upload below
+          }
+        }
+        cleanup()
+        liveRef.current = null
         try {
           const text = await transcribeRef.current(blob, request.signal, seconds)
+          setPartial('')
           if (request.signal.aborted) return
           if (text.trim()) onTextRef.current(text.trim())
           requestRef.current = null
           setStatus('idle')
         } catch (caught) {
           if (request.signal.aborted) return
+          setPartial('')
           fail('failed', caught instanceof Error ? caught.message : undefined)
         }
       }
@@ -172,10 +231,11 @@ export function useTranscription(transcribe: Transcribe, onText: (text: string) 
     } catch (caught) {
       if (request.signal.aborted) return
       cleanup()
+      dropLive()
       const name = caught instanceof DOMException ? caught.name : ''
       fail(name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'no-device' : 'failed')
     }
-  }, [cleanup, fail, stop])
+  }, [cleanup, dropLive, fail, realtime, stop])
 
-  return { status, error, errorDetail, elapsed, start, stop, cancel, analyserRef }
+  return { status, error, errorDetail, elapsed, partial, start, stop, cancel, analyserRef }
 }

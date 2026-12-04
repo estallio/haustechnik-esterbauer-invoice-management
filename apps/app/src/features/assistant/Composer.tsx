@@ -1,5 +1,6 @@
 // Composer (boards UA-Nummern, UA-Sprechen): textarea, Enter sends, Shift+Enter newline; microphone: click starts, click (or
-// Enter) stops, Escape cancels; the transcript lands in the textarea to be corrected (optionally sent right away).
+// Enter) stops, Escape cancels; the transcript lands in the textarea to be corrected (optionally sent right away). With live
+// speech-to-text the words appear in the textarea while speaking (read-only until the recording ends).
 // While the assistant waits for an answer (question or confirmation card), the composer takes the focus and holding Space in the
 // empty composer talks (like Strg+Leertaste) – with „Automatisch senden“ a spoken answer goes straight back.
 import { ArrowUp, Check, Mic, Square, TriangleAlert, X } from 'lucide-react'
@@ -29,6 +30,7 @@ export function Composer({
   onStop,
   focusKey,
   transcribe = transcribeAudio,
+  realtime,
 }: {
   busy: boolean
   /** The assistant waits for an answer or a confirmation: focus here, Space (empty composer) talks. */
@@ -38,6 +40,8 @@ export function Composer({
   focusKey?: unknown
   /** Speech-to-text (default: POST /agent/transcribe); replaceable in tests. */
   transcribe?: Transcribe
+  /** Live text while speaking (default: where the browser supports it); tests switch it off. */
+  realtime?: boolean
 }) {
   const [text, setText] = useState('')
   const [autoSend, setAutoSend] = useState(readAutoSend)
@@ -47,7 +51,7 @@ export function Composer({
   const live = useRef({ text, autoSend, busy, onSend })
   live.current = { text, autoSend, busy, onSend }
 
-  const { status, error, errorDetail, elapsed, start, stop, cancel, analyserRef } = useTranscription(transcribe, (spoken) => {
+  const { status, error, errorDetail, elapsed, partial, start, stop, cancel, analyserRef } = useTranscription(transcribe, (spoken) => {
     const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
     const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
     if (send && !isBusy) {
@@ -63,7 +67,7 @@ export function Composer({
       el.focus()
       el.setSelectionRange(next.length, next.length)
     })
-  })
+  }, { realtime })
   const recording = status === 'recording'
   const transcribing = status === 'transcribing'
   const voiceActive = status === 'starting' || recording || transcribing
@@ -77,13 +81,18 @@ export function Composer({
     if (awaiting) ref.current?.focus({ preventScroll: true })
   }, [awaiting])
 
-  // Grow with the content (max. 160 px, see CSS).
+  // While speaking live: the draft plus what was recognised so far.
+  const showsLive = voiceActive && partial !== ''
+  const shown = showsLive ? (text.trim() ? `${text.trimEnd()} ${partial}` : partial) : text
+
+  // Grow with the content (max. 160 px, see CSS); keep the newest words in view.
   useEffect(() => {
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
-  }, [text])
+    if (showsLive) el.scrollTop = el.scrollHeight
+  }, [shown, showsLive])
 
   // Escape cancels the recording or the pending transcription, wherever the focus is.
   useEffect(() => {
@@ -154,10 +163,12 @@ export function Composer({
         <textarea
           ref={ref}
           rows={2}
-          value={text}
+          value={shown}
+          readOnly={showsLive}
+          className={showsLive ? 'as-live-text' : undefined}
           aria-label="Nachricht an den Assistenten"
           placeholder={
-            transcribing ? 'Transkribiere …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
+            transcribing ? 'Transkribiere …' : recording ? 'Ich höre zu …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
           }
           onChange={(e) => setText(e.target.value)}
           onCompositionStart={() => (composing.current = true)}

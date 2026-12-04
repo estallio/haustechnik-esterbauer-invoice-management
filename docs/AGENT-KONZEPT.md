@@ -252,8 +252,10 @@ nach Bestätigung.
   - Die Befehle sind kurz (5–20 s).
   - Das Transkript bleibt korrigierbar, bevor es ans LLM geht.
   - Kein Dauer-Mikrofon in der Werkstatt.
-  - Latenz typischerweise ≈ 1–2 s nach dem Loslassen (zu messen). Echtzeit-STT (`gpt-live-transcribe`, Voxtral
-    Realtime) erst, wenn das stört.
+  - **Live-Text (04.12.2026):** Voxtral Realtime (Mistral, EU) über einen WebSocket des Agenten; die Wörter erscheinen
+    beim Sprechen im Eingabefeld, der fertige Text 0,4–0,8 s nach dem Loslassen (vorher 1–2 s). Der Upload an
+    `/agent/transcribe` bleibt als Rückfallweg. Geantwortet wird weiter per Text (DeepSeek); gesprochene Antworten
+    bräuchten zusätzlich TTS (z. B. Voxtral TTS) – offen.
 - **Aufnahme**
   - `MediaRecorder` mit `isTypeSupported`-Probe: `audio/webm;codecs=opus`, sonst `audio/mp4`.
   - Safari/WKWebView kann WebM/Opus erst ab Safari 18.4, ältere macOS-Versionen liefern mp4/AAC

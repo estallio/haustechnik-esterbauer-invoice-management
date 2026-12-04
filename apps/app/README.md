@@ -121,13 +121,16 @@ Tests: `actions.test.ts` (jede Aktionsart, Rückgängig, Bestätigung, Fehler), 
 `parity.test.ts` (jedes Editor-Kommando und jeder Mutations-Hook ist einer Fähigkeit zugeordnet, jede Aktion implementiert).
 
 **Spracheingabe.** Mikrofon-Knopf im Composer: Klick startet die Aufnahme (Wellenform und Zeit laufen), erneuter Klick auf den
-Haken oder Enter beendet sie, Esc bricht ab. Danach steht „Transkribiere …“, dann erscheint der Text **im Eingabefeld** und kann
-korrigiert werden; gesendet wird erst mit Enter. Wer „Automatisch senden“ unter dem Feld einschaltet (Standard: aus, wird im Browser
+Haken oder Enter beendet sie, Esc bricht ab. **Live-Text:** Wo der Browser es kann (AudioWorklet + WebSocket), erscheinen die
+Wörter schon beim Sprechen grau im Eingabefeld (Voxtral Realtime über `/agent/transcribe/realtime`); ≈ 0,5–1 s nach dem Beenden steht
+der fertige Text da. Fällt die Live-Verbindung aus, geht die Aufnahme wie bisher an `POST /agent/transcribe` („Transkribiere …“).
+Danach steht der Text **im Eingabefeld** und kann korrigiert werden; gesendet wird erst mit Enter. Wer „Automatisch senden“ unter dem Feld einschaltet (Standard: aus, wird im Browser
 gemerkt), schickt den Text sofort nach der Transkription ab. Alternativ **Strg+Leertaste halten** zum Sprechen, Loslassen beendet; bei
 einer offenen Rückfrage des Assistenten genügt **Leertaste halten** im leeren Eingabefeld.
 Maximal 2 Minuten je Aufnahme (danach stoppt sie von selbst), Server-Limit 25 MB. Aufnahmeformat: WebM/Opus, sonst MP4/AAC
 (Safari/WKWebView, per `isTypeSupported` geprüft). Ohne Mikrofon-Freigabe erscheint ein deutscher Hinweis. Code:
-`use-transcription.ts` (MediaRecorder, `AnalyserNode`), `RecordingWaveform.tsx` (Canvas), `transcribe.ts` (`POST /agent/transcribe`).
+`use-transcription.ts` (MediaRecorder, `AnalyserNode`), `realtime.ts` (Worklet → PCM 16 kHz, WebSocket), `RecordingWaveform.tsx`
+(Canvas), `transcribe.ts` (`POST /agent/transcribe`).
 **Datenschutz:** Die Aufnahme liegt nur im Arbeitsspeicher, wird nicht gespeichert und geht über den Agent-Server an Mistral
 (Voxtral, EU-Endpunkt); nur der Text bleibt. **Tauri:** macOS braucht `NSMicrophoneUsageDescription` in der `Info.plist` und das
 Entitlement `com.apple.security.device.audio-input`, Windows/WebView2 fragt von selbst (siehe `docs/AGENT-KONZEPT.md`, Abschnitt

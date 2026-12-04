@@ -102,7 +102,7 @@ services:
 
   # KI-Assistent (Hono + Mastra). Internal only (no host port): talks to the API's /mcp with the user's own session and to
   # Mistral La Plateforme. Later behind the same origin as the web app (reverse proxy: /agent/* -> agent:3302, no buffering
-  # of the event stream). Needs MISTRAL_API_KEY in .env: without it the agent exits at startup (apps/agent/README.md);
+  # of the event stream, WebSocket upgrade for /agent/transcribe/realtime). Needs MISTRAL_API_KEY in .env: without it the agent exits at startup (apps/agent/README.md);
   # start the rest with `docker compose up -d db pdf api`.
   agent:
     build:

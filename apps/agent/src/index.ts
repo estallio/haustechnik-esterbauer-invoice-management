@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { loadConfig } from './config.ts'
 import { usesMockModel } from './model.ts'
+import { attachRealtime } from './realtime.ts'
 
 const config = loadConfig()
 // Production must not silently fall back to the scripted test model.
@@ -18,6 +19,8 @@ const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
       : `[agent] model ${config.model} (Mistral, reasoning ${config.reasoningEffort}), ${config.databaseUrl ? 'threads in Postgres' : 'threads in memory'}`,
   )
 })
+// Live speech-to-text (WebSocket upgrade on /agent/transcribe/realtime).
+attachRealtime(server as import('node:http').Server, { config })
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

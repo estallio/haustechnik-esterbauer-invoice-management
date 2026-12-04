@@ -9,8 +9,9 @@ export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), 'HTE_'), ...process.env }
   const apiUrl = env.HTE_API_URL || 'http://localhost:3300'
   const proxy = { target: apiUrl, changeOrigin: false, xfwd: true }
-  // The assistant (apps/agent, `pnpm dev:agent`): streamed chat, same origin so the session cookie is sent along.
-  const agentProxy = { target: env.HTE_AGENT_URL || 'http://localhost:3302', changeOrigin: false, xfwd: true }
+  // The assistant (apps/agent, `pnpm dev:agent`): streamed chat, same origin so the session cookie is sent along;
+  // `ws` for live speech-to-text (/agent/transcribe/realtime).
+  const agentProxy = { target: env.HTE_AGENT_URL || 'http://localhost:3302', changeOrigin: false, xfwd: true, ws: true }
   return {
     plugins: [react(), tailwindcss()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },

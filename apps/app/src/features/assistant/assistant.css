@@ -12,6 +12,7 @@
 .as-err { border: 1px solid var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
 .as-comp { margin: 0 12px 8px; border: 1px solid var(--color-line-2); border-radius: 16px; padding: 10px 10px 8px 14px; display: flex; flex-direction: column; gap: 6px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
 .as-comp:focus-within { border-color: var(--color-brand); box-shadow: 0 0 0 3px rgba(46, 145, 173, 0.14); }
+.as-comp textarea.as-live-text { color: var(--color-ink-2); }
 .as-comp textarea { border: 0; outline: none; resize: none; font: inherit; min-width: 0; line-height: 1.5; color: var(--color-ink); background: transparent; max-height: 160px; }
 .as-cbar { display: flex; align-items: center; gap: 6px; }
 .as-rb { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--color-line-2); background: #fff; color: var(--color-ink-2); flex: none; }

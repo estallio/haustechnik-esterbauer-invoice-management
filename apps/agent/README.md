@@ -38,7 +38,7 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
 ## Spracheingabe (`POST /agent/transcribe`)
 
@@ -50,6 +50,19 @@ weitergegeben noch geloggt). Weitergabe an `MISTRAL_BASE_URL/audio/transcription
 `context_bias` (laut Mistral für Englisch optimiert; mit deutschen Fachwörtern kamen teils fremdsprachige Fantasiesätze). **Ohne `MISTRAL_API_KEY`** (Mock) liefert der Endpunkt den
 festen Satz „Zeig mir die offenen Rechnungen von Huber“ mit `mock: true`. **Datenschutz:** Die Aufnahme bleibt im Arbeitsspeicher
 der Anfrage, wird nicht auf die Platte geschrieben und nicht geloggt. Die Oberfläche beschreibt `apps/app/README.md`.
+
+## Live-Spracheingabe (WebSocket `/agent/transcribe/realtime`)
+
+Der Browser streamt das Mikrofon als Binär-Frames (PCM 16 bit LE, 16 kHz, mono, ≈ 100 ms je Frame) und schickt am Ende
+`{"type":"end"}`; zurück kommen `ready`, `delta {text}` (Wort für Wort, beim Sprechen), `done {text}` und `error {message}`
+(deutsch, Text des Anbieters wird nie weitergegeben). Anmeldung über das Session-Cookie beim Upgrade (`GET /api/me`), fremde
+`Origin` → 403 (Browser schicken Cookies auch bei Cross-Site-WebSockets). Der Agent hält die Verbindung zu Mistral
+(`wss://…/v1/audio/transcriptions/realtime`, EU-Endpunkt aus `MISTRAL_BASE_URL`, Modell `MISTRAL_REALTIME_MODEL`) mit
+`language=de`, 240 ms Verzögerung und einer kurzen Liste von Marken/Fachwörtern als `context_bias` (`DOMAIN_TERMS` in
+`src/realtime.ts`; im Test: „Viega“ statt „Vega“, bei Rauschen kein erfundener Text). Grenzen: 2 Minuten Audio, 64 kB je Frame.
+Gemessen (04.12.2026, 8 s Satz): erste Wörter ≈ 0,3–0,5 s hinter der Sprache, fertiger Text 0,4–0,8 s nach dem Ende.
+Ohne `MISTRAL_API_KEY` liefert der Endpunkt den festen Mock-Satz. Ein Reverse Proxy vor dem Agenten muss für diesen Pfad
+WebSocket-Upgrades durchlassen (Vite-Dev-Proxy: `ws: true`).
 
 ## Aufbau
 

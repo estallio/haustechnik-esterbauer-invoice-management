@@ -13,6 +13,8 @@ export interface AgentConfig {
   reasoningEffort: ReasoningEffort
   /** Speech-to-text model on La Plateforme (Voxtral); Voxtral Mini Transcribe 3 (same as the S4E platform). */
   transcribeModel: string
+  /** Live speech-to-text while speaking (WebSocket): Voxtral Mini Transcribe Realtime. */
+  realtimeModel: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
@@ -28,6 +30,7 @@ export const DEFAULT_MODEL = 'deepseek-v4-1-flash-1017'
 export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
 
 export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
+export const DEFAULT_REALTIME_MODEL = 'voxtral-mini-transcribe-realtime-3'
 
 const efforts: readonly string[] = ['none', 'low', 'high']
 
@@ -42,6 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     model: env.AGENT_MODEL?.trim() || DEFAULT_MODEL,
     reasoningEffort: effort as ReasoningEffort,
     transcribeModel: env.MISTRAL_TRANSCRIBE_MODEL?.trim() || DEFAULT_TRANSCRIBE_MODEL,
+    realtimeModel: env.MISTRAL_REALTIME_MODEL?.trim() || DEFAULT_REALTIME_MODEL,
     databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
     allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
       .split(',')

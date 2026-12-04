@@ -124,6 +124,7 @@ export const testConfig = (apiUrl: string): AgentConfig => ({
   model: 'test',
   reasoningEffort: 'none',
   transcribeModel: 'voxtral-test',
+  realtimeModel: 'voxtral-realtime-test',
   databaseUrl: undefined,
   allowedOrigins: [],
   maxSteps: 8,

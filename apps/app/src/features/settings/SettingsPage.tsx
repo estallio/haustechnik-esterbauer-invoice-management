@@ -190,10 +190,10 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
       />
       <span className={errors[key] ? 'say text-danger' : 'say'}>{errors[key] ?? example(values[key])}</span>
       {assign && (
-        <label className="say flex items-center gap-2">
-          Vergabe
+        <label className="say flex min-w-0 items-center gap-2">
+          <span className="shrink-0">Vergabe</span>
           <select
-            className="h-7 rounded-md border border-line-2 bg-white px-1.5 text-[12.5px] text-ink"
+            className="h-7 min-w-0 flex-1 rounded-md border border-line-2 bg-white px-1.5 text-[12.5px] text-ink"
             value={values[assign]}
             disabled={readOnly}
             onChange={(e) => setValues({ ...values, [assign]: e.target.value as 'create' | 'issue' })}

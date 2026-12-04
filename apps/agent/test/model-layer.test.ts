@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { compactSchema, formatUsage } from '../src/model-layer.ts'
+import { formatUsage } from '../src/model-layer.ts'
+import { compactSchema } from '../src/tool-schema.ts'
 import { scriptedModel } from '../src/scripted-model.ts'
 import { chatRequest, createTestApp, readUiStream, startFakeApi, userMessage } from './helpers.ts'
 import type { FakeApi } from './helpers.ts'

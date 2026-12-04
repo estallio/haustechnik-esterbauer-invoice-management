@@ -13,6 +13,7 @@ import { SERVER_TOOL_ALLOWLIST, filterTools } from './allowlist.ts'
 import { activeViewBlock } from './assistant.ts'
 import { DOMAIN_TERMS } from './realtime.ts'
 import type { AgentConfig } from './config.ts'
+import { compactSchema } from './tool-schema.ts'
 import { clientToolDefs } from './ui-tools.ts'
 
 const BASE_INSTRUCTIONS = readFileSync(new URL('./instructions.md', import.meta.url), 'utf8')
@@ -33,11 +34,7 @@ Du führst gerade ein **gesprochenes Gespräch** mit dem Installateur (Audio, fr
 
 export type RealtimeTool = { type: 'function'; name: string; description: string; parameters: unknown }
 
-const jsonSchema = (schema: z.ZodType) => {
-  const out = z.toJSONSchema(schema) as Record<string, unknown>
-  delete out.$schema
-  return out
-}
+const jsonSchema = (schema: z.ZodType) => compactSchema(z.toJSONSchema(schema))
 
 /** View tools and actions (no `ask_user`) in OpenAI's function format. */
 export function clientRealtimeTools(): RealtimeTool[] {
@@ -61,7 +58,7 @@ async function withMcp<T>(config: AgentConfig, forward: Record<string, string>, 
 export async function serverRealtimeTools(config: AgentConfig, forward: Record<string, string>): Promise<RealtimeTool[]> {
   const { tools } = await withMcp(config, forward, (client) => client.listTools())
   const kept = filterTools(Object.fromEntries(tools.map((t) => [t.name, t]))).tools
-  return Object.values(kept).map((t) => ({ type: 'function', name: t.name, description: t.description ?? '', parameters: t.inputSchema }))
+  return Object.values(kept).map((t) => ({ type: 'function', name: t.name, description: t.description ?? '', parameters: compactSchema(t.inputSchema) }))
 }
 
 const allowed = new Set<string>(SERVER_TOOL_ALLOWLIST)

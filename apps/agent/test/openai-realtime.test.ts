@@ -48,6 +48,8 @@ describe('OpenAI Realtime setup', () => {
     // The MCP tools with these names (mutating, as agent) are not offered; the client actions of the same name are.
     expect(names.filter((n: string) => n === 'create_document')).toHaveLength(1)
     expect(session.tools.find((t: { name: string }) => t.name === 'open_tabs').parameters.type).toBe('object')
+    // compact schemas, as in the text chat (tool-schema.ts)
+    expect(JSON.stringify(session.tools)).not.toMatch(/"(maxLength|maxItems|additionalProperties|\$schema)"/)
     expect(session.audio.input.turn_detection).toMatchObject({ type: 'semantic_vad', create_response: false })
     // The visible transcript knows the trade, the brands and the company's customers.
     expect(session.audio.input.transcription.model).toBe('gpt-4o-transcribe-test')

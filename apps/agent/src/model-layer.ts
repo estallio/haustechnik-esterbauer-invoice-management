@@ -1,27 +1,9 @@
 // A thin layer around the chat model (AI SDK middleware), for cost:
-// - Tool schemas go to the model without bounds (lengths, ranges, item counts), `$schema` and `additionalProperties`.
-//   They are sent with every step (≈ ¼ of the tool text) and rarely change what the model does; the tools still
-//   validate the full schemas (zod here, the API and the browser's executor).
+// - Tool schemas go to the model compact (see tool-schema.ts) – the same as in conversation mode with OpenAI.
 // - Token usage per model call (with prompt-cache hits) goes to the log – numbers only, no content.
 import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamPart, LanguageModelV4Usage } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'
-
-const SCHEMA_NOISE = new Set([
-  '$schema', 'additionalProperties', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems',
-])
-
-/** A JSON schema without the keys the model does not need. Property names are kept even if they look like noise. */
-export function compactSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(compactSchema)
-  if (!schema || typeof schema !== 'object') return schema
-  return Object.fromEntries(
-    Object.entries(schema).flatMap(([key, value]): [string, unknown][] => {
-      if (key === 'properties' && value && typeof value === 'object')
-        return [[key, Object.fromEntries(Object.entries(value).map(([name, property]) => [name, compactSchema(property)]))]]
-      return SCHEMA_NOISE.has(key) ? [] : [[key, compactSchema(value)]]
-    }),
-  )
-}
+import { compactSchema } from './tool-schema.ts'
 
 export type Usage = { input: number; cached: number; output: number }
 

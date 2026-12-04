@@ -1,7 +1,7 @@
 // U-Einstellungen: company data, number ranges, app settings. Changes only for administrators.
 import { formatDocumentNumber, validateNumberPattern } from '@hte/shared'
 import type { Company, NumberRanges } from '@hte/shared'
-import { Building2, Hash, Search, Sparkles } from 'lucide-react'
+import { Building2, Hash, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -16,7 +16,6 @@ import { Choice } from '@/components/ui/choice'
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords: string }[] = [
   { id: 'company', label: 'Firma & Bank', icon: <Building2 className="size-4" />, keywords: 'firma bank iban bic uid adresse telefon' },
   { id: 'numbers', label: 'Nummernkreise', icon: <Hash className="size-4" />, keywords: 'nummer angebot rechnung kunde muster' },
-  { id: 'app', label: 'API & KI-Agenten', icon: <Sparkles className="size-4" />, keywords: 'agent ki api ausstellen assistent' },
 ]
 
 export function SettingsPage({ section }: { section: SettingsSection }) {
@@ -63,7 +62,6 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             )}
             {section === 'company' && <CompanySection readOnly={!isAdmin} />}
             {section === 'numbers' && <NumberRangesSection readOnly={!isAdmin} />}
-            {section === 'app' && <AppSection />}
           </div>
         </div>
         <div className="say flex flex-none items-center gap-2.5 border-t border-line px-7 py-2.5">
@@ -248,22 +246,6 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
           </div>
         )}
       </form>
-    </>
-  )
-}
-
-function AppSection() {
-  return (
-    <>
-      <h1 className="h m-0 text-[21px]">API &amp; KI-Agenten</h1>
-      <section className="sx" aria-label="KI-Agenten">
-        <h2>KI-Agenten</h2>
-        <div className="say">
-          Agents (MCP, API-Schlüssel) dürfen Belege anlegen, Entwürfe bearbeiten und ausstellen. Status ändern, ausgestellte Belege ändern,
-          Einstellungen und Import bleiben Menschen vorbehalten.
-        </div>
-        <div className="say">API-Schlüssel für Agents (MCP) werden derzeit über die API angelegt (siehe apps/api/README.md).</div>
-      </section>
     </>
   )
 }

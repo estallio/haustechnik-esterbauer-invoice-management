@@ -24,7 +24,7 @@ export type DocumentsFilter = z.infer<typeof DocumentsFilterSchema>
 export const CUSTOMER_TABS = ['overview', 'sites', 'documents', 'files'] as const
 export type CustomerTab = (typeof CUSTOMER_TABS)[number]
 
-export const SETTINGS_SECTIONS = ['company', 'numbers', 'app'] as const
+export const SETTINGS_SECTIONS = ['company', 'numbers'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 export const AppTargetSchema = z.discriminatedUnion('page', [

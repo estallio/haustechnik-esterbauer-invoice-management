@@ -129,49 +129,47 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
             onSelect={(_, day) => commit(calendar.pick(dateToIso(day)), true)}
           />
         ) : (
-          <DayPicker
-            {...common}
-            mode="range"
-            selected={rangeShown(start, hover, calendar.selected(value))}
-            onDayMouseEnter={(day) => setHover(dateToIso(day))}
-            onDayMouseLeave={() => setHover(null)}
-            onDayFocus={(day) => setHover(dateToIso(day))}
-            onSelect={(_, day) => {
-              const iso = dateToIso(day)
-              if (start === null) {
-                setStart(iso)
-                commit(calendar.pick(iso, iso), false)
-              } else {
-                const [from, to] = start <= iso ? [start, iso] : [iso, start]
-                commit(calendar.pick(from, to), true)
-              }
-            }}
-          />
+          // the preview ends only when the mouse leaves the calendar – not in the gaps between two days (that flickered)
+          <div onMouseLeave={() => setHover(null)}>
+            <DayPicker
+              {...common}
+              mode="range"
+              selected={rangeShown(start, hover, calendar.selected(value))}
+              onDayMouseEnter={(day) => setHover(dateToIso(day))}
+              onDayFocus={(day) => setHover(dateToIso(day))}
+              onSelect={(_, day) => {
+                const iso = dateToIso(day)
+                if (start === null) {
+                  setStart(iso)
+                  commit(calendar.pick(iso, iso), false)
+                } else {
+                  const [from, to] = start <= iso ? [start, iso] : [iso, start]
+                  commit(calendar.pick(from, to), true)
+                }
+              }}
+            />
+          </div>
         )}
-        {/* as wide as the calendar, never wider: a changing hint must not move the days under the mouse */}
-        <div className="flex w-0 min-w-full items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[12.5px] leading-tight">
-          <span className="min-w-0 text-ink-3">{calendar.mode === 'range' && start ? 'Bis wann?' : ''}</span>
-          <span className="flex flex-none gap-1">
-            {calendar.clear !== undefined && (
-              <button
-                type="button"
-                className="rounded-md px-2 py-1 text-ink-2 hover:bg-muted-bg"
-                onClick={() => commit(calendar.clear as T, true)}
-              >
-                Leeren
-              </button>
-            )}
+        <div className="flex justify-end gap-1 border-t border-line px-1 pt-2 text-[12.5px]">
+          {calendar.clear !== undefined && (
             <button
               type="button"
-              className="rounded-md px-2 py-1 font-semibold text-brand-strong hover:bg-brand-soft"
-              onClick={() => {
-                const today = dateToIso(new Date())
-                commit(calendar.mode === 'single' ? calendar.pick(today) : calendar.pick(today, today), true)
-              }}
+              className="rounded-md px-2 py-1 text-ink-2 hover:bg-muted-bg"
+              onClick={() => commit(calendar.clear as T, true)}
             >
-              Heute
+              Leeren
             </button>
-          </span>
+          )}
+          <button
+            type="button"
+            className="rounded-md px-2 py-1 font-semibold text-brand-strong hover:bg-brand-soft"
+            onClick={() => {
+              const today = dateToIso(new Date())
+              commit(calendar.mode === 'single' ? calendar.pick(today) : calendar.pick(today, today), true)
+            }}
+          >
+            Heute
+          </button>
         </div>
       </PopoverContent>
     </Popover>

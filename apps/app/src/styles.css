@@ -1177,8 +1177,10 @@ html.resizing iframe {
     position: relative;
   }
   .pg.e.h {
-    /* `.pg.e` rows are position: relative; the header row sticks below the command bar instead. */
+    /* `.pg.e` rows are position: relative; the header row sticks below the command bar instead – above the insertion
+       lines (z-index 4) of the rows scrolling underneath it. */
     position: sticky;
+    z-index: 6;
     padding-top: 6px;
     padding-bottom: 6px;
   }

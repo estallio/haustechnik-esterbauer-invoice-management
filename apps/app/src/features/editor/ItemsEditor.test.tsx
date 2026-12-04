@@ -60,8 +60,8 @@ function View({ editor }: { editor: EditorController }) {
   )
 }
 
-function setup() {
-  const doc = storedDocument({ discountPercent: 5 }, items)
+function setup(docItems: DocumentItem[] = items) {
+  const doc = storedDocument({ discountPercent: 5 }, docItems)
   const patch = vi.fn(async () => result(doc))
   const editor = new EditorController(result(doc), { patch, load: async () => result(doc), autosaveMs: 60_000 })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -118,6 +118,23 @@ describe('ItemsEditor', () => {
     await user.click(screen.getByRole('button', { name: 'Gruppe' }))
     expect(editor.state.draft.items.filter((i) => i.type === 'GROUP')).toHaveLength(2)
     expect(screen.getByLabelText('Gruppe 2')).toBeInTheDocument()
+  })
+
+  it('offers a „+“ above the first row of a document without groups (in groups the group line comes first)', async () => {
+    const user = userEvent.setup()
+    const loose = items.filter((i) => i.type === 'POSITION')
+    const { editor } = setup(loose)
+    const plus = screen.getAllByRole('button', { name: 'Position hier einfügen' })
+    expect(plus).toHaveLength(3)
+    await user.click(plus[0]!)
+    expect(editor.state.draft.items.map((i) => i.id).slice(1)).toEqual(['p1', 'p2'])
+    expect(editor.state.draft.items[0]).toMatchObject({ type: 'POSITION', title: '' })
+  })
+
+  it('has no „+“ above the first group – the first one is below the group line', () => {
+    setup()
+    // after the group line and after each of the two positions
+    expect(screen.getAllByRole('button', { name: 'Position hier einfügen' })).toHaveLength(3)
   })
 
   it('collapses a group to one line with its subtotal', async () => {

@@ -29,7 +29,7 @@ import { formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { worst } from './checks'
 import type { CheckIndex } from './checks'
-import { addAlternativeTo, addGroup, addPosition, duplicate, move, remove, setLine } from './commands'
+import { addAlternativeTo, addGroup, addPosition, addPositionAtStart, duplicate, move, remove, setLine } from './commands'
 import { useEditor, useEditorLive } from './context'
 import type { EditorLive } from './context'
 import { useEditorState } from './editorStore'
@@ -143,6 +143,7 @@ export function ItemsEditor({ readOnly = false }: { readOnly?: boolean }) {
         onDragEnd={() => end(true)}
         onDragCancel={() => end(false)}
       >
+        {!readOnly && blocks[0] && !blocks[0].group && <InsertLine afterId={null} />}
         {blocks.map((block) => {
           const group = block.group
           const isCollapsed = Boolean(group && collapsed[group.id])
@@ -269,13 +270,19 @@ function DragGhost({ drag, items, live }: { drag: LineDrag; items: readonly Docu
 const lastPositionId = (items: readonly { id: string; type: string }[]) =>
   [...items].reverse().find((i) => i.type === 'POSITION')?.id ?? null
 
-/** „+“ between rows: a new position here. */
-const InsertLine = memo(function InsertLine({ afterId }: { afterId: string }) {
+/** „+“ between rows: a new position here (`afterId` null: above the first row). */
+const InsertLine = memo(function InsertLine({ afterId }: { afterId: string | null }) {
   const editor = useEditor()
   return (
     <div className="insz">
       <span className="insl" />
-      <button type="button" className="insb" aria-label="Position hier einfügen" tabIndex={-1} onClick={() => addPosition(editor, afterId)}>
+      <button
+        type="button"
+        className="insb"
+        aria-label="Position hier einfügen"
+        tabIndex={-1}
+        onClick={() => (afterId === null ? addPositionAtStart(editor) : addPosition(editor, afterId))}
+      >
         +
       </button>
     </div>

@@ -11,6 +11,8 @@ import type { ActionDeps } from './actions'
 /** UI command (editor) → capability. */
 const COMMANDS: Record<string, string> = {
   addPosition: 'item.addPosition',
+  // „+“ above the first row; the assistant adds and moves (move_item) for that
+  addPositionAtStart: 'item.addPosition',
   addGroup: 'item.addGroup',
   addAlternativeTo: 'item.addAlternative',
   duplicate: 'item.duplicate',

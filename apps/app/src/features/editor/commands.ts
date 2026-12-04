@@ -44,6 +44,14 @@ export function addPosition(editor: EditorController, afterId: string | null = e
   return id
 }
 
+/** New position at the very top (documents without groups – in groups the first line is the group's own). */
+export function addPositionAtStart(editor: EditorController) {
+  const position = newPosition()
+  editor.edit((d) => ({ ...d, items: [position, ...d.items] }), { select: position.id, focus: position.id })
+  reveal(editor, position.id)
+  return position.id
+}
+
 export function addGroup(editor: EditorController, afterId: string | null = editor.state.selectedId) {
   const result = insertGroup(editor.state.draft.items, afterId)
   editor.edit((d) => ({ ...d, items: result.items }), { select: result.groupId, focus: result.groupId })

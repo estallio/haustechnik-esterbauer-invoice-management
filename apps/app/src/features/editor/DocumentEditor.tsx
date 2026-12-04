@@ -54,6 +54,7 @@ import { openConvertDialog } from '@/features/documents/convert'
 import { previewUrl } from '@/features/documents/common'
 import { openIssueDialog } from '@/features/documents/IssueDialog'
 import { cn } from '@/lib/utils'
+import { useDebounced } from '@/lib/useDebounced'
 import { useTab } from '@/workspace/TabContext'
 import { WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
@@ -178,14 +179,17 @@ function SaveState() {
   const error = useEditorState(editor, (s) => s.error)
   const savedAt = useEditorState(editor, (s) => s.savedAt)
   const updatedAt = useEditorState(editor, (s) => s.base.updatedAt)
+  // „Speichert …“ only for saves that take a moment – a quick autosave would just flash it
+  const slowSave = useDebounced(saving, 400) && saving
+  const line = 'say inline-flex min-w-0 items-center gap-1 whitespace-nowrap'
   if (error?.kind === 'failed')
     return (
-      <span className="say inline-flex items-center gap-1.5 text-danger" role="status">
-        <AlertTriangle className="size-3.5" aria-hidden="true" />
-        Nicht gespeichert: {error.message}
+      <span className={cn(line, 'gap-1.5 text-danger')} role="status" title={error.message}>
+        <AlertTriangle className="size-3.5 flex-none" aria-hidden="true" />
+        <span className="truncate">Nicht gespeichert: {error.message}</span>
         <button
           type="button"
-          className="border-0 bg-transparent p-0 font-semibold text-danger underline"
+          className="flex-none border-0 bg-transparent p-0 font-semibold text-danger underline"
           onClick={() => void editor.save()}
         >
           Erneut versuchen
@@ -194,29 +198,31 @@ function SaveState() {
     )
   if (error)
     return (
-      <span className="say text-danger">
-        {error.kind === 'confirm' ? 'Nicht gespeichert – Bestätigung nötig' : 'Nicht gespeichert – Konflikt'}
+      <span className={cn(line, 'text-danger')}>
+        <span className="truncate">
+          {error.kind === 'confirm' ? 'Nicht gespeichert – Bestätigung nötig' : 'Nicht gespeichert – Konflikt'}
+        </span>
       </span>
     )
-  if (saving)
+  if (slowSave)
     return (
-      <span className="say" role="status">
-        Speichert …
+      <span className={line} role="status">
+        <span className="truncate">Speichert …</span>
       </span>
     )
-  if (dirty)
+  if (dirty || saving)
     return (
-      <span className="say" role="status">
-        Ungespeicherte Änderungen
+      <span className={line} role="status" title="Ungespeicherte Änderungen – werden gleich automatisch gespeichert">
+        <span className="truncate">Ungespeichert</span>
       </span>
     )
   const time = new Intl.DateTimeFormat('de-AT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Vienna' }).format(
     savedAt ?? new Date(updatedAt),
   )
   return (
-    <span className="say inline-flex items-center gap-1" role="status">
-      <Check className="size-3.5 text-ok" aria-hidden="true" />
-      gespeichert {time}
+    <span className={line} role="status">
+      <Check className="size-3.5 flex-none text-ok" aria-hidden="true" />
+      <span className="truncate">gespeichert {time}</span>
     </span>
   )
 }
@@ -257,8 +263,10 @@ function EditorHeader() {
           ausgestellt
         </span>
       )}
-      <SaveState />
-      <span className="flex-1" />
+      {/* takes the free space and never more (basis 0): a longer status can't push the header onto a second line */}
+      <span className="flex min-w-0 flex-[1_1_0]">
+        <SaveState />
+      </span>
       <Button disabled={!canUndo} onClick={() => editor.undo()} title="Rückgängig (Strg Z)" aria-label="Rückgängig">
         <Undo2 aria-hidden="true" />
         <span className="ed-xl">Rückgängig</span>

@@ -46,6 +46,8 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
   const [open, setOpen] = useState(false)
   /** Range mode: the first day clicked, waiting for the second. */
   const [start, setStart] = useState<string | null>(null)
+  /** Range mode: the day under the mouse (or keyboard focus) while waiting for the second click – shown as the range. */
+  const [hover, setHover] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   /** Closed by a click elsewhere: focus stays where that click went. */
   const clickedOutside = useRef(false)
@@ -54,6 +56,7 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
   const openCalendar = (next: boolean) => {
     if (next) clickedOutside.current = false
     setStart(null)
+    setHover(null)
     setOpen(next)
   }
   const commit = (next: T, close: boolean) => {
@@ -129,7 +132,10 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
           <DayPicker
             {...common}
             mode="range"
-            selected={rangeShown(start, calendar.selected(value))}
+            selected={rangeShown(start, hover, calendar.selected(value))}
+            onDayMouseEnter={(day) => setHover(dateToIso(day))}
+            onDayMouseLeave={() => setHover(null)}
+            onDayFocus={(day) => setHover(dateToIso(day))}
             onSelect={(_, day) => {
               const iso = dateToIso(day)
               if (start === null) {
@@ -144,9 +150,7 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
         )}
         {/* as wide as the calendar, never wider: a changing hint must not move the days under the mouse */}
         <div className="flex w-0 min-w-full items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[12.5px] leading-tight">
-          <span className="min-w-0 text-ink-3">
-            {calendar.mode === 'range' && start ? 'Bis wann?' : calendar.mode === 'range' ? 'Tag oder Zeitraum' : ''}
-          </span>
+          <span className="min-w-0 text-ink-3">{calendar.mode === 'range' && start ? 'Bis wann?' : ''}</span>
           <span className="flex flex-none gap-1">
             {calendar.clear !== undefined && (
               <button
@@ -174,7 +178,11 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
   )
 }
 
-function rangeShown(start: string | null, range: { from: string; to: string } | null): DateRange | undefined {
+function rangeShown(start: string | null, hover: string | null, range: { from: string; to: string } | null): DateRange | undefined {
+  if (start && hover) {
+    const [from, to] = start <= hover ? [start, hover] : [hover, start]
+    return { from: isoToDate(from), to: isoToDate(to) }
+  }
   if (start) return { from: isoToDate(start), to: undefined }
   return range ? { from: isoToDate(range.from), to: isoToDate(range.to) } : undefined
 }

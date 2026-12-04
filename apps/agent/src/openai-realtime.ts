@@ -11,6 +11,7 @@ import { z } from 'zod'
 import type { ActiveView } from '@hte/shared'
 import { SERVER_TOOL_ALLOWLIST, filterTools } from './allowlist.ts'
 import { activeViewBlock } from './assistant.ts'
+import { DOMAIN_TERMS } from './realtime.ts'
 import type { AgentConfig } from './config.ts'
 import { clientToolDefs } from './ui-tools.ts'
 
@@ -78,6 +79,33 @@ export async function callServerTool(config: AgentConfig, forward: Record<string
   return result.isError ? `Fehler: ${text || 'Werkzeug fehlgeschlagen.'}` : text
 }
 
+/** Customer names of the user's company, for the transcription hint (best effort: none when the API is not reachable). */
+export async function customerNames(config: AgentConfig, forward: Record<string, string>): Promise<string[]> {
+  try {
+    const result = await withMcp(config, forward, (client) => client.callTool({ name: 'search_customers', arguments: {} }))
+    const items = (result.structuredContent as { items?: { name?: unknown }[] } | undefined)?.items ?? []
+    return items.map((c) => (typeof c.name === 'string' ? c.name.trim() : '')).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+const MAX_PROMPT_CHARS = 900
+/**
+ * Hint for the transcription shown in the chat (the realtime model hears the audio itself; this only makes the visible
+ * text match): trade, brand names, the company's customers.
+ */
+export function transcriptionPrompt(names: string[]): string {
+  let prompt = `Installateur (Sanitär, Heizung, Lüftung) spricht mit seiner Rechnungs-App: Angebote, Rechnungen, Positionen, Kunden. Marken: ${DOMAIN_TERMS.join(', ')}.`
+  const kept: string[] = []
+  for (const name of names) {
+    if (prompt.length + ' Kunden: '.length + [...kept, name].join(', ').length + 1 > MAX_PROMPT_CHARS) break
+    kept.push(name)
+  }
+  if (kept.length) prompt += ` Kunden: ${kept.join(', ')}.`
+  return prompt
+}
+
 export function realtimeInstructions(view: ActiveView | undefined, userName: string): string {
   const today = new Date().toLocaleDateString('de-AT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Vienna' })
   return `${BASE_INSTRUCTIONS}${VOICE_INSTRUCTIONS}\n\nHeute ist ${today}. Du sprichst mit ${userName || 'dem Benutzer'}.${activeViewBlock(view)}`
@@ -94,7 +122,7 @@ export class RealtimeSetupError extends Error {
 /** Mints a client secret (valid 10 minutes for starting the session; a started session may run up to 60 minutes). */
 export async function createClientSecret(
   config: AgentConfig,
-  session: { model: string; instructions: string; tools: RealtimeTool[] },
+  session: { model: string; instructions: string; tools: RealtimeTool[]; transcriptionPrompt?: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ value: string; expiresAt: number }> {
   let response: Response
@@ -112,7 +140,8 @@ export async function createClientSecret(
           tool_choice: 'auto',
           audio: {
             input: {
-              transcription: { model: 'gpt-4o-mini-transcribe', language: 'de' },
+              // Only for the text shown in the chat; the realtime model understands the audio itself.
+              transcription: { model: config.openaiTranscribeModel, language: 'de', ...(session.transcriptionPrompt ? { prompt: session.transcriptionPrompt } : {}) },
               // The browser asks for each answer itself (`response.create`), so the current view can go in first.
               turn_detection: { type: 'semantic_vad', eagerness: 'auto', create_response: false, interrupt_response: true },
               noise_reduction: { type: 'near_field' },

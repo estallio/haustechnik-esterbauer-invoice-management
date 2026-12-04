@@ -3,6 +3,7 @@
 // runs only allowlisted tools, as the user.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { transcriptionPrompt } from '../src/openai-realtime.ts'
 import { scriptedModel } from '../src/scripted-model.ts'
 import { auth, startFakeApi, testConfig } from './helpers.ts'
 import type { FakeApi } from './helpers.ts'
@@ -46,6 +47,17 @@ describe('OpenAI Realtime setup', () => {
     expect(names.filter((n: string) => n === 'create_document')).toHaveLength(1)
     expect(session.tools.find((t: { name: string }) => t.name === 'open_tabs').parameters.type).toBe('object')
     expect(session.audio.input.turn_detection).toMatchObject({ type: 'semantic_vad', create_response: false })
+    // The visible transcript knows the trade, the brands and the company's customers.
+    expect(session.audio.input.transcription.model).toBe('gpt-4o-transcribe-test')
+    expect(session.audio.input.transcription.prompt).toContain('Geberit')
+
+  })
+
+  it('builds a short transcription hint with the customers', () => {
+    const prompt = transcriptionPrompt(['Maria Brenner', 'Gemeinde Altenberg bei Linz', ...Array.from({ length: 200 }, (_, i) => `Kunde Nummer ${i}`)])
+    expect(prompt).toContain('Viega')
+    expect(prompt).toContain('Kunden: Maria Brenner, Gemeinde Altenberg bei Linz')
+    expect(prompt.length).toBeLessThanOrEqual(900)
   })
 
   it('does not forward OpenAI errors', async () => {

@@ -132,6 +132,7 @@ export const testConfig = (apiUrl: string): AgentConfig => ({
   openaiRealtimeModel: 'gpt-realtime-test',
   openaiRealtimeMiniModel: 'gpt-realtime-mini-test',
   openaiVoice: 'marin',
+  openaiTranscribeModel: 'gpt-4o-transcribe-test',
   databaseUrl: undefined,
   allowedOrigins: [],
   maxSteps: 8,

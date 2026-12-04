@@ -23,9 +23,11 @@ import {
   callServerTool,
   clientRealtimeTools,
   createClientSecret,
+  customerNames,
   isRealtimeServerTool,
   realtimeInstructions,
   serverRealtimeTools,
+  transcriptionPrompt,
 } from './openai-realtime.ts'
 import { MAX_AUDIO_BYTES, MOCK_TRANSCRIPT, TranscribeError, transcribeWithMistral, validateAudio } from './transcribe.ts'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
@@ -179,15 +181,16 @@ export async function createApp(deps: AppDeps = {}) {
     const body = RealtimeSessionBodySchema.safeParse(await c.req.json().catch(() => ({})))
     if (!body.success) return c.json({ error: 'invalid_request', message: 'Ungültige Anfrage.' }, 422)
     let serverTools
+    let names: string[]
     try {
-      serverTools = await serverRealtimeTools(config, forward)
+      ;[serverTools, names] = await Promise.all([serverRealtimeTools(config, forward), customerNames(config, forward)])
     } catch {
       return c.json({ error: 'upstream', message: 'Die Werkzeuge des Assistenten sind gerade nicht erreichbar.' }, 502)
     }
     const model = body.data.variant === 'mini' ? config.openaiRealtimeMiniModel : config.openaiRealtimeModel
     const secret = await createClientSecret(
       config,
-      { model, instructions: realtimeInstructions(body.data.activeView, user.name), tools: [...serverTools, ...clientRealtimeTools()] },
+      { model, instructions: realtimeInstructions(body.data.activeView, user.name), tools: [...serverTools, ...clientRealtimeTools()], transcriptionPrompt: transcriptionPrompt(names) },
       deps.openaiFetch,
     )
     return c.json({ clientSecret: secret.value, expiresAt: secret.expiresAt, model, callsUrl: `${config.openaiBaseUrl}/realtime/calls` })

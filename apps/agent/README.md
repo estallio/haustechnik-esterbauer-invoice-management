@@ -38,7 +38,7 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-0`), `MISTRAL_TTS_VOICE` (`voice_481`), `OPENAI_API_KEY` (optional, nur Vergleich Gesprächsmodus), `OPENAI_REALTIME_MODEL` (`gpt-realtime-2.1`), `OPENAI_REALTIME_MINI_MODEL` (`gpt-realtime-2.1-mini`), `OPENAI_VOICE` (`marin`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-0`), `MISTRAL_TTS_VOICE` (`voice_481`), `OPENAI_API_KEY` (optional, nur Vergleich Gesprächsmodus), `OPENAI_REALTIME_MODEL` (`gpt-realtime-2.1`), `OPENAI_REALTIME_MINI_MODEL` (`gpt-realtime-2.1-mini`), `OPENAI_VOICE` (`marin`), `OPENAI_TRANSCRIBE_MODEL` (`gpt-4o-transcribe`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
 ## Spracheingabe (`POST /agent/transcribe`)
 
@@ -85,7 +85,8 @@ Der Server
 - `POST /agent/realtime/tool` `{ name, arguments }` → `{ output }`: führt ein **erlaubtes** Lese-Werkzeug der API (MCP) als
   der angemeldete Benutzer aus; alles andere 422.
 Ansichts-Werkzeuge und Aktionen laufen wie im Text-Chat im Browser (gleiches Rückgängig, gleiche Bestätigungskarten);
-`ask_user` fehlt – gefragt wird mündlich. Ohne Key: 404, die Auswahl erscheint nicht.
+`ask_user` fehlt – gefragt wird mündlich. Das Modell versteht das Audio selbst; der Text des Gesagten im Chat kommt von einer
+parallelen Transkription (`OPENAI_TRANSCRIBE_MODEL`) mit Hinweis auf Gewerk, Marken und die Kundennamen der Firma. Ohne Key: 404, die Auswahl erscheint nicht.
 
 ## Aufbau
 

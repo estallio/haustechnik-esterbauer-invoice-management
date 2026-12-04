@@ -24,6 +24,8 @@ export interface AgentConfig {
   openaiRealtimeModel: string
   openaiRealtimeMiniModel: string
   openaiVoice: string
+  /** Transcription of the user's speech shown in the chat (OpenAI conversation). */
+  openaiTranscribeModel: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
@@ -66,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     openaiRealtimeModel: env.OPENAI_REALTIME_MODEL?.trim() || DEFAULT_OPENAI_REALTIME_MODEL,
     openaiRealtimeMiniModel: env.OPENAI_REALTIME_MINI_MODEL?.trim() || DEFAULT_OPENAI_REALTIME_MINI_MODEL,
     openaiVoice: env.OPENAI_VOICE?.trim() || 'marin',
+    openaiTranscribeModel: env.OPENAI_TRANSCRIBE_MODEL?.trim() || 'gpt-4o-transcribe',
     databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
     allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
       .split(',')

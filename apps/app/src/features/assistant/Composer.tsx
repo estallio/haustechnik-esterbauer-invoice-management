@@ -7,6 +7,7 @@ import { ArrowUp, Check, Mic, Square, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { RecordingWaveform } from './RecordingWaveform'
+import { setSpeakAnswers, speaker, useSpeakAnswers } from './speech'
 import { transcribeAudio } from './transcribe'
 import { transcriptionErrorText, useTranscription } from './use-transcription'
 import type { Transcribe } from './use-transcription'
@@ -51,7 +52,8 @@ export function Composer({
   const live = useRef({ text, autoSend, busy, onSend })
   live.current = { text, autoSend, busy, onSend }
 
-  const { status, error, errorDetail, elapsed, partial, start, stop, cancel, analyserRef } = useTranscription(transcribe, (spoken) => {
+  const speakAnswers = useSpeakAnswers()
+  const transcription = useTranscription(transcribe, (spoken) => {
     const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
     const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
     if (send && !isBusy) {
@@ -68,6 +70,13 @@ export function Composer({
       el.setSelectionRange(next.length, next.length)
     })
   }, { realtime })
+  const { status, error, errorDetail, elapsed, partial, stop, cancel, analyserRef } = transcription
+  // Talking interrupts a running read-out; the click also allows sound for the answer.
+  const start = () => {
+    speaker.stop()
+    speaker.unlock()
+    return transcription.start()
+  }
   const recording = status === 'recording'
   const transcribing = status === 'transcribing'
   const voiceActive = status === 'starting' || recording || transcribing
@@ -252,10 +261,16 @@ export function Composer({
       </div>
       <div className="as-ptt">
         <span className="as-kb">{awaiting ? 'Leertaste' : 'Strg Leertaste'}</span>
-        <span className="flex-1">{awaiting ? 'halten zum Antworten' : 'halten zum Sprechen'}</span>
+        <span className="flex-1" title={awaiting ? 'Leertaste halten zum Antworten' : 'Strg+Leertaste halten zum Sprechen'}>
+          {awaiting ? 'halten zum Antworten' : 'halten zum Sprechen'}
+        </span>
         <label className="as-auto">
           <input type="checkbox" checked={autoSend} onChange={(e) => toggleAutoSend(e.target.checked)} />
           Automatisch senden
+        </label>
+        <label className="as-auto as-auto-next">
+          <input type="checkbox" checked={speakAnswers} onChange={(e) => setSpeakAnswers(e.target.checked)} />
+          Vorlesen
         </label>
       </div>
     </>

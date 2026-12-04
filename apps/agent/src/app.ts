@@ -1,4 +1,5 @@
-// Hono app: POST /agent/chat (AI SDK UI message stream), GET /agent/info, GET /health.
+// Hono app: POST /agent/chat (AI SDK UI message stream), POST /agent/transcribe, POST /agent/speech, GET /agent/info,
+// GET /health. Live transcription (WebSocket) is attached to the HTTP server in realtime.ts.
 import { handleChatStream } from '@mastra/ai-sdk'
 import { MCPClient } from '@mastra/mcp'
 import { RequestContext } from '@mastra/core/request-context'
@@ -16,6 +17,7 @@ import { loadConfig } from './config.ts'
 import type { AgentConfig } from './config.ts'
 import { createModel, providerOptions, usesMockModel } from './model.ts'
 import { createUiTools } from './ui-tools.ts'
+import { MAX_SPEECH_CHARS, SpeechError, speakWithMistral } from './speech.ts'
 import { MAX_AUDIO_BYTES, MOCK_TRANSCRIPT, TranscribeError, transcribeWithMistral, validateAudio } from './transcribe.ts'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 
@@ -31,6 +33,8 @@ const ChatBodySchema = z.object({
    */
   history: z.string().max(24_000).optional(),
 })
+
+const SpeechBodySchema = z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS) })
 
 export interface AppDeps {
   config?: AgentConfig
@@ -114,6 +118,7 @@ export async function createApp(deps: AppDeps = {}) {
   app.onError((error, c) => {
     if (error instanceof AuthError) return c.json({ error: error.status === 401 ? 'unauthorized' : 'upstream', message: error.message }, error.status as 401 | 502)
     if (error instanceof TranscribeError) return c.json({ error: error.code, message: error.message }, error.status)
+    if (error instanceof SpeechError) return c.json({ error: 'upstream', message: error.message }, error.status)
     console.error('[agent]', error instanceof Error ? error.message : 'error')
     return c.json({ error: 'internal_error', message: 'Interner Fehler im Assistenten.' }, 500)
   })
@@ -136,6 +141,16 @@ export async function createApp(deps: AppDeps = {}) {
       return c.json({ text: await transcribeWithMistral(audio, config, deps.mistralFetch) })
     },
   )
+
+  // Spoken answers: { text } (one or a few sentences) -> audio/mpeg. Without a key (test mode): 204, the app stays silent.
+  app.post('/agent/speech', bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Text zu lang.' }, 413) }), async (c) => {
+    await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
+    const body = SpeechBodySchema.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: 'invalid_request', message: `Text fehlt oder ist zu lang (höchstens ${MAX_SPEECH_CHARS} Zeichen).` }, 400)
+    if (!config.mistralApiKey) return c.body(null, 204)
+    const audio = await speakWithMistral(body.data.text, config, deps.mistralFetch)
+    return c.body(audio as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' })
+  })
 
   app.post('/agent/chat', bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {
     const { user, forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)

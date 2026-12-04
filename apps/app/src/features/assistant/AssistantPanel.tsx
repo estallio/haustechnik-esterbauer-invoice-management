@@ -3,7 +3,7 @@
 // only issuing and deleting need a card. Chats are stored per user after every turn („Verlauf“); after a reload the
 // latest chat of the last 24 hours opens again.
 import { useChat } from '@ai-sdk/react'
-import { History, Plus } from 'lucide-react'
+import { History, Plus, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMe } from '@/api/queries'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { Composer } from './Composer'
 import { chatStore, chatTitle } from './history'
 import { LiveStatus, MessageView, activityLabel, useRunClock } from './Messages'
 import { isAwaiting, pending, usePending } from './pending'
+import { speaker, useSpeakAnswers, useSpeaking, useSpokenAnswers } from './speech'
 import { suggestionsFor } from './suggestions'
 
 /** Users whose latest chat was already looked for in this page load (reopen only once, not after „Neuer Chat“). */
@@ -42,8 +43,13 @@ export function AssistantPanel() {
     lastMessage.parts.some((p) => 'toolCallId' in p && (p as { state: string }).state === 'input-available')
   const working = busy || (toolsRunning && !awaiting)
   const runStart = useRunClock(working)
+  // „Vorlesen“: new answers are read aloud while they stream in.
+  const speakAnswers = useSpeakAnswers()
+  const speaking = useSpeaking()
+  useSpokenAnswers(session.chatId, messages, speakAnswers)
 
   const switchTo = (next: () => void) => {
+    speaker.stop()
     next()
     pinned.current = true
     setShowHistory(false)
@@ -109,6 +115,9 @@ export function AssistantPanel() {
     pinned.current = true
     clearError()
     setShowHistory(false)
+    // A new message ends the old read-out; the gesture allows sound for the next answer.
+    speaker.stop()
+    speaker.unlock()
     // An open question or card takes the text as its answer / change request; the run then continues by itself.
     if (pending.routeText(text)) return
     void sendMessage({ text })
@@ -188,6 +197,15 @@ export function AssistantPanel() {
           </div>
         )}
       </div>
+      {speaking && (
+        <div className="as-speaking" role="status">
+          <Volume2 className="size-3.5" aria-hidden="true" />
+          <span className="flex-1">Liest vor …</span>
+          <button type="button" onClick={() => speaker.stop()}>
+            Stopp
+          </button>
+        </div>
+      )}
       <Composer busy={busy} awaiting={awaiting} onSend={send} onStop={() => void stop()} focusKey={version} />
     </div>
   )

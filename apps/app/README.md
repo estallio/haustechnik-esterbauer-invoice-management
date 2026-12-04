@@ -131,6 +131,11 @@ Maximal 2 Minuten je Aufnahme (danach stoppt sie von selbst), Server-Limit 25 MB
 (Safari/WKWebView, per `isTypeSupported` geprüft). Ohne Mikrofon-Freigabe erscheint ein deutscher Hinweis. Code:
 `use-transcription.ts` (MediaRecorder, `AnalyserNode`), `realtime.ts` (Worklet → PCM 16 kHz, WebSocket), `RecordingWaveform.tsx`
 (Canvas), `transcribe.ts` (`POST /agent/transcribe`).
+
+**Vorlesen.** Schalter „Vorlesen“ unter dem Eingabefeld (Standard aus, im Browser gemerkt): neue Antworten des Assistenten
+und seine Rückfragen werden **Satz für Satz** vorgelesen, schon während er noch schreibt (`speech.ts`: Markdown → gesprochener
+Text, fertige Sätze → `POST /agent/speech`, Wiedergabe der Reihe nach über Web Audio). Ältere Nachrichten und wieder geöffnete
+Chats werden nicht vorgelesen. Sprechen, Senden, „Neuer Chat“ oder „Stopp“ (Leiste „Liest vor …“) beenden das Vorlesen.
 **Datenschutz:** Die Aufnahme liegt nur im Arbeitsspeicher, wird nicht gespeichert und geht über den Agent-Server an Mistral
 (Voxtral, EU-Endpunkt); nur der Text bleibt. **Tauri:** macOS braucht `NSMicrophoneUsageDescription` in der `Info.plist` und das
 Entitlement `com.apple.security.device.audio-input`, Windows/WebView2 fragt von selbst (siehe `docs/AGENT-KONZEPT.md`, Abschnitt

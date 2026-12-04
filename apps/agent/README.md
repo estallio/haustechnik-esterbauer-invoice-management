@@ -38,7 +38,7 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-0`), `MISTRAL_TTS_VOICE` (`voice_481`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
 ## Spracheingabe (`POST /agent/transcribe`)
 
@@ -63,6 +63,14 @@ Der Browser streamt das Mikrofon als Binär-Frames (PCM 16 bit LE, 16 kHz, mono,
 Gemessen (04.12.2026, 8 s Satz): erste Wörter ≈ 0,3–0,5 s hinter der Sprache, fertiger Text 0,4–0,8 s nach dem Ende.
 Ohne `MISTRAL_API_KEY` liefert der Endpunkt den festen Mock-Satz. Ein Reverse Proxy vor dem Agenten muss für diesen Pfad
 WebSocket-Upgrades durchlassen (Vite-Dev-Proxy: `ws: true`).
+
+## Sprachausgabe (`POST /agent/speech`)
+
+`{ "text": "…" }` (1–1000 Zeichen, meist ein Satz) → `audio/mpeg`. Mistral Voxtral TTS (`MISTRAL_TTS_MODEL`, EU-Endpunkt),
+Stimme `MISTRAL_TTS_VOICE` – Standard `voice_481` „Heidi“, die einzige deutsche Preset-Stimme (Stand 04.12.2026; andere
+Voxtral-3-Stimmen sprechen Deutsch mit Akzent). Die App schickt jeden fertigen Satz, sobald er da ist, und spielt die
+Stücke der Reihe nach ab. Gemessen: ≈ 0,8–1,1 s bis zum Audio je Satz, ~8 kB je Sekunde Sprache. Ohne `MISTRAL_API_KEY`
+antwortet der Endpunkt mit 204 (die App bleibt still). Text und Audio werden nicht gespeichert oder geloggt.
 
 ## Aufbau
 

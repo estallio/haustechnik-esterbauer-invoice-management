@@ -15,6 +15,9 @@ export interface AgentConfig {
   transcribeModel: string
   /** Live speech-to-text while speaking (WebSocket): Voxtral Mini Transcribe Realtime. */
   realtimeModel: string
+  /** Spoken answers: Voxtral TTS model and preset voice (`voice_481` „Heidi“, the German preset). */
+  ttsModel: string
+  ttsVoice: string
   /** Postgres for threads (Mastra storage, schema `mastra`); empty = in memory (lost on restart). */
   databaseUrl: string | undefined
   /** Origins allowed for CORS (empty = same origin only, the normal case behind the reverse proxy). */
@@ -31,6 +34,8 @@ export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
 
 export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
 export const DEFAULT_REALTIME_MODEL = 'voxtral-mini-transcribe-realtime-3'
+export const DEFAULT_TTS_MODEL = 'voxtral-mini-tts-3-0'
+export const DEFAULT_TTS_VOICE = 'voice_481'
 
 const efforts: readonly string[] = ['none', 'low', 'high']
 
@@ -46,6 +51,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     reasoningEffort: effort as ReasoningEffort,
     transcribeModel: env.MISTRAL_TRANSCRIBE_MODEL?.trim() || DEFAULT_TRANSCRIBE_MODEL,
     realtimeModel: env.MISTRAL_REALTIME_MODEL?.trim() || DEFAULT_REALTIME_MODEL,
+    ttsModel: env.MISTRAL_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL,
+    ttsVoice: env.MISTRAL_TTS_VOICE?.trim() || DEFAULT_TTS_VOICE,
     databaseUrl: env.AGENT_DATABASE_URL?.trim() || undefined,
     allowedOrigins: (env.AGENT_ALLOWED_ORIGINS || '')
       .split(',')

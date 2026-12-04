@@ -45,7 +45,11 @@
 .as-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--color-line-2); border-top-color: var(--color-brand); animation: as-spin 0.9s linear infinite; flex: none; }
 .as-err-x { margin-left: auto; flex: none; color: inherit; display: grid; place-items: center; }
 .as-ptt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-ink-3); padding: 0 16px 6px; }
-.as-kb { border: 1px solid var(--color-line-2); border-radius: 5px; padding: 0 5px; background: var(--color-muted-bg); font-size: 11px; }
+.as-ptt > .flex-1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-kb { flex: none; border: 1px solid var(--color-line-2); border-radius: 5px; padding: 0 5px; background: var(--color-muted-bg); font-size: 11px; }
+.as-auto-next { margin-left: 8px; }
+.as-speaking { display: flex; align-items: center; gap: 6px; margin: 0 12px 6px; font-size: 12px; color: var(--color-brand-strong); }
+.as-speaking button { border: 1px solid var(--color-line-2); background: #fff; border-radius: 999px; padding: 1px 8px; font: inherit; color: var(--color-ink-2); }
 .as-auto { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .as-spin { animation-duration: 3s; } }
 

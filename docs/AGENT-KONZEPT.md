@@ -256,6 +256,8 @@ nach Bestätigung.
     beim Sprechen im Eingabefeld, der fertige Text 0,4–0,8 s nach dem Loslassen (vorher 1–2 s). Der Upload an
     `/agent/transcribe` bleibt als Rückfallweg. Geantwortet wird weiter per Text (DeepSeek); gesprochene Antworten
     bräuchten zusätzlich TTS (z. B. Voxtral TTS) – offen.
+  - **Vorlesen (04.12.2026):** Schalter „Vorlesen“; Voxtral TTS (Stimme „Heidi“, deutsch) über `POST /agent/speech`,
+    Satz für Satz, während die Antwort noch entsteht – der erste Satz ist ≈ 1 s nach seinem Eintreffen zu hören.
 - **Aufnahme**
   - `MediaRecorder` mit `isTypeSupported`-Probe: `audio/webm;codecs=opus`, sonst `audio/mp4`.
   - Safari/WKWebView kann WebM/Opus erst ab Safari 18.4, ältere macOS-Versionen liefern mp4/AAC

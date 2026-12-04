@@ -398,6 +398,10 @@ html.resizing iframe {
     border-bottom: 1px solid var(--color-line);
     background: #fcfcfb;
     white-space: nowrap;
+    /* In the editor the bar sits in the scrolling area and stays on top while the header scrolls away. */
+    position: sticky;
+    top: 0;
+    z-index: 5;
   }
   .cb .ctx {
     font-size: 12.5px;

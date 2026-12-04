@@ -120,23 +120,27 @@ export const DocumentEditor = memo(function DocumentEditor() {
 
   return (
     <div ref={root} className="@container/ed flex min-h-0 flex-1 flex-col" data-editor={editor.id}>
-      <EditorHeader />
-      {issuedAt && unlocked && (
-        <div className="navnote border-warn-soft bg-warn-soft text-warn" role="status">
-          <AlertTriangle className="size-4" aria-hidden="true" />
-          Ausgestellte Rechnung wird bearbeitet – das fixierte PDF bleibt unverändert. Für den Kunden gilt weiterhin das ausgestellte PDF.
-          <span className="flex-1" />
-          <Button variant="ghost" size="sm" onClick={() => editor.setView({ unlocked: false })}>
-            Bearbeiten beenden
-          </Button>
+      {/* Title, actions and header fields scroll away with the positions (more room for them); the command bar stays on
+          top while scrolling, the totals at the bottom. */}
+      <div className="min-h-0 flex-1 scroll-pt-12 overflow-auto" data-editor-scroll>
+        <EditorHeader />
+        {issuedAt && unlocked && (
+          <div className="navnote border-warn-soft bg-warn-soft text-warn" role="status">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            Ausgestellte Rechnung wird bearbeitet – das fixierte PDF bleibt unverändert. Für den Kunden gilt weiterhin das ausgestellte PDF.
+            <span className="flex-1" />
+            <Button variant="ghost" size="sm" onClick={() => editor.setView({ unlocked: false })}>
+              Bearbeiten beenden
+            </Button>
+          </div>
+        )}
+        <HeaderFields readOnly={false} />
+        <CommandBar />
+        <div className="px-3 pt-1 pb-8 @container/doc" data-editor-body>
+          <TextBlock field="headerText" label="Einleitung" placeholder="Text über den Positionen (optional)" />
+          <ItemsEditor />
+          <TextBlock field="footerText" label="Schlusstext" placeholder="Text unter der Summe (optional)" />
         </div>
-      )}
-      <HeaderFields readOnly={false} />
-      <CommandBar />
-      <div className="min-h-0 flex-1 overflow-auto px-3 pt-1 pb-8 @container/doc" data-editor-body>
-        <TextBlock field="headerText" label="Einleitung" placeholder="Text über den Positionen (optional)" />
-        <ItemsEditor />
-        <TextBlock field="footerText" label="Schlusstext" placeholder="Text unter der Summe (optional)" />
       </div>
       <TotalsBar readOnly={false} />
       <SaveDialogs />

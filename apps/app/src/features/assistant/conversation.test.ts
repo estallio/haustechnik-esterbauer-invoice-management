@@ -136,4 +136,20 @@ describe('useConversation', () => {
     expect(hook.result.current.phase).toBe('off')
     expect(hook.result.current.notice).toMatch(/30 Sekunden/)
   })
+
+  it('does not end while the user is still talking', async () => {
+    const { hook } = setup()
+    await act(() => hook.result.current.start())
+    act(() => {
+      sessions[0]!.options.onTurn!('start')
+      vi.advanceTimersByTime(IDLE_MS - 1000)
+      sessions[0]!.hear('Ich brauche ein Angebot für die Badsanierung')
+      vi.advanceTimersByTime(IDLE_MS - 1000)
+      sessions[0]!.hear('Ich brauche ein Angebot für die Badsanierung bei Maria Brenner')
+      vi.advanceTimersByTime(IDLE_MS - 1000)
+    })
+    expect(hook.result.current.phase).toBe('listening')
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(hook.result.current.phase).toBe('off')
+  })
 })

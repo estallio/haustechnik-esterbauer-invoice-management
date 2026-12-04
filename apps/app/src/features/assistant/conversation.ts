@@ -115,12 +115,14 @@ export function useConversation({ onSend, working, speaking }: { onSend: (text: 
           } else return
         }
         setPartial(withoutEcho(text, speaker.recentText))
+        // Still talking: the 30 s only count from the last word heard.
+        if (phaseRef.current === 'listening') armIdle()
       },
       undefined,
       {
         onTurn: (event: TurnEvent) => {
           if (live.current !== session) return
-          if (event === 'start' && phaseRef.current === 'listening') armIdle()
+          if (phaseRef.current === 'listening') armIdle()
           if (event === 'resume' && turnTimer) {
             clearTimeout(turnTimer)
             turnTimer = null

@@ -21,6 +21,7 @@ import type { AppTarget } from '@/workspace/targets'
 import { useUi } from '@/workspace/ui'
 import { articleText } from './common'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
+import { Choice } from '@/components/ui/choice'
 
 export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'catalog' }> }) {
   const scrollRef = usePageScroll()
@@ -136,19 +137,19 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
               </span>
             )}
           </label>
-          <select
+          <Choice
             className="h-8 rounded-md border border-line-2 bg-white px-2 min-[1560px]:hidden"
             aria-label="Lieferant"
             value={target.supplierId ?? ''}
-            onChange={(e) => update({ supplierId: e.target.value || undefined })}
-          >
-            <option value="">Alle Lieferanten ({totalArticles.toLocaleString('de-AT')})</option>
-            {(suppliers.data?.items ?? []).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.articleCount.toLocaleString('de-AT')})
-              </option>
-            ))}
-          </select>
+            onChange={(v) => update({ supplierId: v || undefined })}
+            options={[
+              { value: '', label: `Alle Lieferanten (${totalArticles.toLocaleString('de-AT')})` },
+              ...(suppliers.data?.items ?? []).map((s) => ({
+                value: s.id,
+                label: `${s.name} (${s.articleCount.toLocaleString('de-AT')})`,
+              })),
+            ]}
+          />
         </div>
         <div className="cb" role="toolbar" aria-label="Befehle für Artikel" data-sticky>
           <span className={current ? 'ctx' : 'ctx idle'}>{current ? current.articleNo : 'Kein Artikel ausgewählt'}</span>

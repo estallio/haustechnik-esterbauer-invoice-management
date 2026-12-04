@@ -40,6 +40,7 @@ import type { Block } from './model'
 import { PurchasePanel } from './PurchasePanel'
 import { useLineDrag } from './useLineDrag'
 import type { DragData, LineDrag } from './useLineDrag'
+import { Choice } from '@/components/ui/choice'
 
 const dataOf = (value: unknown) => value as DragData | undefined
 
@@ -450,19 +451,17 @@ function LineCells({ line, readOnly, total, index }: { line: Alternative; readOn
         {...quantityField}
         onCommit={(quantity) => setLine(editor, line.id, { quantity }, 'quantity')}
       />
-      <select
+      <Choice
         className="ed"
         aria-label="Einheit"
         disabled={readOnly}
         value={line.unit}
-        onChange={(e) => setLine(editor, line.id, { unit: e.target.value as Unit })}
-      >
-        {UNITS.map((unit) => (
-          <option key={unit} value={unit}>
-            {line.quantity === 1 && UNIT_LABELS[unit].singular ? UNIT_LABELS[unit].singular : UNIT_LABELS[unit].plural}
-          </option>
-        ))}
-      </select>
+        onChange={(unit) => setLine(editor, line.id, { unit: unit as Unit })}
+        options={UNITS.map((unit) => ({
+          value: unit as string,
+          label: line.quantity === 1 && UNIT_LABELS[unit].singular ? UNIT_LABELS[unit].singular : UNIT_LABELS[unit].plural,
+        }))}
+      />
       <ParsedField
         className={cn('ed r', fieldClass(priceChecks))}
         aria-label="Einzelpreis"

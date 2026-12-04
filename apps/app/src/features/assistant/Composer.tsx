@@ -15,6 +15,8 @@ import { setSpeakAnswers, speaker, useSpeakAnswers } from './speech'
 import { transcribeAudio } from './transcribe'
 import { transcriptionErrorText, useTranscription } from './use-transcription'
 import type { Transcribe } from './use-transcription'
+import { Choice } from '@/components/ui/choice'
+import { Checkbox } from '@/components/ui/checkbox'
 
 const AUTO_SEND_KEY = 'hte.assistant.autoSend'
 
@@ -68,23 +70,27 @@ export function Composer({
 
   const speakAnswers = useSpeakAnswers()
   const { provider, openaiAvailable } = useVoiceProvider()
-  const transcription = useTranscription(transcribe, (spoken) => {
-    const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
-    const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
-    if (send && !isBusy) {
-      setText('')
-      submit(next)
-      return
-    }
-    // Editable transcript: appended to the draft, cursor behind it.
-    setText(next)
-    requestAnimationFrame(() => {
-      const el = ref.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(next.length, next.length)
-    })
-  }, { realtime })
+  const transcription = useTranscription(
+    transcribe,
+    (spoken) => {
+      const { text: current, autoSend: send, busy: isBusy, onSend: submit } = live.current
+      const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken
+      if (send && !isBusy) {
+        setText('')
+        submit(next)
+        return
+      }
+      // Editable transcript: appended to the draft, cursor behind it.
+      setText(next)
+      requestAnimationFrame(() => {
+        const el = ref.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(next.length, next.length)
+      })
+    },
+    { realtime },
+  )
   const { status, error, errorDetail, elapsed, partial, stop, cancel, analyserRef } = transcription
   // Talking interrupts a running read-out; the click also allows sound for the answer.
   const start = () => {
@@ -197,7 +203,13 @@ export function Composer({
               ? conversation.phase === 'listening'
                 ? 'Sprich einfach – ich schicke es ab, sobald du fertig bist.'
                 : ''
-              : transcribing ? 'Transkribiere …' : recording ? 'Ich höre zu …' : awaiting ? 'Antworten – tippen oder Leertaste halten zum Sprechen …' : 'Fragen, sprechen oder Auftrag geben …'
+              : transcribing
+                ? 'Transkribiere …'
+                : recording
+                  ? 'Ich höre zu …'
+                  : awaiting
+                    ? 'Antworten – tippen oder Leertaste halten zum Sprechen …'
+                    : 'Fragen, sprechen oder Auftrag geben …'
           }
           onChange={(e) => setText(e.target.value)}
           onCompositionStart={() => (composing.current = true)}
@@ -257,65 +269,67 @@ export function Composer({
             </span>
           </div>
         ) : (
-        <div className="as-cbar">
-          {voiceActive ? (
-            <button type="button" className="as-rb" aria-label="Aufnahme abbrechen" onClick={cancel}>
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          ) : null}
-          {recording && (
-            <>
-              <RecordingWaveform analyserRef={analyserRef} active />
-              <span className="as-timer" role="timer" aria-label="Aufnahmedauer">
-                {clock(elapsed)}
+          <div className="as-cbar">
+            {voiceActive ? (
+              <button type="button" className="as-rb" aria-label="Aufnahme abbrechen" onClick={cancel}>
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+            {recording && (
+              <>
+                <RecordingWaveform analyserRef={analyserRef} active />
+                <span className="as-timer" role="timer" aria-label="Aufnahmedauer">
+                  {clock(elapsed)}
+                </span>
+              </>
+            )}
+            {status === 'starting' && <span className="as-vstate">Mikrofon wird gestartet …</span>}
+            {transcribing && (
+              <span className="as-vstate" role="status">
+                <span className="as-spin" aria-hidden="true" />
+                Transkribiere …
               </span>
-            </>
-          )}
-          {status === 'starting' && <span className="as-vstate">Mikrofon wird gestartet …</span>}
-          {transcribing && (
-            <span className="as-vstate" role="status">
-              <span className="as-spin" aria-hidden="true" />
-              Transkribiere …
-            </span>
-          )}
-          {!voiceActive && <span className="flex-1" />}
-          {conversation && !voiceActive && isConversationSupported() && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button type="button" className="as-rb" aria-label="Gespräch starten" onClick={() => void conversation.start()}>
-                  <AudioLines className="size-3.5" aria-hidden="true" />
+            )}
+            {!voiceActive && <span className="flex-1" />}
+            {conversation && !voiceActive && isConversationSupported() && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button type="button" className="as-rb" aria-label="Gespräch starten" onClick={() => void conversation.start()}>
+                    <AudioLines className="size-3.5" aria-hidden="true" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Gespräch: freihändig sprechen, Antworten werden vorgelesen (Esc beendet)</TooltipContent>
+              </Tooltip>
+            )}
+            {!transcribing && status !== 'starting' && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className={`as-rb${recording ? ' stop' : ''}`}
+                    aria-label={micLabel}
+                    aria-pressed={recording}
+                    onClick={() => (recording ? stop() : void start())}
+                  >
+                    {recording ? <Check className="size-3.5" aria-hidden="true" /> : <Mic className="size-3.5" aria-hidden="true" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {recording ? (autoSend ? 'Beenden und senden' : 'Beenden und Text einfügen') : 'Spracheingabe (Strg+Leertaste halten)'}
+                </TooltipContent>
+              </Tooltip>
+            )}
+            {!voiceActive &&
+              (busy ? (
+                <button type="button" className="as-rb go" aria-label="Antwort stoppen" onClick={onStop}>
+                  <Square className="size-3 fill-current" aria-hidden="true" />
                 </button>
-              </TooltipTrigger>
-              <TooltipContent>Gespräch: freihändig sprechen, Antworten werden vorgelesen (Esc beendet)</TooltipContent>
-            </Tooltip>
-          )}
-          {!transcribing && status !== 'starting' && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className={`as-rb${recording ? ' stop' : ''}`}
-                  aria-label={micLabel}
-                  aria-pressed={recording}
-                  onClick={() => (recording ? stop() : void start())}
-                >
-                  {recording ? <Check className="size-3.5" aria-hidden="true" /> : <Mic className="size-3.5" aria-hidden="true" />}
+              ) : (
+                <button type="button" className="as-rb go" aria-label="Nachricht senden" disabled={text.trim() === ''} onClick={send}>
+                  <ArrowUp className="size-4" aria-hidden="true" />
                 </button>
-              </TooltipTrigger>
-              <TooltipContent>{recording ? (autoSend ? 'Beenden und senden' : 'Beenden und Text einfügen') : 'Spracheingabe (Strg+Leertaste halten)'}</TooltipContent>
-            </Tooltip>
-          )}
-          {!voiceActive &&
-            (busy ? (
-              <button type="button" className="as-rb go" aria-label="Antwort stoppen" onClick={onStop}>
-                <Square className="size-3 fill-current" aria-hidden="true" />
-              </button>
-            ) : (
-              <button type="button" className="as-rb go" aria-label="Nachricht senden" disabled={text.trim() === ''} onClick={send}>
-                <ArrowUp className="size-4" aria-hidden="true" />
-              </button>
-            ))}
-        </div>
+              ))}
+          </div>
         )}
       </div>
       <div className="as-ptt">
@@ -324,23 +338,24 @@ export function Composer({
           {awaiting ? 'halten zum Antworten' : 'halten zum Sprechen'}
         </span>
         <label className="as-auto">
-          <input type="checkbox" checked={autoSend} onChange={(e) => toggleAutoSend(e.target.checked)} />
+          <Checkbox checked={autoSend} onCheckedChange={(v) => toggleAutoSend(v === true)} />
           Automatisch senden
         </label>
         <label className="as-auto as-auto-next">
-          <input type="checkbox" checked={speakAnswers} onChange={(e) => setSpeakAnswers(e.target.checked)} />
+          <Checkbox checked={speakAnswers} onCheckedChange={(v) => setSpeakAnswers(v === true)} />
           Vorlesen
         </label>
         {openaiAvailable && (
           <label className="as-auto as-auto-next" title="Wer das Gespräch führt (Vergleich)">
             Gespräch:
-            <select className="as-provider" value={provider} disabled={talking} onChange={(e) => setVoiceProvider(e.target.value as VoiceProvider)}>
-              {VOICE_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+            <Choice
+              className="as-provider"
+              aria-label="Gespräch führt"
+              value={provider}
+              disabled={talking}
+              onChange={(v) => setVoiceProvider(v as VoiceProvider)}
+              options={VOICE_PROVIDERS.map((p) => ({ value: p.id as string, label: p.label }))}
+            />
           </label>
         )}
       </div>

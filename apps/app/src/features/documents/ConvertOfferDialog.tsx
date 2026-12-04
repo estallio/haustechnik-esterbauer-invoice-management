@@ -13,6 +13,10 @@ import { draftDocument } from '@/features/editor/model'
 import { workspaceStore } from '@/workspace/store'
 import { documentTabTitle } from './actions'
 import { closeConvertDialog, conversionChoices, conversionTotals, selectionForApi, useConvertDialog } from './convert'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+
+/** Radio value for „keep the original position“ (Radix needs a non-empty value). */
+const ORIGINAL = '__original__'
 
 export function ConvertOfferDialog() {
   const offerId = useConvertDialog()
@@ -86,33 +90,29 @@ function ConvertDialogBody({ offer, number, id, editor }: { offer: Offer; number
                   <legend className="px-1 text-[12.5px] font-semibold text-ink-2">
                     Position {choice.pos} · {choice.title || 'ohne Bezeichnung'}
                   </legend>
-                  <label className="flex items-baseline gap-2">
-                    <input
-                      type="radio"
-                      name={name}
-                      checked={current === null}
-                      onChange={() => setSelection((s) => ({ ...s, [choice.positionId]: null }))}
-                    />
-                    <span className="flex-1">Ursprüngliche Position</span>
-                    <span className="tnum">{formatMoney(choice.lineTotalCents)}</span>
-                  </label>
-                  {choice.options.map((option) => (
-                    <label key={option.alternativeId} className="flex items-baseline gap-2">
-                      <input
-                        type="radio"
-                        name={name}
-                        checked={current === option.alternativeId}
-                        onChange={() => setSelection((s) => ({ ...s, [choice.positionId]: option.alternativeId }))}
-                      />
-                      <span className="min-w-0 flex-1">
-                        Alternative {option.letter}: {option.title || 'ohne Bezeichnung'}
-                      </span>
-                      <span className="tnum">
-                        {formatMoney(option.lineTotalCents)}{' '}
-                        <span className="say">({formatMoney(option.differenceCents, { sign: true })})</span>
-                      </span>
+                  <RadioGroup
+                    aria-label={`Position ${choice.pos}`}
+                    value={current ?? ORIGINAL}
+                    onValueChange={(v) => setSelection((s) => ({ ...s, [choice.positionId]: v === ORIGINAL ? null : v }))}
+                  >
+                    <label className="flex items-baseline gap-2">
+                      <RadioGroupItem value={ORIGINAL} id={`${name}-orig`} />
+                      <span className="flex-1">Ursprüngliche Position</span>
+                      <span className="tnum">{formatMoney(choice.lineTotalCents)}</span>
                     </label>
-                  ))}
+                    {choice.options.map((option) => (
+                      <label key={option.alternativeId} className="flex items-baseline gap-2">
+                        <RadioGroupItem value={option.alternativeId} />
+                        <span className="min-w-0 flex-1">
+                          Alternative {option.letter}: {option.title || 'ohne Bezeichnung'}
+                        </span>
+                        <span className="tnum">
+                          {formatMoney(option.lineTotalCents)}{' '}
+                          <span className="say">({formatMoney(option.differenceCents, { sign: true })})</span>
+                        </span>
+                      </label>
+                    ))}
+                  </RadioGroup>
                 </fieldset>
               )
             })}

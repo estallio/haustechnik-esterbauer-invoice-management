@@ -31,6 +31,8 @@ import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './a
 import { DocumentStatus, TypeTag, docTitle, previewUrl } from './common'
 import { VIEW_FILTERS, useTodoDocuments } from './views'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
+import { Choice } from '@/components/ui/choice'
+import { Checkbox } from '@/components/ui/checkbox'
 
 type Row = { kind: 'group'; key: string; label: string; tone?: 'danger' } | { kind: 'doc'; doc: DocumentSummary }
 
@@ -385,11 +387,10 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
           <thead>
             <tr>
               <th aria-label="Auswahl">
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label="Alle auswählen"
                   checked={allChecked}
-                  onChange={() => setSelection(current, allChecked ? [] : visibleDocs.map((d) => d.id))}
+                  onCheckedChange={() => setSelection(current, allChecked ? [] : visibleDocs.map((d) => d.id))}
                 />
               </th>
               <th>Art</th>
@@ -498,12 +499,11 @@ function DocumentRow({
           }}
         >
           <td>
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label={`${doc.number ?? 'Entwurf'} auswählen`}
               checked={checked}
               onClick={(e) => e.stopPropagation()}
-              onChange={onToggle}
+              onCheckedChange={onToggle}
             />
           </td>
           <td>
@@ -578,37 +578,25 @@ function FilterPopover({
           <label className="lbl" htmlFor="flt-status">
             Status
           </label>
-          <select
+          <Choice
             id="flt-status"
-            className="h-8 rounded-md border border-line-2 bg-white px-2"
+            className="h-8 w-full rounded-md border border-line-2 bg-white px-2"
             value={filter.status ?? ''}
-            onChange={(e) => onChange({ status: (e.target.value || undefined) as DocumentsFilter['status'], view: undefined })}
-          >
-            <option value="">Alle</option>
-            {statuses.map(([status, label]) => (
-              <option key={status} value={status}>
-                {label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => onChange({ status: (v || undefined) as DocumentsFilter['status'], view: undefined })}
+            options={[{ value: '', label: 'Alle' }, ...statuses.map(([status, label]) => ({ value: status as string, label }))]}
+          />
         </div>
         <div className="fld">
           <label className="lbl" htmlFor="flt-year">
             Jahr
           </label>
-          <select
+          <Choice
             id="flt-year"
-            className="h-8 rounded-md border border-line-2 bg-white px-2"
-            value={filter.year ?? ''}
-            onChange={(e) => onChange({ year: e.target.value ? Number(e.target.value) : undefined })}
-          >
-            <option value="">Alle Jahre</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+            className="h-8 w-full rounded-md border border-line-2 bg-white px-2"
+            value={filter.year ? String(filter.year) : ''}
+            onChange={(v) => onChange({ year: v ? Number(v) : undefined })}
+            options={[{ value: '', label: 'Alle Jahre' }, ...years.map((y) => ({ value: String(y), label: String(y) }))]}
+          />
         </div>
         {count > 0 && (
           <Button variant="ghost" size="sm" className="self-start" onClick={() => onChange({ status: undefined, year: undefined })}>

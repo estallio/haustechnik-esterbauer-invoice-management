@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
+import { Choice } from '@/components/ui/choice'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords: string }[] = [
   { id: 'company', label: 'Firma & Bank', icon: <Building2 className="size-4" />, keywords: 'firma bank iban bic uid adresse telefon' },
@@ -191,15 +192,17 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
       {assign && (
         <label className="say flex min-w-0 items-center gap-2">
           <span className="shrink-0">Vergabe</span>
-          <select
+          <Choice
             className="h-7 min-w-0 flex-1 rounded-md border border-line-2 bg-white px-1.5 text-[12.5px] text-ink"
+            aria-label="Vergabe"
             value={values[assign]}
             disabled={readOnly}
-            onChange={(e) => setValues({ ...values, [assign]: e.target.value as 'create' | 'issue' })}
-          >
-            <option value="create">beim Anlegen</option>
-            <option value="issue">beim Ausstellen</option>
-          </select>
+            onChange={(v) => setValues({ ...values, [assign]: v as 'create' | 'issue' })}
+            options={[
+              { value: 'create', label: 'beim Anlegen' },
+              { value: 'issue', label: 'beim Ausstellen' },
+            ]}
+          />
         </label>
       )}
     </div>
@@ -256,8 +259,8 @@ function AppSection() {
       <section className="sx" aria-label="KI-Agenten">
         <h2>KI-Agenten</h2>
         <div className="say">
-          Agents (MCP, API-Schlüssel) dürfen Belege anlegen, Entwürfe bearbeiten und ausstellen. Status ändern, ausgestellte Belege
-          ändern, Einstellungen und Import bleiben Menschen vorbehalten.
+          Agents (MCP, API-Schlüssel) dürfen Belege anlegen, Entwürfe bearbeiten und ausstellen. Status ändern, ausgestellte Belege ändern,
+          Einstellungen und Import bleiben Menschen vorbehalten.
         </div>
         <div className="say">API-Schlüssel für Agents (MCP) werden derzeit über die API angelegt (siehe apps/api/README.md).</div>
       </section>

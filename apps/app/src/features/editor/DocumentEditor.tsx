@@ -66,6 +66,7 @@ import { ItemsEditor } from './ItemsEditor'
 import { LineDiscountButton, TotalsBar } from './Discounts'
 import { findItem, hasGroups, shortPos } from './model'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
+import { Choice } from '@/components/ui/choice'
 
 /** Memoized: the parts that show live totals/checks subscribe themselves, the rest doesn't re-render per keystroke. */
 export const DocumentEditor = memo(function DocumentEditor() {
@@ -242,19 +243,14 @@ function EditorHeader() {
       <h1>
         {name} {draft.number ?? (isOffer ? '' : '(Entwurf)')}
       </h1>
-      <select
+      <Choice
         className="st h-7 rounded-md border border-transparent bg-transparent px-1 hover:border-line-2"
         aria-label="Status"
         id={fieldId(editor.id, 'status')}
         value={draft.status}
-        onChange={(e) => editor.edit((d) => ({ ...d, status: e.target.value as typeof d.status }))}
-      >
-        {Object.entries(labels).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
+        onChange={(v) => editor.edit((d) => ({ ...d, status: v as typeof d.status }))}
+        options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
+      />
       {base.issuedAt && (
         <span className="tag">
           <Lock className="mr-1 size-3" aria-hidden="true" />

@@ -17,6 +17,7 @@ import { useEditorState } from './editorStore'
 import { Field, ParsedField, dateField, optionalDateField, servicePeriodField } from './fields'
 import { fieldId } from './live'
 import type { Draft } from './model'
+import { Choice } from '@/components/ui/choice'
 
 export function HeaderFields({ readOnly }: { readOnly: boolean }) {
   const { editor, index } = useEditorView()
@@ -114,20 +115,19 @@ export function HeaderFields({ readOnly }: { readOnly: boolean }) {
             />
           </Field>
           <Field label="USt. %" htmlFor={fieldId(docId, 'vatRate')}>
-            <select
+            <Choice
               id={fieldId(docId, 'vatRate')}
-              {...state('vatRate')}
+              aria-invalid={state('vatRate')['aria-invalid']}
+              title={state('vatRate').title}
               className={cn('inp', state('vatRate').className)}
               disabled={readOnly}
               value={String(draft.vatRate)}
-              onChange={(e) => set({ vatRate: Number(e.target.value) })}
-            >
-              {[...new Set([20, 13, 10, 0, draft.vatRate])].map((rate) => (
-                <option key={rate} value={rate}>
-                  {formatPercent(rate)} %
-                </option>
-              ))}
-            </select>
+              onChange={(v) => set({ vatRate: Number(v) })}
+              options={[...new Set([20, 13, 10, 0, draft.vatRate])].map((rate) => ({
+                value: String(rate),
+                label: `${formatPercent(rate)} %`,
+              }))}
+            />
           </Field>
           <Field label="Nummer" htmlFor={fieldId(docId, 'number')}>
             <input
@@ -275,30 +275,29 @@ function SitePicker({ draft, readOnly }: { draft: Draft; readOnly: boolean }) {
   const sites = useSites(draft.customerId ?? '')
   const list = draft.customerId ? (sites.data?.items ?? []) : []
   return (
-    <select
+    <Choice
       id={fieldId(editor.id, 'site')}
       className="inp"
       disabled={readOnly || !draft.customerId}
       value={draft.siteId ?? ''}
-      onChange={(e) => {
-        const site = list.find((s) => s.id === e.target.value)
+      onChange={(v) => {
+        const site = list.find((s) => s.id === v)
         editor.edit((d) => ({ ...d, siteId: site?.id ?? null, site: site ? { name: site.name, address: site.address } : null }))
       }}
-    >
-      <option value="">
-        {draft.site && !draft.siteId
-          ? `${draft.site.name} (ohne Verknüpfung)`
-          : draft.customerId
-            ? list.length
-              ? 'Kein Standort'
-              : 'Kunde hat keine Standorte'
-            : 'Zuerst Kunde wählen'}
-      </option>
-      {list.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.name}
-        </option>
-      ))}
-    </select>
+      options={[
+        {
+          value: '',
+          label:
+            draft.site && !draft.siteId
+              ? `${draft.site.name} (ohne Verknüpfung)`
+              : draft.customerId
+                ? list.length
+                  ? 'Kein Standort'
+                  : 'Kunde hat keine Standorte'
+                : 'Zuerst Kunde wählen',
+        },
+        ...list.map((s) => ({ value: s.id, label: s.name })),
+      ]}
+    />
   )
 }

@@ -98,7 +98,8 @@ test('editor: offer with group, positions, alternative, discount → autosave �
   await page.keyboard.type('Montage Sanitär')
   await page.keyboard.press('Escape')
   await page.getByLabel('Menge').last().fill('6')
-  await page.getByLabel('Einheit').last().selectOption('HOURS')
+  await page.getByLabel('Einheit').last().click()
+  await page.getByRole('option', { name: 'Stunden' }).click()
   await page.getByLabel('Einzelpreis').last().fill('78')
 
   // Alternative to the first position, position discount, document discount

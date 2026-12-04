@@ -6,6 +6,7 @@ import { isApiError } from '@/api/client'
 import { useSignIn } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
 
 function loginError(error: unknown): string {
   if (isApiError(error)) {
@@ -83,7 +84,7 @@ export function LoginPage() {
             />
           </div>
           <label className="flex items-center gap-2 text-[12.5px]">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+            <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
             Angemeldet bleiben (30 Tage)
           </label>
           {signIn.isError && (

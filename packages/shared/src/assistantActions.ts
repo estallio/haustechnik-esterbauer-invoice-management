@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { DocumentTypeSchema, ServicePeriodSchema, UnitSchema } from './schemas.ts'
 import { UI_TOOL_NAMES } from './targets.ts'
 
-const IdField = (what: string) => z.string().min(1).max(100).describe(`ID ${what} (nur aus Tool-Ergebnissen oder der aktuellen Ansicht, nie geraten)`)
+const IdField = (what: string) => z.string().min(1).max(100).describe(`ID ${what}`)
 const DocumentIdField = IdField('des Belegs')
 const CustomerIdField = IdField('des Kunden')
 
@@ -22,11 +22,11 @@ export const ItemRefSchema = z
   .string()
   .min(1)
   .max(100)
-  .describe('Element des Belegs: ID oder Positionsnummer wie in der Ansicht („2.3“ = Position, „2“ = Gruppe bzw. Position 2 ohne Gruppen, „2.3A“ = Alternative A zu 2.3)')
+  .describe('ID oder Positionsnummer wie in der Ansicht („2.3“, Gruppe „2“, Alternative „2.3A“)')
 
 const Euro = z.number().min(-10_000_000).max(10_000_000)
 
-const QuantityField = z.number().min(-1_000_000).max(1_000_000).describe('Menge (höchstens 3 Nachkommastellen; Standard 1)')
+const QuantityField = z.number().min(-1_000_000).max(1_000_000).describe('Menge (Standard 1)')
 const UnitField = UnitSchema.describe(
   'Einheit: PIECES = Stück, HOURS = Stunden, METERS = Meter, LITRES = Liter, FLAT_RATE = Pauschal, SET = Set, UNIT = Einheit, TOTAL = Gesamt',
 )
@@ -37,15 +37,15 @@ export const ActionLineSchema = z.object({
   title: z.string().trim().min(1).max(300).describe('Bezeichnung, kurz wie auf dem Beleg'),
   text: z.string().max(4000).optional().describe('Zusatztext (mehrzeilig, optional)'),
   quantity: QuantityField.optional(),
-  unit: UnitField.optional().describe('Einheit (Standard PIECES = Stück). PIECES, HOURS, METERS, LITRES, FLAT_RATE, SET, UNIT, TOTAL'),
+  unit: UnitField.optional().describe('Einheit (Standard PIECES = Stück)'),
   unitPriceEuro: Euro.optional().describe(
-    'Einzelpreis netto in EURO (z. B. 49.9 für 49,90 €). Nur einen Preis, den der Benutzer genannt hat; Katalogpreise über insert_article. Ohne Preis weglassen.',
+    'Einzelpreis netto in EURO (49.9 = 49,90 €), nur vom Benutzer genannt; Katalogpreise über insert_article',
   ),
   discountPercent: PercentField.optional().describe('Rabatt auf diese Zeile in %'),
   purchasePriceEuro: Euro.optional().describe('Einkaufspreis je Einheit in EURO (intern, nie gedruckt)'),
-  markupPercent: z.number().min(0).max(1000).optional().describe('Aufschlag auf den Einkaufspreis in %. Ohne unitPriceEuro rechnet die App den Verkaufspreis daraus.'),
+  markupPercent: z.number().min(0).max(1000).optional().describe('Aufschlag auf den Einkauf in % (ohne unitPriceEuro rechnet die App den Preis)'),
   supplierName: z.string().max(200).optional().describe('Lieferant (intern)'),
-  articleNo: z.string().max(100).optional().describe('Artikelnummer beim Lieferanten (intern)'),
+  articleNo: z.string().max(100).optional().describe('Artikelnummer (intern)'),
 })
 export type ActionLine = z.infer<typeof ActionLineSchema>
 

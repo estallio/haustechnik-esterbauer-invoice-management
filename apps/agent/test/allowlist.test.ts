@@ -33,7 +33,7 @@ describe('allowlist', () => {
     expect(names).toEqual(['find_number_gaps', 'search_customers', 'search_documents', ...CLIENT_TOOL_NAMES].sort())
     // Same names as the API's MCP tools, but the client versions (no server execute, schema from @hte/shared).
     const create = tools.find((t) => t.name === 'create_document') as unknown as { description: string; inputSchema: { properties: Record<string, unknown> } }
-    expect(create.description).toContain('Läuft sofort in der App')
+    expect(create.description).toContain('Legt einen Entwurf an')
     expect(Object.keys(create.inputSchema.properties)).toContain('servicePeriod')
     const issue = tools.find((t) => t.name === 'issue_document') as unknown as { description: string }
     expect(issue.description).toContain('bestätigt zuerst auf einer Karte')

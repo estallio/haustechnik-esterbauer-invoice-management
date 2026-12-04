@@ -40,6 +40,8 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
 `AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-0`), `MISTRAL_TTS_VOICE` (`voice_481`), `OPENAI_API_KEY` (optional, nur Vergleich Gesprächsmodus), `OPENAI_REALTIME_MODEL` (`gpt-realtime-2.1`), `OPENAI_REALTIME_MINI_MODEL` (`gpt-realtime-2.1-mini`), `OPENAI_VOICE` (`marin`), `OPENAI_TRANSCRIBE_MODEL` (`gpt-4o-transcribe`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
+Kosten: Jeder Modellaufruf schreibt `[agent] tokens in … (cache …) out …` ins Log (nur Zahlen). Die Tool-Schemas gehen ohne Grenzen (Längen, Bereiche, Anzahl) an das Modell – geprüft wird weiter mit den vollen Schemas (`src/model-layer.ts`).
+
 ## Spracheingabe (`POST /agent/transcribe`)
 
 Multipart mit dem Feld `audio` (WebM/Ogg/MP4/AAC/MP3/WAV) und optional `duration` (Sekunden, vom Browser gemessen), Anmeldung

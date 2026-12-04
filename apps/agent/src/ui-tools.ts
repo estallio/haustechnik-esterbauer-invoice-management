@@ -12,7 +12,7 @@ import type { z } from 'zod'
 
 type ToolDef = { description: string; inputSchema: z.ZodObject }
 
-const DIRECT_NOTE = ' Läuft sofort in der App (als der Benutzer, mit Rückgängig). Ergebnis: status "executed" (mit IDs) oder "failed" (error).'
+// Direct actions get no note: how they run and what they return is in the instructions (once, not in every tool).
 const CONFIRM_NOTE =
   ' Der Benutzer bestätigt zuerst auf einer Karte. Ergebnis: status "executed", "rejected" (abgebrochen), "change_requested" (userMessage) oder "failed".'
 
@@ -21,7 +21,7 @@ export function clientToolDefs(): Record<string, ToolDef> {
   for (const [name, def] of Object.entries(UI_TOOLS)) defs[name] = def
   defs.ask_user = ASK_USER_TOOL
   for (const [name, def] of Object.entries(ASSISTANT_ACTIONS) as [string, AssistantActionDef][])
-    defs[name] = { description: def.description + (def.requiresConfirmation ? CONFIRM_NOTE : DIRECT_NOTE), inputSchema: def.inputSchema }
+    defs[name] = { description: def.description + (def.requiresConfirmation ? CONFIRM_NOTE : ''), inputSchema: def.inputSchema }
   return defs
 }
 

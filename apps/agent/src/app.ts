@@ -16,6 +16,7 @@ import { filterTools } from './allowlist.ts'
 import { loadConfig } from './config.ts'
 import type { AgentConfig } from './config.ts'
 import { createModel, providerOptions, usesMockModel } from './model.ts'
+import { formatUsage, withModelLayer } from './model-layer.ts'
 import { createUiTools } from './ui-tools.ts'
 import { MAX_SPEECH_CHARS, SpeechError, speakWithMistral } from './speech.ts'
 import {
@@ -122,7 +123,9 @@ function withCleanup<T>(stream: ReadableStream<T>, cleanup: () => Promise<void>,
 
 export async function createApp(deps: AppDeps = {}) {
   const config = deps.config ?? loadConfig()
-  const model = deps.model ?? createModel(config)
+  // Token usage of the real model goes to the log (numbers only, with prompt-cache hits).
+  const logUsage = !deps.model && !usesMockModel(config)
+  const model = withModelLayer(deps.model ?? createModel(config), { onUsage: logUsage ? (usage) => console.log(formatUsage(usage)) : undefined })
   const mastra = await createAssistant({ model, databaseUrl: config.databaseUrl })
   const uiTools = createUiTools()
   const app = new Hono()

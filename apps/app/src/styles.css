@@ -1379,6 +1379,12 @@ html.resizing iframe {
     font-size: 14px;
     line-height: 1;
   }
+  /* the active line (with its „+“) comes above the sticky table header, so a line right under the header keeps its
+     whole „+“; lines under the header can't be hovered (the header is on top), so none shows through it */
+  .insz:hover,
+  .insz:focus-within {
+    z-index: 7;
+  }
   .insz:hover .insl,
   .insz:focus-within .insl {
     display: block;
@@ -1623,15 +1629,16 @@ li[data-sonner-toast].toast-wide [data-cancel] {
   margin-left: auto;
 }
 
-/* Calendar of the date fields (react-day-picker), compact and in the app's colours. */
-.cal {
+/* Calendar of the date fields (react-day-picker), compact and in the app's colours: rounded squares like the app's
+   buttons, no circles. `.rdp-root.cal` beats the library's own `.rdp-root` variables. */
+.rdp-root.cal {
   --rdp-accent-color: var(--color-brand);
   --rdp-accent-background-color: var(--color-brand-soft);
   --rdp-day-height: 34px;
   --rdp-day-width: 34px;
   --rdp-day_button-height: 30px;
   --rdp-day_button-width: 30px;
-  --rdp-day_button-border-radius: 8px;
+  --rdp-day_button-border-radius: 6px;
   --rdp-nav-height: 32px;
   --rdp-nav_button-height: 28px;
   --rdp-nav_button-width: 28px;

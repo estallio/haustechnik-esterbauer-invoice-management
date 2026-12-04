@@ -142,15 +142,12 @@ export function CalendarField<T>({ calendar, ...field }: ParsedFieldProps<T> & {
             }}
           />
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[12.5px]">
-          <span className="text-ink-3">
-            {calendar.mode === 'range' && start
-              ? 'Bis wann? Zweiten Tag wählen.'
-              : calendar.mode === 'range'
-                ? 'Ein Tag oder von – bis'
-                : ''}
+        {/* as wide as the calendar, never wider: a changing hint must not move the days under the mouse */}
+        <div className="flex w-0 min-w-full items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[12.5px] leading-tight">
+          <span className="min-w-0 text-ink-3">
+            {calendar.mode === 'range' && start ? 'Bis wann?' : calendar.mode === 'range' ? 'Tag oder Zeitraum' : ''}
           </span>
-          <span className="flex gap-1">
+          <span className="flex flex-none gap-1">
             {calendar.clear !== undefined && (
               <button
                 type="button"

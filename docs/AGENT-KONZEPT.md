@@ -406,7 +406,7 @@ nach Bestätigung.
 |---|---|
 | Agent im API-Prozess oder eigener Container? | **Eigener Container `agent`**, Zugriff über `/mcp`. Agent-Regeln gelten automatisch, Schlüssel getrennt. |
 | LLM-Anbieter / Region | **Entschieden:** Mistral La Plateforme (EU), keine OpenAI/Anthropic-Modelle. |
-| Modell | **Entschieden:** DeepSeek V4.1 Flash (bei Mistral), Reasoning „Low“. Mit Testset prüfen; Fallback Mistral-eigenes Modell. |
+| Modell | **Entschieden:** DeepSeek V4.1 Flash (bei Mistral), Reasoning „None“ (04.12.2026: Testset 42/42 in 194 s gegenüber „Low“ 41/42 in 447 s; Median je Dialog 3,6 s statt 6,7 s). Fallback Mistral-eigenes Modell. |
 | Chat-UI | **Eigene shadcn-Komponenten + `useChat`**, Composer-Teile aus s4e portieren. assistant-ui nur bei Bedarf. |
 | STT-Anbieter | **Voxtral** (Mistral). Dialekt-Aufnahmetest vor dem Livebetrieb. |
 | Push-to-Talk vs. Echtzeit | **Push-to-Talk**. Transkript vor dem Senden sichtbar, Auto-Senden optional. |

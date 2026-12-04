@@ -1,4 +1,4 @@
-// Model selection: DeepSeek V4.1 Flash hosted by Mistral (La Plateforme) via @ai-sdk/mistral, reasoning effort low.
+// Model selection: DeepSeek V4.1 Flash hosted by Mistral (La Plateforme) via @ai-sdk/mistral, reasoning effort none by default (as good as low in the eval, about twice as fast).
 // Never OpenAI or Anthropic. Without MISTRAL_API_KEY the scripted mock model runs (dev and tests).
 import { createMistral } from '@ai-sdk/mistral'
 import type { LanguageModelV4 } from '@ai-sdk/provider'

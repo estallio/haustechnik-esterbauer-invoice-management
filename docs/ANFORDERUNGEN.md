@@ -69,7 +69,7 @@ Design-Entwürfe (privat, claude.ai):
 
 ## 5. Assistent / Agent
 
-- Modell: **DeepSeek V4.1 Flash, gehostet von Mistral** (Reasoning „Low“), Spracherkennung Mistral Voxtral – **keine
+- Modell: **DeepSeek V4.1 Flash, gehostet von Mistral** (Reasoning „None“ – im Test gleich gut, gut doppelt so schnell wie „Low“, Entscheidung 04.12.2026), Spracherkennung Mistral Voxtral – **keine
   OpenAI- oder Anthropic-Modelle**.
 - **Agent im Seitenbereich** (auf **Mastra**), mit dem der Installateur **sprechen** kann (Transkription mit
   Aufnahme-Animation) oder schreibt. Er schlägt vor, **navigiert** zu Seiten, **öffnet Tabs** (mehrere Kunden/Belege

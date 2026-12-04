@@ -32,7 +32,7 @@ export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
 const efforts: readonly string[] = ['none', 'low', 'high']
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
-  const effort = env.AGENT_REASONING_EFFORT?.trim() || 'low'
+  const effort = env.AGENT_REASONING_EFFORT?.trim() || 'none'
   if (!efforts.includes(effort)) throw new Error(`AGENT_REASONING_EFFORT must be one of ${efforts.join(', ')} (got "${effort}")`)
   return {
     port: Number(env.AGENT_PORT || env.PORT || 3302),

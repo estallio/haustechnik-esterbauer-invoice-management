@@ -31,7 +31,7 @@ loggt „test mode“, `GET /agent/info` liefert `mock: true`. Mit `NODE_ENV=pro
 ```bash
 MISTRAL_API_KEY=…                         # La Plateforme
 AGENT_MODEL=deepseek-v4-1-flash-1017      # Standard
-AGENT_REASONING_EFFORT=low                # Standard; none | low | high
+AGENT_REASONING_EFFORT=none               # Standard; none | low | high
 # MISTRAL_BASE_URL=https://api.eu.mistral.ai/v1   # Standard (EU-Endpunkt); anderer Endpunkt nur hier ändern
 pnpm dev:agent
 pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echte Modell (Schlüssel aus Umgebung oder ../../.env)

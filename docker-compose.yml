@@ -119,7 +119,7 @@ services:
       API_INTERNAL_URL: http://api:3000
       MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-deepseek-v4-1-flash-1017}
-      AGENT_REASONING_EFFORT: ${AGENT_REASONING_EFFORT:-low}
+      AGENT_REASONING_EFFORT: ${AGENT_REASONING_EFFORT:-none}
       # Optional: threads in Postgres (schema `mastra`); empty = in memory, lost on restart.
       AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:-}
     expose:

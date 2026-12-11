@@ -38,17 +38,17 @@ Legende: ✅ geprüft · ❓ offen · — gibt es nicht
 Lieferanten laut Taifun (Stand 11.12.2026). **SHT** ist kein Lieferant. **Nöbauer** (kein Zugang, keine Mails) und
 **Stocker** (Kamine) sind vorerst zurückgestellt.
 
-## Was der Importer noch können muss
+## Rabatt- und Preisdateien im Importer
 
-Heute liest der Datanorm-Importer Artikel-, Text-, Preis-Aktions- und Warengruppensätze (A, B, D, T, Z, S).
-Für die Händler-Dateien fehlen:
+Der Datanorm-Importer liest Artikel-, Text-, Aktions- und Warengruppensätze (A, B, D, T, Z, S) und seit 11.12.2026 auch:
 
 | Datei | Satzart | Kommt von | Inhalt |
 |---|---|---|---|
 | `Datanorm.rab` / `datanorm.rab` | **R** (Rabattsatz) | IMPEX, Sanitär Heinze, vermutlich Holter und GC | Rabatt je Rabattgruppe → ersetzt das Eintippen in „Rabattgruppen“ |
 | `Datpreis.001` / `DATPREIS.002` | **P** (Preissatz, bis zu 3 Artikel je Zeile) | IMPEX (Nettopreise), Holter (Monatswartung), vermutlich GC und Heinze | Neue Listen- oder persönliche Nettopreise je Artikel |
 
-Beide Formate liegen als echte Dateien aus den Mails vor (IMPEX, Heinze) und dienen als Testfälle.
+**Umgesetzt am 11.12.2026** (Einstellungen → Import → Datanorm-Katalog). Geprüft mit den echten Dateien von IMPEX und
+Heinze aus den Mails; Holters `DATPREIS.002` und die GC-Pflegedateien sind noch ungeprüft.
 
 ## Datanorm-Postfach (MAIL)
 

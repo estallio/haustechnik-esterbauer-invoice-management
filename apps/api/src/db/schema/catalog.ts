@@ -3,33 +3,53 @@
 // Articles are keyed by (supplier, article number). Imports upsert; deletions (Datanorm `L`, or articles missing from a
 // full import) only set `deleted_at`, so the history stays readable. Offer/invoice positions keep their own price
 // snapshot and never reference these rows by foreign key.
-import { sql } from 'drizzle-orm'
-import { bigint, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
-import { user } from './auth.ts'
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  date,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
+import { user } from './auth.ts';
 
 const timestamps = {
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-}
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+};
 
-export type PriceKind = 'list' | 'net'
+export type PriceKind = 'list' | 'net';
 
 export interface CatalogPromo {
-  label: string
-  priceKind: PriceKind
-  priceCents: number
-  validFrom: string | null
-  validTo: string | null
+  label: string;
+  priceKind: PriceKind;
+  priceCents: number;
+  validFrom: string | null;
+  validTo: string | null;
 }
 
 export interface CatalogImportStats {
-  articles: number
-  deleted: number
-  texts: number
-  promos: number
-  groups: number
+  articles: number;
+  deleted: number;
+  texts: number;
+  promos: number;
+  groups: number;
+  /** Discount groups from R records (`datanorm.rab`). Optional: older log entries lack it. */
+  discountGroups?: number;
+  /** Prices from P records: new list prices and personal net prices. */
+  listPrices?: number;
+  netPrices?: number;
   /** Lines that could not be read. */
-  errors: number
+  errors: number;
 }
 
 /** Wholesalers (IMPEX, Holter, …). */
@@ -38,7 +58,7 @@ export const suppliers = pgTable('suppliers', {
   name: text('name').notNull().unique(),
   notes: text('notes').notNull().default(''),
   ...timestamps,
-})
+});
 
 /** Catalog articles (one row per supplier and article number). */
 export const catalogArticles = pgTable(
@@ -75,7 +95,9 @@ export const catalogArticles = pgTable(
       ),
     importId: text('import_id'),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.supplierId, t.articleNo] }),
@@ -83,7 +105,7 @@ export const catalogArticles = pgTable(
     index('catalog_articles_import_idx').on(t.supplierId, t.importId),
     // Trigram index on search_text: created in the migration only where pg_trgm is available.
   ],
-)
+);
 
 /** Long texts (Datanorm T records) per supplier and key. */
 export const catalogTexts = pgTable(
@@ -96,7 +118,7 @@ export const catalogTexts = pgTable(
     text: text('text').notNull(),
   },
   (t) => [primaryKey({ columns: [t.supplierId, t.textKey] })],
-)
+);
 
 /** Product group names (`datanorm.wrg`). `group` is empty for a main group. */
 export const catalogGroups = pgTable(
@@ -110,7 +132,7 @@ export const catalogGroups = pgTable(
     name: text('name').notNull(),
   },
   (t) => [primaryKey({ columns: [t.supplierId, t.mainGroup, t.group] })],
-)
+);
 
 /** The installer's conditions: discount in percent per supplier discount group (Rabattgruppe). */
 export const supplierDiscountGroups = pgTable(
@@ -120,12 +142,39 @@ export const supplierDiscountGroups = pgTable(
       .notNull()
       .references(() => suppliers.id, { onDelete: 'cascade' }),
     discountGroup: text('discount_group').notNull(),
-    percent: numeric('percent', { precision: 5, scale: 2, mode: 'number' }).notNull(),
+    percent: numeric('percent', {
+      precision: 5,
+      scale: 2,
+      mode: 'number',
+    }).notNull(),
     label: text('label').notNull().default(''),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
   },
   (t) => [primaryKey({ columns: [t.supplierId, t.discountGroup] })],
-)
+);
+
+/**
+ * The installer's personal net prices per article (Datanorm price files, e.g. IMPEX `Datpreis.001`). Kept apart from
+ * the articles so a new full catalog does not wipe them; they win over the discount group when computing the purchase
+ * price. Price in cents for the article's price unit.
+ */
+export const catalogNetPrices = pgTable(
+  'catalog_net_prices',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    articleNo: text('article_no').notNull(),
+    priceCents: bigint('price_cents', { mode: 'number' }).notNull(),
+    importId: text('import_id'),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.supplierId, t.articleNo] })],
+);
 
 /** Import log: one row per imported file. */
 export const catalogImports = pgTable(
@@ -138,16 +187,23 @@ export const catalogImports = pgTable(
     fileName: text('file_name').notNull(),
     /** `full` (complete catalog: missing articles are marked deleted) or `changes`. */
     mode: text('mode').$type<'full' | 'changes'>(),
-    status: text('status').$type<'running' | 'done' | 'failed'>().notNull().default('running'),
+    status: text('status')
+      .$type<'running' | 'done' | 'failed'>()
+      .notNull()
+      .default('running'),
     /** Date of the data from the Datanorm header. */
     catalogDate: date('catalog_date', { mode: 'string' }),
     info: text('info').notNull().default(''),
     stats: jsonb('stats').$type<CatalogImportStats>(),
     /** First error messages (unreadable lines or the reason of a failed import). */
     errors: jsonb('errors').$type<string[]>().notNull().default([]),
-    startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
-    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdBy: text('created_by').references(() => user.id, {
+      onDelete: 'set null',
+    }),
   },
   (t) => [index('catalog_imports_supplier_idx').on(t.supplierId, t.startedAt)],
-)
+);

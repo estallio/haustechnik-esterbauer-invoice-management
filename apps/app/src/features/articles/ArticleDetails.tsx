@@ -29,12 +29,22 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
             <span className="tnum">{formatMoney(a.listPriceCents)}</span>
           </div>
         )}
+        {a.netPriceCents !== null && (
+          <div className="dr">
+            <span className="text-ink-3">Ihr Nettopreis</span>
+            <span className="tnum">{formatMoney(a.netPriceCents)}</span>
+          </div>
+        )}
         <div className="dr">
           <span className="text-ink-3">Ihr Rabatt</span>
           <span className="tnum">
-            {a.discountPercent !== null
-              ? `${formatPercent(a.discountPercent)} % → ${formatMoney(a.purchasePriceCents ?? 0)}`
-              : 'nicht hinterlegt'}
+            {a.discountPercent === null
+              ? a.netPriceCents !== null
+                ? '—'
+                : 'nicht hinterlegt'
+              : a.netPriceCents !== null
+                ? `${formatPercent(a.discountPercent)} % (Nettopreis gilt)`
+                : `${formatPercent(a.discountPercent)} % → ${formatMoney(a.purchasePriceCents ?? 0)}`}
           </span>
         </div>
         <div className="dr">
@@ -77,7 +87,10 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
           ))}
         </div>
       )}
-      <div className="say">Einkaufspreis und Aufschlag werden nie gedruckt. „In Beleg übernehmen“ fügt den Artikel mit Aufschlag auf den Einkauf in den zuletzt geöffneten Beleg ein.</div>
+      <div className="say">
+        Einkaufspreis und Aufschlag werden nie gedruckt. „In Beleg übernehmen“ fügt den Artikel mit Aufschlag auf den Einkauf in den zuletzt
+        geöffneten Beleg ein.
+      </div>
     </div>
   )
 }

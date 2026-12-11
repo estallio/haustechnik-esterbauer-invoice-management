@@ -256,8 +256,9 @@ function CatalogImportForm({ readOnly }: { readOnly: boolean }) {
     <section className="sx" aria-label="Katalog importieren">
       <h2>Datanorm-Katalog</h2>
       <div className="say">
-        ZIP oder Datanorm-Datei (Datanorm 4) eines Lieferanten. Der Import läuft im Hintergrund; ein ganzer Katalog dauert ein bis zwei
-        Minuten. Bei „Automatisch“ erkennt die App Vollstand oder Änderungsdatei selbst.
+        ZIP oder Datanorm-Datei (Datanorm 4) eines Lieferanten: Artikelstamm, Änderungen, Rabattdatei („.rab“) oder Preisdatei („Datpreis“).
+        Der Import läuft im Hintergrund; ein ganzer Katalog dauert ein bis zwei Minuten. Bei „Automatisch“ erkennt die App Vollstand oder
+        Änderungsdatei selbst; eine Rabatt- oder Nettopreisliste ersetzt die bisherige.
       </div>
       <div className="grid grid-cols-2 gap-3 max-[700px]:grid-cols-1">
         <div className="fld">
@@ -301,7 +302,7 @@ function CatalogImportForm({ readOnly }: { readOnly: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <FilePick
           label="Datei wählen"
-          accept=".zip,.001,.002,.003,.dat,.txt,application/zip"
+          accept=".zip,.001,.002,.003,.rab,.dat,.txt,application/zip"
           file={file}
           disabled={readOnly || busy}
           onPick={setFile}
@@ -350,8 +351,7 @@ function CatalogImportLog() {
               {formatDateTime(i.startedAt)}
               {i.mode && ` · ${i.mode === 'full' ? 'Vollstand' : 'Änderungen'}`}
               {i.catalogDate && ` · Stand ${formatDate(i.catalogDate)}`}
-              {i.stats &&
-                ` · ${i.stats.articles.toLocaleString('de-AT')} Artikel${i.stats.deleted ? `, ${i.stats.deleted.toLocaleString('de-AT')} entfallen` : ''}${i.stats.errors ? `, ${i.stats.errors} Fehler` : ''}`}
+              {i.stats && ` · ${importSummary(i.stats)}`}
             </div>
             {i.info && <div className="say">{i.info}</div>}
             {i.errors.length > 0 && (
@@ -372,6 +372,21 @@ function CatalogImportLog() {
 }
 
 // ---------- Discount groups ----------
+
+const n = (value: number) => value.toLocaleString('de-AT')
+
+/** „723.531 Artikel, 12 entfallen“ bzw. „1.269 Rabattgruppen“ / „16.597 Nettopreise“ – nur was die Datei enthielt. */
+function importSummary(s: NonNullable<CatalogImport['stats']>): string {
+  const parts = [
+    s.articles || s.deleted || !(s.discountGroups || s.netPrices || s.listPrices) ? `${n(s.articles)} Artikel` : null,
+    s.deleted ? `${n(s.deleted)} entfallen` : null,
+    s.discountGroups ? `${n(s.discountGroups)} Rabattgruppen` : null,
+    s.netPrices ? `${n(s.netPrices)} Nettopreise` : null,
+    s.listPrices ? `${n(s.listPrices)} Listenpreise` : null,
+    s.errors ? `${s.errors} Fehler` : null,
+  ]
+  return parts.filter(Boolean).join(', ')
+}
 
 function DiscountGroups({ readOnly }: { readOnly: boolean }) {
   const suppliers = useSuppliers()
@@ -405,7 +420,7 @@ function DiscountGroups({ readOnly }: { readOnly: boolean }) {
       <h2>Rabattgruppen</h2>
       <div className="say">
         Deine Konditionen je Lieferant: eine Zeile je Gruppe, „Rabattgruppe;Prozent;Bezeichnung“ – auch direkt aus Excel eingefügt. Daraus
-        rechnet die App den Einkaufspreis.
+        rechnet die App den Einkaufspreis. Schickt der Händler eine Rabattdatei („.rab“), lies sie oben beim Katalog ein.
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Choice

@@ -1,18 +1,26 @@
 // Schemas of the catalog services (suppliers, articles, discount groups, imports). Used by the services, the REST routes
 // (OpenAPI) and the MCP tools.
-import { AlternativeSchema, IdSchema, IsoDateSchema, IsoDateTimeSchema, PRICING_MODES, PriceSourceSchema, UnitSchema } from '@hte/shared'
-import { z } from 'zod'
+import {
+  AlternativeSchema,
+  IdSchema,
+  IsoDateSchema,
+  IsoDateTimeSchema,
+  PRICING_MODES,
+  PriceSourceSchema,
+  UnitSchema,
+} from '@hte/shared';
+import { z } from 'zod';
 
 // ---------- Suppliers ----------
 
 export const SupplierInputSchema = z.object({
   name: z.string().trim().min(1, 'Der Name fehlt.'),
   notes: z.string().optional(),
-})
-export type SupplierInput = z.input<typeof SupplierInputSchema>
+});
+export type SupplierInput = z.input<typeof SupplierInputSchema>;
 
-export const SupplierUpdateInputSchema = SupplierInputSchema.partial()
-export type SupplierUpdateInput = z.input<typeof SupplierUpdateInputSchema>
+export const SupplierUpdateInputSchema = SupplierInputSchema.partial();
+export type SupplierUpdateInput = z.input<typeof SupplierUpdateInputSchema>;
 
 export const CatalogImportStatsSchema = z.object({
   articles: z.int(),
@@ -20,8 +28,12 @@ export const CatalogImportStatsSchema = z.object({
   texts: z.int(),
   promos: z.int(),
   groups: z.int(),
+  /** Discount groups, list prices and net prices from R/P records (missing in older log entries). */
+  discountGroups: z.int().default(0),
+  listPrices: z.int().default(0),
+  netPrices: z.int().default(0),
   errors: z.int(),
-})
+});
 
 export const CatalogImportSchema = z
   .object({
@@ -37,10 +49,12 @@ export const CatalogImportSchema = z
     startedAt: IsoDateTimeSchema,
     finishedAt: IsoDateTimeSchema.nullable(),
   })
-  .meta({ id: 'CatalogImport' })
-export type CatalogImport = z.infer<typeof CatalogImportSchema>
+  .meta({ id: 'CatalogImport' });
+export type CatalogImport = z.infer<typeof CatalogImportSchema>;
 
-export const CatalogImportListSchema = z.object({ items: z.array(CatalogImportSchema) }).meta({ id: 'CatalogImportList' })
+export const CatalogImportListSchema = z
+  .object({ items: z.array(CatalogImportSchema) })
+  .meta({ id: 'CatalogImportList' });
 
 export const SupplierSchema = z
   .object({
@@ -54,10 +68,12 @@ export const SupplierSchema = z
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   })
-  .meta({ id: 'Supplier' })
-export type Supplier = z.infer<typeof SupplierSchema>
+  .meta({ id: 'Supplier' });
+export type Supplier = z.infer<typeof SupplierSchema>;
 
-export const SupplierListSchema = z.object({ items: z.array(SupplierSchema) }).meta({ id: 'SupplierList' })
+export const SupplierListSchema = z
+  .object({ items: z.array(SupplierSchema) })
+  .meta({ id: 'SupplierList' });
 
 // ---------- Discount groups (the installer's conditions) ----------
 
@@ -66,10 +82,12 @@ export const DiscountGroupSchema = z.object({
   /** Discount off the list price in percent (0–100, max. 2 decimals). */
   percent: z.number().min(0).max(100).multipleOf(0.01),
   label: z.string().default(''),
-})
-export type DiscountGroup = z.infer<typeof DiscountGroupSchema>
+});
+export type DiscountGroup = z.infer<typeof DiscountGroupSchema>;
 
-export const DiscountGroupListSchema = z.object({ items: z.array(DiscountGroupSchema) }).meta({ id: 'DiscountGroupList' })
+export const DiscountGroupListSchema = z
+  .object({ items: z.array(DiscountGroupSchema) })
+  .meta({ id: 'DiscountGroupList' });
 
 export const DiscountGroupsInputSchema = z
   .object({
@@ -83,8 +101,10 @@ export const DiscountGroupsInputSchema = z
     /** `true`: remove all groups that are not in this input. */
     replace: z.boolean().default(false),
   })
-  .refine((v) => v.groups !== undefined || v.text !== undefined, { message: '`groups` oder `text` angeben.' })
-export type DiscountGroupsInput = z.input<typeof DiscountGroupsInputSchema>
+  .refine((v) => v.groups !== undefined || v.text !== undefined, {
+    message: '`groups` oder `text` angeben.',
+  });
+export type DiscountGroupsInput = z.input<typeof DiscountGroupsInputSchema>;
 
 // ---------- Articles ----------
 
@@ -97,7 +117,7 @@ export const PromoSchema = z.object({
   validTo: IsoDateSchema.nullable(),
   /** Valid today. */
   active: z.boolean(),
-})
+});
 
 export const ArticleSchema = z
   .object({
@@ -120,6 +140,8 @@ export const ArticleSchema = z
     listPriceCents: z.int().nullable(),
     /** The installer's discount for the discount group (null: not configured). */
     discountPercent: z.number().nullable(),
+    /** The installer's personal net price per unit (price file of the supplier); wins over the discount group. */
+    netPriceCents: z.int().nullable(),
     /** Purchase price per unit (net price, or list price minus discount); null if the discount group is missing. */
     purchasePriceCents: z.int().nullable(),
     discountGroup: z.string(),
@@ -134,8 +156,8 @@ export const ArticleSchema = z
     deleted: z.boolean(),
     updatedAt: IsoDateTimeSchema,
   })
-  .meta({ id: 'Article' })
-export type Article = z.infer<typeof ArticleSchema>
+  .meta({ id: 'Article' });
+export type Article = z.infer<typeof ArticleSchema>;
 
 export const ArticleSearchFilterSchema = z.object({
   /** Words in article number, short texts, matchcode or EAN (every word must match). */
@@ -143,8 +165,8 @@ export const ArticleSearchFilterSchema = z.object({
   supplierId: IdSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
-})
-export type ArticleSearchFilter = z.input<typeof ArticleSearchFilterSchema>
+});
+export type ArticleSearchFilter = z.input<typeof ArticleSearchFilterSchema>;
 
 export const ArticleSearchResultSchema = z
   .object({
@@ -154,14 +176,14 @@ export const ArticleSearchResultSchema = z
     limit: z.int(),
     offset: z.int(),
   })
-  .meta({ id: 'ArticleSearchResult' })
-export type ArticleSearchResult = z.infer<typeof ArticleSearchResultSchema>
+  .meta({ id: 'ArticleSearchResult' });
+export type ArticleSearchResult = z.infer<typeof ArticleSearchResultSchema>;
 
 export const ArticleRefSchema = z.object({
   supplierId: IdSchema,
   articleNo: z.string().min(1),
-})
-export type ArticleRef = z.infer<typeof ArticleRefSchema>
+});
+export type ArticleRef = z.infer<typeof ArticleRefSchema>;
 
 export const PriceComparisonSchema = z
   .object({
@@ -172,15 +194,17 @@ export const PriceComparisonSchema = z
     /** Index of the cheapest offer with a known purchase price, or null. */
     cheapestIndex: z.int().nullable(),
   })
-  .meta({ id: 'PriceComparison' })
-export type PriceComparison = z.infer<typeof PriceComparisonSchema>
+  .meta({ id: 'PriceComparison' });
+export type PriceComparison = z.infer<typeof PriceComparisonSchema>;
 
 // ---------- Import ----------
 
 export const CatalogImportModeSchema = z
   .enum(['auto', 'full', 'changes'])
   .default('auto')
-  .describe('`full`: kompletter Artikelstamm (fehlende Artikel werden als gelöscht markiert), `changes`: Änderungsdatei, `auto`: aus Dateikopf/Dateiname erkennen')
+  .describe(
+    '`full`: kompletter Artikelstamm (fehlende Artikel werden als gelöscht markiert), `changes`: Änderungsdatei, `auto`: aus Dateikopf/Dateiname erkennen',
+  );
 
 // ---------- Article → position ----------
 
@@ -195,13 +219,13 @@ export const PricingSchema = z
     percent: z.number().min(0).max(1000).multipleOf(0.01).optional(),
     unitPriceCents: z.int().optional(),
   })
-  .default({ mode: 'list' })
+  .default({ mode: 'list' });
 
 export const ArticlePositionInputSchema = ArticleRefSchema.extend({
   quantity: z.number().positive().max(1_000_000).default(1),
   pricing: PricingSchema,
-})
-export type ArticlePositionInput = z.input<typeof ArticlePositionInputSchema>
+});
+export type ArticlePositionInput = z.input<typeof ArticlePositionInputSchema>;
 
 export const ArticlePositionSchema = z
   .object({
@@ -227,5 +251,5 @@ export const ArticlePositionSchema = z
       })
       .nullable(),
   })
-  .meta({ id: 'ArticlePosition' })
-export type ArticlePosition = z.infer<typeof ArticlePositionSchema>
+  .meta({ id: 'ArticlePosition' });
+export type ArticlePosition = z.infer<typeof ArticlePositionSchema>;

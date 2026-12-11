@@ -261,8 +261,9 @@ Position braucht den Editor aus Schritt 3.
 | Preisherkunft an Positionen | `PriceSourceSchema` in `packages/shared/src/schemas.ts`; `pricing.ts` | Optionales Feld `priceSource` mit Lieferant, Artikel, Listen- und Einkaufspreis, Herkunft und Stand. Wird nicht gedruckt und beim Umwandeln von Angebot zu Rechnung übernommen. Neue Prüfung `BELOW_PURCHASE_PRICE` (Warnung) |
 | Position aus Artikel | REST `POST /api/catalog/position`; MCP `article_to_position` | Preisarten `list`, `hiddenDiscount`, `visibleDiscount`, `markup`, `custom`, jeweils mit Marge |
 
+| Rabatt- und Preisdateien (11.12.2026) | `datanorm.ts` (R- und P-Sätze), Tabelle `catalog_net_prices` (Migration `0011`) | `.rab` → Rabattgruppen, `Datpreis` mit Preiskennzeichen 2 → persönliche Nettopreise (gehen vor dem Rabatt), Preiskennzeichen 1 → neuer Listenpreis. Eine Rabatt- bzw. Nettopreisliste ersetzt die bisherige (Schutz gegen Teil-Listen). Echte IMPEX-Dateien: 1.269 Rabattgruppen, 16.597 Nettopreise in < 1 s |
+
 **Noch offen**
-- Rabattdateien in Händlerformaten: Das Format fehlt noch. Bis dahin werden Rabatte als Text bzw. Liste eingegeben.
 - Automatischer Abruf neuer Kataloge (Phase 3).
 - Webshop-Adapter (Phase 4).
 - Oberfläche im Editor: Suche in der Zeile, Händlervergleich und Marge.

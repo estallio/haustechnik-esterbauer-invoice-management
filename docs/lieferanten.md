@@ -97,6 +97,9 @@ HOLTER Online → Werkzeuge → **Datanorm** (Seite `O4190W.PGM`). Alles Datanor
 
 - Die Datei-Adressen antworten **ohne Anmeldung** (nur Kopfzeilen geprüft). Die Monatsadresse ist vorhersagbar.
 - **Automatik:** am Monatsersten die Wartung per HTTP holen; Rabattgruppen und Nettoliste ans Postfach anfordern.
+- **Echter Abruf 11.12.2026:** Wartung November + Dezember (4 Dateien, ≈ 4 MB) ohne Fehler eingelesen: 9.491 bzw.
+  9.564 Artikel in `DATANORM.001`; `DATPREIS.002` sind **Listenpreise mit Rabattgruppe je Artikel**
+  (Rabattkennzeichen `0`, z. B. `J12A`; Dezember 3.779 Preise, 46 Gruppen).
 
 ### IMPEX
 

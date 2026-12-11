@@ -287,6 +287,17 @@ describe('Rabatt- und Preisdateien', () => {
     ])
   })
 
+  it('liest die Rabattgruppe im Preissatz (Rabattkennzeichen 0, wie bei Holter)', () => {
+    expect(parseDatanormLine('P;A;CO100AR025;1;10400;0;J12A;;;;;CO100AR050;1;14000;0;J12A;;;;;')).toEqual({
+      kind: 'prices',
+      action: 'change',
+      items: [
+        { articleNo: 'CO100AR025', priceKind: 'list', priceCents: 10400, discountGroup: 'J12A' },
+        { articleNo: 'CO100AR050', priceKind: 'list', priceCents: 14000, discountGroup: 'J12A' },
+      ],
+    })
+  })
+
   it('meldet unbekannte Rabattkennzeichen und Artikelrabatte als Fehler statt zu raten', () => {
     expect(() => parseDatanormLine('R;;0005;2;9500;Faktor;')).toThrow(/Rabattkennzeichen „2“/)
     expect(() => parseDatanormLine('R;;0005;1;12000;zu viel;')).toThrow(/zwischen 0 und 100/)

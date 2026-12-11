@@ -296,7 +296,7 @@ describe('Kataloge', () => {
     // Listenpreise (Preiskennzeichen 1) ändern den Katalogpreis vorhandener Artikel
     const list = [
       header('Preisaenderung per 02.12.2026'),
-      `P;A;A-200;1;4200;${';'.repeat(24)}`,
+      `P;A;A-200;1;4200;0;R10;${';'.repeat(22)}`,
       `P;A;GIBTSNICHT;1;100;${';'.repeat(24)}`,
     ].join('\r\n')
     const listImport = await startCatalogImport(t.ctx, { supplierId: impex, fileName: 'DATPREIS.002', data: cp850(list) }, { wait: true })
@@ -304,6 +304,7 @@ describe('Kataloge', () => {
     expect(await getArticle(t.ctx, { supplierId: impex, articleNo: 'A-200' })).toMatchObject({
       catalogPriceCents: 4200,
       listPriceCents: 4200,
+      discountGroup: 'R10',
     })
 
     // Neue Nettopreisliste ersetzt die alte – außer sie ist offensichtlich nur ein Teil

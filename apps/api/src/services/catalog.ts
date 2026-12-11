@@ -952,12 +952,14 @@ class CatalogImporter {
     const unique = [...new Map(batch.filter((p) => p.action !== 'delete').map((p) => [p.articleNo, p])).values()]
     if (!unique.length) return
     const values = sql.join(
-      unique.map((p) => sql`(${p.articleNo}, ${p.priceCents}::bigint)`),
+      unique.map((p) => sql`(${p.articleNo}, ${p.priceCents}::bigint, ${p.discountGroup ?? null}::text)`),
       sql`, `,
     )
     const updated = await tx.execute<{ article_no: string }>(sql`
-      update ${catalogArticles} set price_cents = v.price, price_kind = 'list', updated_at = ${this.now.toISOString()}::timestamptz
-      from (values ${values}) as v(article_no, price)
+      update ${catalogArticles}
+      set price_cents = v.price, price_kind = 'list', discount_group = coalesce(v.discount_group, ${catalogArticles.discountGroup}),
+        updated_at = ${this.now.toISOString()}::timestamptz
+      from (values ${values}) as v(article_no, price, discount_group)
       where ${catalogArticles.supplierId} = ${this.supplierId} and ${catalogArticles.articleNo} = v.article_no
       returning ${catalogArticles.articleNo}`)
     this.stats.listPrices =

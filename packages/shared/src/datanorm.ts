@@ -195,6 +195,8 @@ export interface DatanormPriceItem {
   priceKind: 'list' | 'net'
   /** Preis in Cent für die Preiseinheit des Artikels. */
   priceCents: number
+  /** Rabattgruppe des Artikels (Rabattkennzeichen 0), z. B. bei Holter; sonst leer. */
+  discountGroup?: string
 }
 
 export interface DatanormPricesRecord {
@@ -364,11 +366,22 @@ function parsePrices(fields: string[]): DatanormPricesRecord {
   for (let start = 2; start + 2 < fields.length; start += 9) {
     const articleNo = clean(fields[start])
     if (!articleNo) continue
-    const discounts = [fields[start + 4], fields[start + 6], fields[start + 8]]
-      .map((f) => clean(f))
-      .filter((f) => f !== '' && !/^0+$/.test(f))
-    if (discounts.length) throw new DatanormError(`P-Satz mit Artikelrabatt (${articleNo}) wird nicht unterstützt`)
-    items.push({ articleNo, priceKind: priceKind(fields[start + 1]), priceCents: cents(fields[start + 2], 'Preis') })
+    // Up to three pairs (Rabattkennzeichen; Wert): 0 = the article's discount group, 1–3 = discounts on the article
+    // itself (percent, multiplier, surcharge) – those are not supported.
+    let discountGroup: string | undefined
+    for (const k of [3, 5, 7]) {
+      const flag = clean(fields[start + k])
+      const value = clean(fields[start + k + 1])
+      if (value === '' || /^0+$/.test(value)) continue
+      if (flag === '0' && discountGroup === undefined) discountGroup = value
+      else throw new DatanormError(`P-Satz mit Artikelrabatt (${articleNo}) wird nicht unterstützt`)
+    }
+    items.push({
+      articleNo,
+      priceKind: priceKind(fields[start + 1]),
+      priceCents: cents(fields[start + 2], 'Preis'),
+      ...(discountGroup ? { discountGroup } : {}),
+    })
   }
   if (!items.length) throw new DatanormError('P-Satz ohne Artikelnummer')
   return { kind: 'prices', action: action(fields[1]), items }

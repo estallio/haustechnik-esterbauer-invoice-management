@@ -181,6 +181,7 @@ function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: b
       {
         onSuccess: () => {
           setEditing(false)
+          setTested(null)
           setValues({ loginUrl: '', username: '', password: '' })
           toast.success(`Zugang für ${supplier.name} gespeichert`)
         },
@@ -253,7 +254,13 @@ function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: b
           >
             {test.isPending ? 'Teste …' : 'Login testen'}
           </Button>
-          <Button type="button" onClick={() => setEditing(false)}>
+          <Button
+            type="button"
+            onClick={() => {
+              setEditing(false)
+              setTested(null)
+            }}
+          >
             Abbrechen
           </Button>
           <Button type="submit" variant="primary" disabled={save.isPending || !values.username.trim() || (!stored && !values.password)}>

@@ -13,12 +13,13 @@ export type {
   DocumentUpdateInput,
   FileInfo,
   ItemSearchResult,
+  LegacyImportReport,
   NumberRangesUpdate,
   Site,
   SiteInput,
   StoredDocument,
 } from '@hte/api/schemas'
-export type { Article, ArticleSearchResult, PriceComparison, Supplier } from '@hte/api/catalog-schemas'
+export type { Article, ArticleSearchResult, CatalogImport, DiscountGroup, PriceComparison, Supplier } from '@hte/api/catalog-schemas'
 export type { Check, Company, DocumentType, NumberRanges } from '@hte/shared'
 
 /** `/api/me` */

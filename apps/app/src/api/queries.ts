@@ -28,6 +28,9 @@ import type {
   SiteInput,
   StoredDocument,
   Supplier,
+  CatalogImport,
+  DiscountGroup,
+  LegacyImportReport,
 } from './types'
 
 // ---------- Keys ----------
@@ -69,6 +72,7 @@ export const qk = {
     search: (q: string, supplierId: string | undefined) => ['catalog', 'search', q, supplierId ?? null] as const,
     article: (supplierId: string, articleNo: string) => ['catalog', 'article', supplierId, articleNo] as const,
     compare: (supplierId: string, articleNo: string) => ['catalog', 'compare', supplierId, articleNo] as const,
+    imports: ['catalog', 'imports'] as const,
   },
 }
 
@@ -394,3 +398,55 @@ export const usePriceComparison = (ref: { supplierId: string; articleNo: string 
   })
 
 export type { DocumentSummary }
+
+// ---------- Import (administration) ----------
+
+/** Import log of the catalogs (newest 50); polls while an import runs in the background. */
+export const useCatalogImports = () =>
+  useQuery({
+    queryKey: qk.catalog.imports,
+    queryFn: ({ signal }) => api.get<{ items: CatalogImport[] }>('/api/catalog/imports', undefined, signal),
+    refetchInterval: (query) => (query.state.data?.items.some((i) => i.status === 'running') ? 1500 : false),
+  })
+
+export const useDiscountGroups = (supplierId: string | null) =>
+  useQuery({
+    queryKey: ['catalog', 'discount-groups', supplierId] as const,
+    queryFn: ({ signal }) => api.get<{ items: DiscountGroup[] }>(`/api/suppliers/${supplierId}/discount-groups`, undefined, signal),
+    enabled: Boolean(supplierId),
+  })
+
+export function useImportMutations() {
+  const client = useQueryClient()
+  return {
+    /** Old app's export; `dryRun` only reports (nothing is written). */
+    legacy: useMutation({
+      mutationFn: (input: { dump: unknown; dryRun: boolean }) => api.post<LegacyImportReport>('/api/import/legacy', input),
+      onSuccess: (report) => {
+        if (!report.dryRun) void client.invalidateQueries({ queryKey: qk.documents.all })
+      },
+    }),
+    createSupplier: useMutation({
+      mutationFn: (name: string) => api.post<Supplier>('/api/suppliers', { name }),
+      onSuccess: () => void client.invalidateQueries({ queryKey: qk.catalog.suppliers }),
+    }),
+    /** Datanorm ZIP or file; answers at once, the import runs in the background (see `useCatalogImports`). */
+    catalog: useMutation({
+      mutationFn: ({ supplierId, file, mode }: { supplierId: string; file: File; mode: 'auto' | 'full' | 'changes' }) => {
+        const form = new FormData()
+        form.set('file', file)
+        form.set('mode', mode)
+        return api.post<CatalogImport>(`/api/suppliers/${supplierId}/catalog-imports`, form)
+      },
+      onSuccess: () => {
+        void client.invalidateQueries({ queryKey: qk.catalog.imports })
+        void client.invalidateQueries({ queryKey: qk.catalog.suppliers })
+      },
+    }),
+    discountGroups: useMutation({
+      mutationFn: ({ supplierId, text, replace }: { supplierId: string; text: string; replace: boolean }) =>
+        api.put<{ items: DiscountGroup[] }>(`/api/suppliers/${supplierId}/discount-groups`, { text, replace }),
+      onSuccess: () => void client.invalidateQueries({ queryKey: ['catalog'] }),
+    }),
+  }
+}

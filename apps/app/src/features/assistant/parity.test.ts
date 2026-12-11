@@ -39,6 +39,8 @@ const MUTATIONS: Record<string, string> = {
   useSiteMutations: 'site.create',
   useFileMutations: 'files.upload',
   useSettingsMutations: 'settings.update',
+  // old documents, Datanorm catalogs and discount groups (settings → Import)
+  useImportMutations: 'import.legacy',
 }
 
 /** Read tools of the server (MCP allowlist of the agent; checked against the allowlist in the agent's tests). */

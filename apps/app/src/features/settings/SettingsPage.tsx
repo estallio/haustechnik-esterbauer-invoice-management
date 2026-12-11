@@ -1,7 +1,7 @@
-// U-Einstellungen: company data, number ranges, app settings. Changes only for administrators.
+// U-Einstellungen: company data, number ranges, import (old documents, Datanorm catalogs). Changes only for administrators.
 import { formatDocumentNumber, validateNumberPattern } from '@hte/shared'
 import type { Company, NumberRanges } from '@hte/shared'
-import { Building2, Hash, Search } from 'lucide-react'
+import { Building2, Hash, Search, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -12,10 +12,17 @@ import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
 import { Choice } from '@/components/ui/choice'
+import { ImportSection } from './ImportSection'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords: string }[] = [
   { id: 'company', label: 'Firma & Bank', icon: <Building2 className="size-4" />, keywords: 'firma bank iban bic uid adresse telefon' },
   { id: 'numbers', label: 'Nummernkreise', icon: <Hash className="size-4" />, keywords: 'nummer angebot rechnung kunde muster' },
+  {
+    id: 'import',
+    label: 'Import',
+    icon: <Upload className="size-4" />,
+    keywords: 'import altdaten alte app export datanorm katalog lieferant rabatt',
+  },
 ]
 
 export function SettingsPage({ section }: { section: SettingsSection }) {
@@ -62,10 +69,13 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             )}
             {section === 'company' && <CompanySection readOnly={!isAdmin} />}
             {section === 'numbers' && <NumberRangesSection readOnly={!isAdmin} />}
+            {section === 'import' && <ImportSection readOnly={!isAdmin} />}
           </div>
         </div>
         <div className="say flex flex-none items-center gap-2.5 border-t border-line px-7 py-2.5">
-          Änderungen gelten für neue Belege und Ausstellungen; ausgestellte PDFs bleiben unverändert.
+          {section === 'import'
+            ? 'Importierte Belege lassen sich nicht automatisch zurücknehmen – deshalb zuerst der Probelauf.'
+            : 'Änderungen gelten für neue Belege und Ausstellungen; ausgestellte PDFs bleiben unverändert.'}
         </div>
       </div>
     </div>

@@ -447,6 +447,7 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
   'settings.read': { label: 'Firmendaten, Nummernkreise ansehen', tools: ['get_company_settings', 'get_number_ranges'] },
   'settings.update': { label: 'Firmendaten, Nummernkreise, App-Einstellungen ändern', excluded: 'Administration bleibt beim Menschen (nur Admins, selten).' },
   'import.legacy': { label: 'Altdaten importieren', excluded: 'Einmalige Administration.' },
+  'import.catalog': { label: 'Datanorm-Katalog und Rabattgruppen importieren', excluded: 'Braucht Dateien vom Rechner des Benutzers; Administration bleibt beim Menschen.' },
 }
 
 /** All client tools (run in the browser): view tools, question, actions. */

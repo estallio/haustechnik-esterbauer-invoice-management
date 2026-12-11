@@ -222,8 +222,8 @@ Position braucht den Editor aus Schritt 3.
 
 ### Umsetzungsstand (02.12.2026)
 
-**Phase 1 und der Backend-Teil von Phase 2 sind gebaut.** Die Oberfläche fehlt noch; sie kommt mit dem Editor aus
-Schritt 3.
+**Phase 1 und der Backend-Teil von Phase 2 sind gebaut.** Import von Katalogen und Rabattgruppen: Einstellungen → Import
+(auch „Katalog importieren“ in der Katalogseite).
 
 | Teil | Wo | Stand |
 |---|---|---|

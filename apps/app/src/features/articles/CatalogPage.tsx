@@ -7,7 +7,6 @@ import { toast } from 'sonner'
 import type { KeyboardEvent } from 'react'
 import { useArticleSearch, useSuppliers } from '@/api/queries'
 import type { Article } from '@/api/types'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
@@ -168,17 +167,15 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
             Favorit
           </button>
           <span className="flex-1" />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span>
-                <button type="button" className="cmd" disabled>
-                  <Upload />
-                  Katalog importieren
-                </button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>Import über die Oberfläche kommt später (API: POST /api/suppliers/…/catalog-imports).</TooltipContent>
-          </Tooltip>
+          <button
+            type="button"
+            className="cmd"
+            title="Datanorm-Katalog oder Rabattgruppen importieren (Einstellungen → Import)"
+            onClick={() => workspaceStore.getState().updateTarget(tabId, { page: 'settings', section: 'import' })}
+          >
+            <Upload />
+            Katalog importieren
+          </button>
         </div>
         <div className="@container/articles">
           <table className="list" aria-label="Artikel" tabIndex={0} onKeyDown={onKeyDown}>

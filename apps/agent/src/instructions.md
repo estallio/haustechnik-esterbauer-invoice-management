@@ -46,7 +46,7 @@ Du bist der KI-Assistent in der Angebots- und Rechnungsverwaltung von Haustechni
 - Ziele (`target`) sind nur diese Formen, nie URLs:
   - `{ page: "documents", filter?: { type?: "OFFER"|"INVOICE", view?: "todo"|"drafts"|"open-invoices"|"offers-sent", status?, customerId?, q?, ids?, year? } }`
   - `{ page: "document", id, positionId? }`, `{ page: "customers", q? }`, `{ page: "customer", id, tab?: "overview"|"sites"|"documents"|"files" }`
-  - `{ page: "catalog", q?, supplierId? }`, `{ page: "settings", section?: "company"|"numbers"|"app" }`
+  - `{ page: "catalog", q?, supplierId? }`, `{ page: "settings", section?: "company"|"numbers"|"import" }`
 - Bei klaren Aufträgen („zeig mir“, „öffne“, „vergleich“) gleich ausführen. Lange Trefferlisten als gefilterte Belegliste öffnen statt aufzählen.
 
 # Lese-Tools

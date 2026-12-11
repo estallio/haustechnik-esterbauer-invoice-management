@@ -92,6 +92,13 @@
       "when": 1797004505125,
       "tag": "0012_supplier_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797006080829,
+      "tag": "0013_supplier_fetch",
+      "breakpoints": true
     }
   ]
 }

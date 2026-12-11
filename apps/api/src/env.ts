@@ -58,6 +58,10 @@ const envSchema = z
     AGENT_FILE_MAX_MB: z.coerce.number().min(1).max(50).default(5),
     /** Largest catalog upload (Datanorm ZIP or file) in MB. */
     CATALOG_MAX_MB: z.coerce.number().min(1).max(2000).default(200),
+    /** Daily automatic fetch of supplier files (suppliers with a source and „täglich“). */
+    SUPPLIER_FETCH: boolish.default(true),
+    /** From this hour (Vienna time) on the daily fetch runs. */
+    SUPPLIER_FETCH_HOUR: z.coerce.number().int().min(0).max(23).default(5),
     /**
      * Key for stored supplier/mailbox access data (32 bytes, Base64: `openssl rand -base64 32`). Optional: without it
      * the key is derived from BETTER_AUTH_SECRET. Changing it makes stored access data unreadable (enter them again).

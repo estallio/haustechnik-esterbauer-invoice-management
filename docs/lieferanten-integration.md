@@ -133,6 +133,22 @@ Die Bezugswege je Lieferant stehen in [lieferanten.md](lieferanten.md). Daraus f
 
 Jede geladene Datei wird mit Prüfsumme gespeichert, damit dieselbe Datei nie doppelt importiert wird.
 
+**Umgesetzt (11.12.2026) für die HTTP-Quellen** (`services/supplierSources.ts`, `services/supplierFetch.ts`,
+Migration `0013`):
+- Je Lieferant eine **Abruf-Quelle** (`holter`, `impex`, `hargassner`) und „täglich abrufen“ (Einstellungen →
+  Lieferanten). Der API-Server prüft alle 15 Minuten und ruft ab `SUPPLIER_FETCH_HOUR` (Standard 5 Uhr, Wien) einmal am
+  Tag ab; `SUPPLIER_FETCH=false` schaltet das ab. „Jetzt abrufen“ startet einen Abruf von Hand.
+- Neue Version = andere ETag bzw. Last-Modified + Größe (Kopfzeilen, kein Download); jede Version wird einmal
+  importiert (`supplier_fetched_files`), jeder Lauf protokolliert (`supplier_fetch_runs`, „Letzter Abruf“).
+- Der große Artikelstamm (Holter 165 MB, IMPEX) wird nur geladen, solange noch keiner da ist; danach halten die
+  Änderungsdateien den Katalog aktuell. Änderungsdateien desselben Laufs gelten als „im Artikelstamm enthalten“.
+- Holter: `ONLINE/…/DATANORM.001` (erstmalig), dann `W{JJMM01}/…/DATANORM.001` + `DATPREIS.002` (diesen und letzten
+  Monat). IMPEX: Links „Artikelstamm-/Aenderungen-per-TT.MM.JJJJ.zip“ der Download-Seite. Hargassner:
+  `VK-DATANORM_{Jahr}.zip` als Artikelstamm, `ET-DATANORM_{Jahr}.zip` als Ergänzung.
+- **Login testen** (Einstellungen → Lieferanten): prüft die Werte aus dem Formular oder die gespeicherten, ohne zu
+  speichern. Funktioniert mit den Portal-Adaptern (Schritt 5); bis dahin sagt die App, dass es noch nichts zu testen
+  gibt.
+
 **Zugangsdaten** (umgesetzt 11.12.2026): Tabelle `supplier_accounts`, ein Portal-Zugang je Lieferant (Login-Adresse,
 Benutzer, Passwort). Das Passwort ist mit AES-256-GCM verschlüsselt (`services/secrets.ts`); der Schlüssel kommt aus
 `SUPPLIER_SECRET_KEY` oder, wenn nicht gesetzt, per HKDF aus `BETTER_AUTH_SECRET`. Die API nimmt das Passwort nur
@@ -238,9 +254,9 @@ Beispiele für Aufträge im Chat:
    - *Braucht die Dateien des Users.*
 3. **Automatische Updates** (Reihenfolge, Stand 11.12.2026):
    1. Importer: **Rabattsätze (R, `.rab`)** und **Preissätze (P, `Datpreis`)** – Testdateien aus den Mails von IMPEX und
-      Heinze.
-   2. **Zugangsdaten-Speicher** (verschlüsselt) und Einstellungen → Lieferanten (Quellen, Zugänge, letzter Abruf).
-   3. **Täglicher Lauf** mit HTTP-Quellen: Holter, IMPEX, Hargassner.
+      Heinze. ✅ 11.12.2026
+   2. **Zugangsdaten-Speicher** (verschlüsselt) und Einstellungen → Lieferanten (Quellen, Zugänge, letzter Abruf). ✅ 11.12.2026
+   3. **Täglicher Lauf** mit HTTP-Quellen: Holter, IMPEX, Hargassner. ✅ 11.12.2026
    4. **Datanorm-Postfach** (IMAP) mit Absender-Regeln.
    5. **Portal-Adapter** für Downloads: Weinmann & Schanz, GC Wagner, Buderus, Sanitär Heinze.
 4. **Erster Shop-Adapter** (Holter oder IMPEX):
@@ -271,7 +287,7 @@ Position braucht den Editor aus Schritt 3.
 | Rabatt- und Preisdateien (11.12.2026) | `datanorm.ts` (R- und P-Sätze), Tabelle `catalog_net_prices` (Migration `0011`) | `.rab` → Rabattgruppen, `Datpreis` mit Preiskennzeichen 2 → persönliche Nettopreise (gehen vor dem Rabatt), Preiskennzeichen 1 → neuer Listenpreis. Eine Rabatt- bzw. Nettopreisliste ersetzt die bisherige (Schutz gegen Teil-Listen). Echte IMPEX-Dateien: 1.269 Rabattgruppen, 16.597 Nettopreise in < 1 s |
 
 **Noch offen**
-- Automatischer Abruf neuer Kataloge (Phase 3).
+- Automatischer Abruf: Datanorm-Postfach (IMAP) und Portal-Adapter (Phase 3, Schritte 4 und 5).
 - Webshop-Adapter (Phase 4).
 - Oberfläche im Editor: Suche in der Zeile, Händlervergleich und Marge.
 - Datanorm 5.

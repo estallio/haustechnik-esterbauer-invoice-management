@@ -29,14 +29,25 @@ import {
   DiscountGroupListSchema,
   DiscountGroupsInputSchema,
   PriceComparisonSchema,
+  LoginTestInputSchema,
+  LoginTestResultSchema,
   SupplierAccountInputSchema,
   SupplierAccountSchema,
   SupplierInputSchema,
   SupplierListSchema,
   SupplierSchema,
+  SupplierFetchRunSchema,
+  SupplierSourceInfoSchema,
   SupplierUpdateInputSchema,
 } from '../services/catalogSchemas.ts'
-import { deleteSupplierAccount, getSupplierAccount, setSupplierAccount } from '../services/supplierAccounts.ts'
+import {
+  deleteSupplierAccount,
+  getSupplierAccount,
+  listSupplierSources,
+  setSupplierAccount,
+  testSupplierLogin,
+} from '../services/supplierAccounts.ts'
+import { listFetchRuns, startSupplierFetch } from '../services/supplierFetch.ts'
 import type { AppEnv } from '../types.ts'
 import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
@@ -241,7 +252,56 @@ const deleteAccountRoute = createRoute({
   responses: { 200: jsonContent(z.object({ deleted: z.boolean() }), 'Gelöscht'), ...errorResponses(404) },
 })
 
+const sourcesRoute = createRoute({
+  method: 'get',
+  path: '/api/supplier-sources',
+  tags,
+  security,
+  middleware,
+  summary: 'Abruf-Quellen (Adapter) für den automatischen Abruf der Lieferantendaten',
+  responses: { 200: jsonContent(z.object({ items: z.array(SupplierSourceInfoSchema) }), 'Quellen') },
+})
+
+const testAccountRoute = createRoute({
+  method: 'post',
+  path: '/api/suppliers/{id}/account/test',
+  tags,
+  security,
+  middleware,
+  summary: 'Portal-Login testen (Werte aus dem Formular oder die gespeicherten; speichert nichts)',
+  request: { params: IdParamSchema, body: jsonBody(LoginTestInputSchema) },
+  responses: { 200: jsonContent(LoginTestResultSchema, 'Ergebnis'), ...errorResponses(404, 422) },
+})
+
+const fetchRoute = createRoute({
+  method: 'post',
+  path: '/api/suppliers/{id}/fetch',
+  tags,
+  security,
+  middleware,
+  summary: 'Neue Dateien des Lieferanten jetzt abrufen und einlesen (läuft im Hintergrund; nur Administratoren)',
+  request: { params: IdParamSchema },
+  responses: { 202: jsonContent(SupplierFetchRunSchema, 'Abruf gestartet'), ...errorResponses(404, 409, 422) },
+})
+
+const fetchRunsRoute = createRoute({
+  method: 'get',
+  path: '/api/suppliers/{id}/fetch-runs',
+  tags,
+  security,
+  middleware,
+  summary: 'Letzte Abrufe des Lieferanten',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(z.object({ items: z.array(SupplierFetchRunSchema) }), 'Abrufe') },
+})
+
 export function registerCatalog(app: OpenAPIHono<AppEnv>) {
+  app.openapi(sourcesRoute, (c) => c.json(listSupplierSources(), 200))
+  app.openapi(testAccountRoute, async (c) =>
+    c.json(await testSupplierLogin(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),
+  )
+  app.openapi(fetchRoute, async (c) => c.json(await startSupplierFetch(serviceContext(c), c.req.valid('param').id, { trigger: 'manual' }), 202))
+  app.openapi(fetchRunsRoute, async (c) => c.json(await listFetchRuns(serviceContext(c), c.req.valid('param').id), 200))
   app.openapi(getAccountRoute, async (c) => c.json(await getSupplierAccount(serviceContext(c), c.req.valid('param').id), 200))
   app.openapi(setAccountRoute, async (c) =>
     c.json(await setSupplierAccount(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),

@@ -29,6 +29,9 @@ export type {
   SupplierAccount,
   SupplierAccountInput,
   SupplierDataStatus,
+  SupplierFetchRun,
+  SupplierSourceInfo,
+  LoginTestResult,
 } from '@hte/api/catalog-schemas'
 export type { Check, Company, DocumentType, NumberRanges } from '@hte/shared'
 

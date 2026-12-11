@@ -28,8 +28,11 @@ import type {
   SiteInput,
   StoredDocument,
   Supplier,
+  LoginTestResult,
   SupplierAccount,
   SupplierAccountInput,
+  SupplierFetchRun,
+  SupplierSourceInfo,
   CatalogImport,
   DiscountGroup,
   LegacyImportReport,
@@ -375,7 +378,37 @@ export function useSettingsMutations() {
 // ---------- Catalog ----------
 
 export const useSuppliers = () =>
-  useQuery({ queryKey: qk.catalog.suppliers, queryFn: ({ signal }) => api.get<{ items: Supplier[] }>('/api/suppliers', undefined, signal) })
+  useQuery({
+    queryKey: qk.catalog.suppliers,
+    queryFn: ({ signal }) => api.get<{ items: Supplier[] }>('/api/suppliers', undefined, signal),
+    // While a fetch or import runs, follow it.
+    refetchInterval: (query) =>
+      query.state.data?.items.some((s) => s.lastFetch?.status === 'running' || s.lastImport?.status === 'running') ? 2000 : false,
+  })
+
+/** Download adapters for the automatic fetch. */
+export const useSupplierSources = () =>
+  useQuery({
+    queryKey: ['catalog', 'sources'] as const,
+    queryFn: ({ signal }) => api.get<{ items: SupplierSourceInfo[] }>('/api/supplier-sources', undefined, signal),
+    staleTime: Infinity,
+  })
+
+/** Source and daily fetch of a supplier; fetch now (admins only). */
+export function useSupplierFetchMutations(supplierId: string) {
+  const client = useQueryClient()
+  const refresh = () => void client.invalidateQueries({ queryKey: ['catalog'] })
+  return {
+    configure: useMutation({
+      mutationFn: (input: { source?: string | null; autoFetch?: boolean }) => api.patch<Supplier>(`/api/suppliers/${supplierId}`, input),
+      onSuccess: refresh,
+    }),
+    fetchNow: useMutation({
+      mutationFn: () => api.post<SupplierFetchRun>(`/api/suppliers/${supplierId}/fetch`),
+      onSuccess: refresh,
+    }),
+  }
+}
 
 export const useArticleSearch = (q: string, supplierId: string | undefined) =>
   useQuery({
@@ -440,6 +473,11 @@ export function useSupplierAccountMutations(supplierId: string) {
     remove: useMutation({
       mutationFn: () => api.delete<{ deleted: boolean }>(`/api/suppliers/${supplierId}/account`),
       onSuccess: refresh,
+    }),
+    /** Signs in at the portal with the form's values (or the stored ones); saves nothing. */
+    test: useMutation({
+      mutationFn: (input: { loginUrl?: string; username?: string; password?: string }) =>
+        api.post<LoginTestResult>(`/api/suppliers/${supplierId}/account/test`, input),
     }),
   }
 }

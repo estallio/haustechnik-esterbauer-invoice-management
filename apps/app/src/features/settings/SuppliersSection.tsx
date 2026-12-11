@@ -5,9 +5,11 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { toast } from 'sonner'
 import { isApiError } from '@/api/client'
-import { useSupplierAccount, useSupplierAccountMutations, useSuppliers } from '@/api/queries'
-import type { Supplier, SupplierDataStatus } from '@/api/types'
+import { useSupplierAccount, useSupplierAccountMutations, useSupplierFetchMutations, useSupplierSources, useSuppliers } from '@/api/queries'
+import type { LoginTestResult, Supplier, SupplierDataStatus } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Choice } from '@/components/ui/choice'
 import { Input } from '@/components/ui/input'
 import { formatDate, formatDateTime } from '@/lib/format'
 
@@ -24,7 +26,8 @@ export function SuppliersSection({ readOnly }: { readOnly: boolean }) {
       <h1 className="h m-0 text-[21px]">Lieferanten</h1>
       <div className="say">
         Welche Daten die App von jedem Lieferanten hat und von wann: „Stand“ ist das Datum der Datei, „eingelesen“ der Zeitpunkt des
-        Imports. Dateien liest du unter Einstellungen → Import ein.
+        Imports. Mit einer Abruf-Quelle holt die App neue Dateien selbst (täglich ab 5 Uhr oder mit „Jetzt abrufen“); sonst liest du sie
+        unter Einstellungen → Import ein.
       </div>
       {suppliers.isLoading && <div className="say">Lädt …</div>}
       {suppliers.data && items.length === 0 && <div className="say">Noch keine Lieferanten – lege sie beim Import an.</div>}
@@ -53,6 +56,7 @@ function SupplierCard({ supplier, readOnly }: { supplier: Supplier; readOnly: bo
           </div>
         )}
       </div>
+      <AutoFetch supplier={supplier} readOnly={readOnly} />
       <PortalAccount supplier={supplier} readOnly={readOnly} />
     </section>
   )
@@ -77,15 +81,97 @@ function StatusRow({ label, mark, unit, empty }: { label: string; mark: Mark | n
   )
 }
 
+const NO_SOURCE = 'none'
+
+function AutoFetch({ supplier, readOnly }: { supplier: Supplier; readOnly: boolean }) {
+  const sources = useSupplierSources()
+  const { configure, fetchNow } = useSupplierFetchMutations(supplier.id)
+  const source = sources.data?.items.find((s) => s.id === supplier.source)
+  const run = supplier.lastFetch
+  const running = run?.status === 'running'
+  const onError = (error: unknown) => toast.error(errorText(error))
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-ink-3">Abruf-Quelle:</span>
+        {readOnly ? (
+          <span>{source?.label ?? 'nur von Hand'}</span>
+        ) : (
+          <Choice
+            className="inp w-[300px]"
+            aria-label={`Abruf-Quelle ${supplier.name}`}
+            value={supplier.source ?? NO_SOURCE}
+            disabled={configure.isPending}
+            onChange={(value: string) => configure.mutate({ source: value === NO_SOURCE ? null : value }, { onError })}
+            options={[
+              { value: NO_SOURCE, label: 'nur von Hand' },
+              ...(sources.data?.items ?? []).map((s) => ({ value: s.id, label: s.label })),
+            ]}
+          />
+        )}
+        {supplier.source && (
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={supplier.autoFetch}
+              disabled={readOnly || configure.isPending}
+              onCheckedChange={(v) => configure.mutate({ autoFetch: v === true }, { onError })}
+            />
+            täglich abrufen
+          </label>
+        )}
+        {supplier.source && !readOnly && (
+          <Button
+            size="sm"
+            className="ml-auto"
+            disabled={running || fetchNow.isPending}
+            onClick={() => fetchNow.mutate(undefined, { onError })}
+          >
+            {running ? 'Abruf läuft …' : 'Jetzt abrufen'}
+          </Button>
+        )}
+      </div>
+      {source && <div className="say">{source.description}</div>}
+      {run && (
+        <div className="say">
+          Letzter Abruf {formatDateTime(run.startedAt)} ({run.trigger === 'schedule' ? 'täglich' : 'von Hand'}):{' '}
+          <span className={run.status === 'failed' ? 'text-danger' : run.status === 'running' ? 'text-brand-strong' : undefined}>
+            {run.status === 'running' ? 'läuft …' : run.message}
+          </span>
+          {run.files.length > 0 && run.status !== 'running' && (
+            <> – {run.files.map((f) => (f.note ? `${f.name} (${f.note})` : f.name)).join(', ')}</>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const TEST_LABEL: Record<LoginTestResult['result'], string> = {
+  ok: 'Login erfolgreich',
+  failed: 'Login fehlgeschlagen',
+  unsupported: 'Kein Test möglich',
+}
+
 function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: boolean }) {
   const account = useSupplierAccount(supplier.id, !readOnly && supplier.hasAccount)
-  const { save, remove } = useSupplierAccountMutations(supplier.id)
+  const { save, remove, test } = useSupplierAccountMutations(supplier.id)
+  const [tested, setTested] = useState<LoginTestResult | null>(null)
+  const runTest = (input: { loginUrl?: string; username?: string; password?: string }) => {
+    setTested(null)
+    test.mutate(input, { onSuccess: setTested, onError: (error) => toast.error(errorText(error)) })
+  }
+  const testResult = tested && (
+    <div className={tested.result === 'ok' ? 'say text-ok' : tested.result === 'failed' ? 'say text-danger' : 'say'} role="status">
+      {TEST_LABEL[tested.result]}: {tested.message}
+    </div>
+  )
   const [editing, setEditing] = useState(false)
   const [values, setValues] = useState({ loginUrl: '', username: '', password: '' })
   const stored = account.data ?? null
 
   const open = () => {
     setValues({ loginUrl: stored?.loginUrl ?? '', username: stored?.username ?? '', password: '' })
+    setTested(null)
     setEditing(true)
   }
   const submit = (e: FormEvent) => {
@@ -151,7 +237,22 @@ function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: b
           Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. Die App nutzt den Zugang nur, um Datanorm- und Rabattdateien
           aus dem Portal zu holen.
         </div>
+        {testResult}
         <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            className="mr-auto"
+            disabled={test.isPending || !values.username.trim() || (!stored && !values.password)}
+            onClick={() =>
+              runTest({
+                loginUrl: values.loginUrl.trim(),
+                username: values.username.trim(),
+                ...(values.password ? { password: values.password } : {}),
+              })
+            }
+          >
+            {test.isPending ? 'Teste …' : 'Login testen'}
+          </Button>
           <Button type="button" onClick={() => setEditing(false)}>
             Abbrechen
           </Button>
@@ -164,33 +265,41 @@ function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: b
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-ink-3">Portal-Zugang:</span>
-      <span className="min-w-0 flex-1">
-        {!supplier.hasAccount ? (
-          <span className="say">keiner hinterlegt</span>
-        ) : stored ? (
-          <>
-            {stored.username}
-            {stored.loginUrl && <span className="say"> · {stored.loginUrl}</span>}
-            <span className="say"> · geändert {formatDateTime(stored.updatedAt)}</span>
-          </>
-        ) : (
-          'hinterlegt'
-        )}
-      </span>
-      {!readOnly && (
-        <>
-          {supplier.hasAccount && (
-            <Button size="sm" variant="destructive-ghost" disabled={remove.isPending} onClick={drop}>
-              Löschen
-            </Button>
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ink-3">Portal-Zugang:</span>
+        <span className="min-w-0 flex-1">
+          {!supplier.hasAccount ? (
+            <span className="say">keiner hinterlegt</span>
+          ) : stored ? (
+            <>
+              {stored.username}
+              {stored.loginUrl && <span className="say"> · {stored.loginUrl}</span>}
+              <span className="say"> · geändert {formatDateTime(stored.updatedAt)}</span>
+            </>
+          ) : (
+            'hinterlegt'
           )}
-          <Button size="sm" onClick={open} disabled={supplier.hasAccount && account.isLoading}>
-            {supplier.hasAccount ? 'Ändern' : 'Zugang hinterlegen'}
-          </Button>
-        </>
-      )}
+        </span>
+        {!readOnly && (
+          <>
+            {supplier.hasAccount && (
+              <Button size="sm" variant="destructive-ghost" disabled={remove.isPending} onClick={drop}>
+                Löschen
+              </Button>
+            )}
+            {supplier.hasAccount && (
+              <Button size="sm" disabled={test.isPending} onClick={() => runTest({})}>
+                {test.isPending ? 'Teste …' : 'Login testen'}
+              </Button>
+            )}
+            <Button size="sm" onClick={open} disabled={supplier.hasAccount && account.isLoading}>
+              {supplier.hasAccount ? 'Ändern' : 'Zugang hinterlegen'}
+            </Button>
+          </>
+        )}
+      </div>
+      {testResult}
     </div>
   )
 }

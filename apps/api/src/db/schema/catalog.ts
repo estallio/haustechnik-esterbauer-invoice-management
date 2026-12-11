@@ -4,7 +4,7 @@
 // full import) only set `deleted_at`, so the history stays readable. Offer/invoice positions keep their own price
 // snapshot and never reference these rows by foreign key.
 import { sql } from 'drizzle-orm'
-import { bigint, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 import { user } from './auth.ts'
 
 const timestamps = {
@@ -42,6 +42,10 @@ export const suppliers = pgTable('suppliers', {
   id: text('id').primaryKey(),
   name: text('name').notNull().unique(),
   notes: text('notes').notNull().default(''),
+  /** Download adapter for the automatic fetch (`services/supplierSources.ts`), e.g. `holter`; null = by hand only. */
+  source: text('source'),
+  /** Fetch new files daily (only with a source). */
+  autoFetch: boolean('auto_fetch').notNull().default(false),
   ...timestamps,
 })
 
@@ -166,6 +170,46 @@ export const supplierAccounts = pgTable('supplier_accounts', {
   updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
   ...timestamps,
 })
+
+/** One automatic (daily or manual) fetch of a supplier's source. */
+export const supplierFetchRuns = pgTable(
+  'supplier_fetch_runs',
+  {
+    id: text('id').primaryKey(),
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    trigger: text('trigger', { enum: ['schedule', 'manual'] }).notNull(),
+    status: text('status', { enum: ['running', 'done', 'failed'] }).notNull().default('running'),
+    /** Short German result, e.g. „2 Dateien eingelesen“ or „nichts Neues“. */
+    message: text('message').notNull().default(''),
+    /** Files that were imported in this run. */
+    files: jsonb('files').$type<{ name: string; importId: string | null; note?: string }[]>().notNull().default([]),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [index('supplier_fetch_runs_supplier_idx').on(t.supplierId, t.startedAt)],
+)
+
+/** Files a fetch already took (by address and version) – each version is imported once. */
+export const supplierFetchedFiles = pgTable(
+  'supplier_fetched_files',
+  {
+    supplierId: text('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    fileKey: text('file_key').notNull(),
+    /** ETag / Last-Modified + size of the server, or the SHA-256 when it sends neither. */
+    version: text('version').notNull(),
+    sha256: text('sha256'),
+    importId: text('import_id'),
+    /** Why it was not imported (e.g. contained in the full file of the same run). */
+    note: text('note'),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.supplierId, t.fileKey, t.version] })],
+)
 
 /** Import log: one row per imported file. */
 export const catalogImports = pgTable(

@@ -5,6 +5,7 @@ import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
 import { RenderLimiter } from './services/limiter.ts'
 import { createSecretBox, secretKeyFrom } from './services/secrets.ts'
+import { startFetchSchedule } from './services/supplierFetch.ts'
 import { LocalFileStorage } from './services/storage.ts'
 
 const env = loadEnv()
@@ -13,6 +14,7 @@ const { db, close } = await openDatabase(env.DATABASE_URL, { migrate: env.RUN_MI
 if (env.RUN_MIGRATIONS) console.log('Migrations applied')
 if (isPgliteUrl(env.DATABASE_URL)) console.log(`Development database (PGlite): ${env.DATABASE_URL}`)
 const auth = createAuth(db, env)
+const secrets = createSecretBox(secretKeyFrom(env))
 const app = createApp({
   db,
   auth,
@@ -27,13 +29,21 @@ const app = createApp({
     maxBytes: Math.round(env.FILE_MAX_MB * 1024 * 1024),
     agentMaxBytes: Math.round(env.AGENT_FILE_MAX_MB * 1024 * 1024),
   },
-  secrets: createSecretBox(secretKeyFrom(env)),
+  secrets,
   bodyLimits: { catalog: Math.round(env.CATALOG_MAX_MB * 1024 * 1024) },
 })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`API listening on http://localhost:${info.port}`)
 })
+
+// Daily fetch of supplier files (only suppliers with a source and „täglich“ switched on).
+const fetchSchedule = env.SUPPLIER_FETCH
+  ? startFetchSchedule(
+      { db, userId: null, secrets, files: { storage: new LocalFileStorage(env.FILE_STORAGE_DIR) } },
+      { hour: env.SUPPLIER_FETCH_HOUR },
+    )
+  : null
 
 /** Longest wait for running requests (e.g. an issue with PDF render) before exiting anyway. */
 const SHUTDOWN_GRACE_MS = 25_000
@@ -42,6 +52,7 @@ let shuttingDown = false
 function shutdown(signal: string) {
   if (shuttingDown) return
   shuttingDown = true
+  fetchSchedule?.stop()
   console.log(`${signal} received, shutting down (waiting for running requests)…`)
   const force = setTimeout(() => {
     console.error('Shutdown timed out, exiting.')

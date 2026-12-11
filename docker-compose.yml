@@ -57,6 +57,9 @@ services:
       AGENT_FILE_MAX_MB: ${AGENT_FILE_MAX_MB:-5}
       # Key for stored supplier logins (optional; default: derived from BETTER_AUTH_SECRET).
       SUPPLIER_SECRET_KEY: ${SUPPLIER_SECRET_KEY:-}
+      # Daily fetch of supplier files (from this hour on, Vienna time).
+      SUPPLIER_FETCH: ${SUPPLIER_FETCH:-true}
+      SUPPLIER_FETCH_HOUR: ${SUPPLIER_FETCH_HOUR:-5}
     volumes:
       - files-data:/data/files
     # Bound to localhost by default (reverse proxy in front). To expose it on all interfaces set API_BIND=0.0.0.0.

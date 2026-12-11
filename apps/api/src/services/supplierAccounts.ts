@@ -3,12 +3,13 @@
 // only decrypted for the server's own fetches (`supplierCredentials`), never returned by the API.
 import { eq } from 'drizzle-orm'
 import { supplierAccounts, suppliers } from '../db/schema/index.ts'
-import { SupplierAccountInputSchema } from './catalogSchemas.ts'
-import type { SupplierAccount, SupplierAccountInput } from './catalogSchemas.ts'
+import { LoginTestInputSchema, SupplierAccountInputSchema } from './catalogSchemas.ts'
+import type { LoginTestInput, LoginTestResult, SupplierAccount, SupplierAccountInput, SupplierSourceInfo } from './catalogSchemas.ts'
 import { nowOf } from './context.ts'
 import type { ServiceContext } from './context.ts'
 import { ServiceError, notFound, parseOrThrow } from './errors.ts'
 import { requireAdmin } from './permissions.ts'
+import { SOURCE_ADAPTERS, sourceAdapter } from './supplierSources.ts'
 
 type AccountRow = typeof supplierAccounts.$inferSelect
 
@@ -89,4 +90,56 @@ export async function supplierCredentials(
     )
   }
   return { loginUrl: row.loginUrl, username: row.username, password }
+}
+
+/** Adapters a supplier can use, for the settings (which source, does it need a login, can the login be tested). */
+export function listSupplierSources(): { items: SupplierSourceInfo[] } {
+  return {
+    items: SOURCE_ADAPTERS.map((a) => ({
+      id: a.id,
+      label: a.label,
+      description: a.description,
+      needsLogin: a.needsLogin,
+      canTestLogin: a.testLogin !== undefined,
+    })),
+  }
+}
+
+/**
+ * Tries to sign in at the supplier's portal – with the values of the form (not saved yet) or, where left out, the
+ * stored ones. Nothing is saved; the answer never contains the password.
+ */
+export async function testSupplierLogin(
+  ctx: ServiceContext,
+  supplierId: string,
+  input: LoginTestInput,
+  options: { fetch?: typeof fetch } = {},
+): Promise<LoginTestResult> {
+  requireAdmin(ctx, 'Zugangsdaten testen')
+  const data = parseOrThrow(LoginTestInputSchema, input, 'Zugangsdaten')
+  const [supplier] = await ctx.db.select().from(suppliers).where(eq(suppliers.id, supplierId))
+  if (!supplier) throw notFound('Lieferant nicht gefunden.')
+  const adapter = sourceAdapter(supplier.source)
+  if (!adapter?.testLogin) {
+    return {
+      result: 'unsupported',
+      message: adapter
+        ? `Die Quelle „${adapter.label}“ braucht keinen Login – es gibt nichts zu testen.`
+        : `Für ${supplier.name} gibt es noch keinen Portal-Adapter. Der Test kommt mit dem Adapter (GC, Weinmann & Schanz, Buderus, Heinze).`,
+    }
+  }
+  const stored = await supplierCredentials(ctx, supplierId)
+  const credentials = {
+    loginUrl: data.loginUrl || stored?.loginUrl || '',
+    username: data.username || stored?.username || '',
+    password: data.password || stored?.password || '',
+  }
+  if (!credentials.username || !credentials.password) return { result: 'failed', message: 'Benutzername oder Passwort fehlt.' }
+  try {
+    const message = await adapter.testLogin({ fetch: options.fetch ?? fetch, now: nowOf(ctx), credentials })
+    return { result: 'ok', message }
+  } catch (error) {
+    // The adapter's reason only – never echo what was sent.
+    return { result: 'failed', message: error instanceof Error ? error.message : 'Anmeldung fehlgeschlagen.' }
+  }
 }

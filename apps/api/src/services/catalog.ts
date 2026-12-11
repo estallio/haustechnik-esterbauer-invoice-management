@@ -37,6 +37,7 @@ import {
   catalogTexts,
   supplierAccounts,
   supplierDiscountGroups,
+  supplierFetchRuns,
   suppliers,
 } from '../db/schema/index.ts'
 import type { CatalogImportStats, CatalogPromo } from '../db/schema/index.ts'
@@ -69,7 +70,7 @@ import type {
 import type { ServiceContext, Tx } from './context.ts'
 import { nowOf } from './context.ts'
 import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
-import { forbidAgent } from './permissions.ts'
+import { forbidAgent, requireAdmin } from './permissions.ts'
 import { containsPattern, searchWords } from './search.ts'
 
 // ---------- Suppliers ----------
@@ -99,7 +100,7 @@ async function supplierRow(db: Tx, id: string) {
 }
 
 async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<Supplier> {
-  const [[articles], [groups], [netPrices], [account], imports] = await Promise.all([
+  const [[articles], [groups], [netPrices], [account], imports, [lastFetch]] = await Promise.all([
     db
       .select({ n: count() })
       .from(catalogArticles)
@@ -119,6 +120,12 @@ async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<S
       .where(eq(catalogImports.supplierId, row.id))
       .orderBy(desc(catalogImports.startedAt))
       .limit(STATUS_IMPORTS),
+    db
+      .select()
+      .from(supplierFetchRuns)
+      .where(eq(supplierFetchRuns.supplierId, row.id))
+      .orderBy(desc(supplierFetchRuns.startedAt))
+      .limit(1),
   ])
   return {
     id: row.id,
@@ -129,6 +136,21 @@ async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<S
     lastImport: imports[0] ? toImport(imports[0]) : null,
     dataStatus: dataStatus(imports, { count: groups?.n ?? 0, updatedAt: groups?.updatedAt ?? null }, netPrices?.n ?? 0),
     hasAccount: account !== undefined,
+    source: row.source,
+    autoFetch: row.autoFetch,
+    lastFetch: lastFetch
+      ? {
+          id: lastFetch.id,
+          supplierId: lastFetch.supplierId,
+          source: lastFetch.source,
+          trigger: lastFetch.trigger,
+          status: lastFetch.status,
+          message: lastFetch.message,
+          files: lastFetch.files,
+          startedAt: lastFetch.startedAt.toISOString(),
+          finishedAt: lastFetch.finishedAt?.toISOString() ?? null,
+        }
+      : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -204,10 +226,14 @@ export async function createSupplier(ctx: ServiceContext, input: SupplierInput):
 export async function updateSupplier(ctx: ServiceContext, id: string, input: SupplierUpdateInput): Promise<Supplier> {
   forbidAgent(ctx, 'Lieferanten ändern')
   const data = parseOrThrow(SupplierUpdateInputSchema, input, 'Lieferant')
-  await supplierRow(ctx.db, id)
+  const current = await supplierRow(ctx.db, id)
+  if (data.source !== undefined || data.autoFetch !== undefined) requireAdmin(ctx, 'Automatischen Abruf einstellen')
+  const source = data.source !== undefined ? data.source : current.source
+  if (data.autoFetch && !source) throw new ServiceError('validation_error', 'Für den täglichen Abruf zuerst eine Quelle wählen.')
+  const autoFetch = source ? (data.autoFetch ?? current.autoFetch) : false
   const [row] = await ctx.db
     .update(suppliers)
-    .set({ ...data, updatedAt: nowOf(ctx) })
+    .set({ ...data, source, autoFetch, updatedAt: nowOf(ctx) })
     .where(eq(suppliers.id, id))
     .returning()
     .catch((error: unknown) => duplicateName(data.name, error))

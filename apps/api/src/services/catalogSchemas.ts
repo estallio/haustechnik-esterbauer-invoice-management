@@ -8,7 +8,16 @@ import { z } from 'zod'
 export const SupplierInputSchema = z.object({ name: z.string().trim().min(1, 'Der Name fehlt.'), notes: z.string().optional() })
 export type SupplierInput = z.input<typeof SupplierInputSchema>
 
-export const SupplierUpdateInputSchema = SupplierInputSchema.partial()
+/** Download adapters of the automatic fetch (`services/supplierSources.ts`). */
+export const SUPPLIER_SOURCES = ['holter', 'impex', 'hargassner'] as const
+export const SupplierSourceSchema = z.enum(SUPPLIER_SOURCES)
+
+export const SupplierUpdateInputSchema = SupplierInputSchema.partial().extend({
+  /** Download adapter; `null` = files only by hand. */
+  source: SupplierSourceSchema.nullable().optional(),
+  /** Fetch daily (needs a source). */
+  autoFetch: z.boolean().optional(),
+})
 export type SupplierUpdateInput = z.input<typeof SupplierUpdateInputSchema>
 
 export const CatalogImportStatsSchema = z.object({
@@ -42,6 +51,22 @@ export const CatalogImportSchema = z
 export type CatalogImport = z.infer<typeof CatalogImportSchema>
 
 export const CatalogImportListSchema = z.object({ items: z.array(CatalogImportSchema) }).meta({ id: 'CatalogImportList' })
+
+export const SupplierFetchRunSchema = z
+  .object({
+    id: IdSchema,
+    supplierId: IdSchema,
+    source: z.string(),
+    trigger: z.enum(['schedule', 'manual']),
+    status: z.enum(['running', 'done', 'failed']),
+    /** „nichts Neues“, „2 Dateien eingelesen“ or the reason it failed. */
+    message: z.string(),
+    files: z.array(z.object({ name: z.string(), importId: z.string().nullable(), note: z.string().optional() })),
+    startedAt: IsoDateTimeSchema,
+    finishedAt: IsoDateTimeSchema.nullable(),
+  })
+  .meta({ id: 'SupplierFetchRun' })
+export type SupplierFetchRun = z.infer<typeof SupplierFetchRunSchema>
 
 /** One kind of data of a supplier: when it was imported, which state („Stand“) it has, how many rows. */
 export const DataMarkSchema = z
@@ -84,6 +109,11 @@ export const SupplierSchema = z
     dataStatus: SupplierDataStatusSchema,
     /** A portal login is stored (Einstellungen → Lieferanten). */
     hasAccount: z.boolean(),
+    /** Download adapter of the automatic fetch, `null` = by hand only. */
+    source: z.string().nullable(),
+    autoFetch: z.boolean(),
+    /** Latest fetch (daily or by hand). */
+    lastFetch: SupplierFetchRunSchema.nullable(),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   })
@@ -292,3 +322,30 @@ export const SupplierAccountInputSchema = z
   })
   .meta({ id: 'SupplierAccountInput' })
 export type SupplierAccountInput = z.infer<typeof SupplierAccountInputSchema>
+
+// ---------- Automatic fetch ----------
+
+
+export const SupplierSourceInfoSchema = z
+  .object({ id: z.string(), label: z.string(), description: z.string(), needsLogin: z.boolean(), canTestLogin: z.boolean() })
+  .meta({ id: 'SupplierSourceInfo' })
+export type SupplierSourceInfo = z.infer<typeof SupplierSourceInfoSchema>
+
+export const LoginTestInputSchema = z
+  .object({
+    loginUrl: z.string().trim().max(500).optional(),
+    username: z.string().trim().max(200).optional(),
+    /** Leave out to test with the stored password. */
+    password: z.string().max(500).optional(),
+  })
+  .meta({ id: 'LoginTestInput' })
+export type LoginTestInput = z.infer<typeof LoginTestInputSchema>
+
+export const LoginTestResultSchema = z
+  .object({
+    result: z.enum(['ok', 'failed', 'unsupported']),
+    /** German, for the person: what happened. */
+    message: z.string(),
+  })
+  .meta({ id: 'LoginTestResult' })
+export type LoginTestResult = z.infer<typeof LoginTestResultSchema>

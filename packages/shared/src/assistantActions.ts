@@ -452,6 +452,10 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
     label: 'Portal-Zugang eines Lieferanten speichern',
     excluded: 'Zugangsdaten und Passwörter gibt nur ein Administrator ein; Agents sehen sie nie.',
   },
+  'supplier.fetch': {
+    label: 'Automatischen Abruf eines Lieferanten einstellen oder starten',
+    excluded: 'Administration der Lieferanten-Anbindung bleibt beim Menschen.',
+  },
 }
 
 /** All client tools (run in the browser): view tools, question, actions. */

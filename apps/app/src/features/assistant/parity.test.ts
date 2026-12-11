@@ -43,6 +43,7 @@ const MUTATIONS: Record<string, string> = {
   useImportMutations: 'import.legacy',
   // portal logins of the suppliers (settings → Lieferanten); never for agents
   useSupplierAccountMutations: 'supplier.account',
+  useSupplierFetchMutations: 'supplier.fetch',
 }
 
 /** Read tools of the server (MCP allowlist of the agent; checked against the allowlist in the agent's tests). */

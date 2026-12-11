@@ -16,7 +16,7 @@ ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen
 
 | Thema | Entscheidung |
 |---|---|
-| Händler | IMPEX, SHT (Frauenthal), Holter, GC-Gruppe, Weinmann & Schanz |
+| Händler | GC Wagner, Holter, IMPEX, Sanitär Heinze, Weinmann & Schanz, Nöbauer; Hersteller Hargassner, KNV (Liste in [lieferanten.md](lieferanten.md); SHT gestrichen, 11.12.2026) |
 | Datenbasis | **Datanorm-Dateien und Rabattgruppen der Händler.** Liegen für die Altsoftware bereits vor |
 | Händlervergleich | Pro Position wird der günstigste Händler angezeigt. **Kein** Bewertungsmodell für die Zuordnung, **keine** Bestelloptimierung (MILP/OR-Tools) |
 | Katalogpreise | Werden **nicht** verändert. Preise werden nur in der Angebots- bzw. Rechnungsposition angepasst |
@@ -28,10 +28,11 @@ ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen
 
 ## 3. Händler und Zugänge
 
+Arbeitsliste je Lieferant (Bezugsweg, Portal-Prüfung, Automatik): [lieferanten.md](lieferanten.md).
+
 | Händler | Datanorm | Was öffentlich bekannt ist |
 |---|---|---|
 | **IMPEX** (Steyr) | Öffentlich unter [impex.at/downloads](https://www.impex.at/downloads/): Vollstand und Änderungen als ZIP, ohne Login | Keine Angaben zu weiteren Schnittstellen |
-| **SHT** (Frauenthal Handel Gruppe) | Liegt dem User vor | Shop sht.at, App mySHTmobil. Keine Schnittstellen öffentlich dokumentiert |
 | **Holter** (Wels) | Liegt dem User vor | Bestellsystem HOLTER Online. In AGB (04/2026) und Nutzungsbedingungen (2018) steht kein Verbot automatischer Zugriffe |
 | **GC-Gruppe** | Liegt dem User vor. Laut GC Datanorm 4.0 | [gc-gruppe.de/schnittstellen](https://www.gc-gruppe.de/schnittstellen) nennt zusätzlich IDS 2.5, OCI, UGL, Open Masterdata, BMEcat. Für Österreich nicht ausdrücklich bestätigt |
 | **Weinmann & Schanz** | Gegen eine [Nutzungserklärung](https://www.weinmann-schanz.de/de/de/download/anforderung-datanorm.html), die Daten sind vertraulich zu behandeln | IDS-Connect wird angeboten. Belieferung nach Österreich unklar |

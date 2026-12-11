@@ -17,6 +17,7 @@ const ACTION_LABELS: Record<MailboxMessage['action'], string> = {
   imported: 'eingelesen',
   fetch: 'Abruf ausgelöst',
   ignored: 'übergangen',
+  unrecognized: 'nicht erkannt',
   failed: 'fehlgeschlagen',
 }
 
@@ -30,6 +31,7 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
   const [values, setValues] = useState(empty)
   const [tested, setTested] = useState<LoginTestResult | null>(null)
   const stored = mailbox.data ?? null
+  const unrecognized = messages.data?.items.filter((m) => m.action === 'unrecognized').length ?? 0
   const onError = (error: unknown) => toast.error(errorText(error))
 
   if (readOnly) {
@@ -216,8 +218,14 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
               <span className={stored.lastCheckStatus === 'failed' ? 'text-danger' : undefined}>{stored.lastCheckMessage}</span>
             </div>
           )}
+          {unrecognized > 0 && (
+            <div className="say text-danger" role="status">
+              {unrecognized === 1 ? '1 Mail' : `${unrecognized} Mails`} von Lieferanten nicht erkannt – vielleicht hat ein Lieferant den Weg
+              geändert. Details in der Liste.
+            </div>
+          )}
           {(messages.data?.items.length ?? 0) > 0 && (
-            <details>
+            <details open={unrecognized > 0}>
               <summary className="say">Zuletzt bearbeitete Mails</summary>
               <div className="mt-1">
                 {messages.data!.items.map((m) => (
@@ -226,7 +234,7 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
                       {m.receivedAt ? formatDateTime(m.receivedAt) : '—'} · {m.supplierName ?? m.sender} · {m.subject}
                     </span>
                     <span
-                      className={m.action === 'failed' ? 'text-danger text-right' : 'text-right'}
+                      className={m.action === 'failed' || m.action === 'unrecognized' ? 'text-danger text-right' : 'text-right'}
                       title={[m.note, ...m.files.map((f) => `${f.name}: ${f.status}`)].filter(Boolean).join('\n')}
                     >
                       {ACTION_LABELS[m.action]}

@@ -123,7 +123,15 @@ describe('Mail-Regeln', () => {
     expect(decide(other, suppliers)).toMatchObject({ kind: 'ignored', reason: 'Absender keinem Lieferanten zugeordnet' })
     // Bekannter Absender ohne Datei und ohne Hinweis
     const chat = await parseMail(Buffer.from(eml({ id: '5', from: 'info@impex.at', subject: 'Weihnachtsgrüße' })))
-    expect(decide(chat, suppliers)).toMatchObject({ kind: 'ignored', supplier: { id: 'impex' } })
+    expect(decide(chat, suppliers)).toMatchObject({ kind: 'unrecognized', supplier: { id: 'impex' } })
+    // Bekannter Absender, Anhang in neuem Format: als Warnung, nicht still übergangen
+    const changed = await parseMail(
+      Buffer.from(eml({ id: '6', from: 'datanorm@sanitaer-heinze.com', subject: 'Ihre Konditionen', files: { 'Rabatte.xlsx': 'x' } })),
+    )
+    expect(decide(changed, suppliers)).toMatchObject({ kind: 'unrecognized', reason: 'Anhang nicht als Datanorm erkannt (Rabatte.xlsx)' })
+    // Hinweis bei einem Lieferanten ohne Abruf-Quelle: bewusst übergangen
+    const notice = await parseMail(Buffer.from(eml({ id: '7', from: 'datanorm@sanitaer-heinze.com', subject: 'Neue Datanorm verfügbar' })))
+    expect(decide(notice, suppliers)).toMatchObject({ kind: 'ignored', supplier: { id: 'heinze' } })
   })
 })
 

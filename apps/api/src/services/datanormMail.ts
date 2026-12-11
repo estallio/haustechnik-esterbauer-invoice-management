@@ -30,6 +30,8 @@ export type MailDecision =
   | { kind: 'import'; supplier: MailSupplier; sender: string; files: MailAttachment[] }
   | { kind: 'fetch'; supplier: MailSupplier; sender: string }
   | { kind: 'ignored'; supplier: MailSupplier | null; sender: string; reason: string }
+  /** From a known supplier, but no rule fits – maybe the supplier changed the way; shown as a warning. */
+  | { kind: 'unrecognized'; supplier: MailSupplier; sender: string; reason: string }
 
 /** Datanorm files by name: Artikel/Änderungen (`.001`…, `DATANORM.*`), Preise (`DATPREIS.*`), Rabatte (`.rab`), ZIP. */
 export function isDatanormFile(name: string): boolean {
@@ -84,12 +86,24 @@ export function decide(mail: IncomingMail, suppliers: MailSupplier[]): MailDecis
     const ordered = [...files].sort((a, b) => importRank(a.filename) - importRank(b.filename))
     return { kind: 'import', supplier: found.supplier, sender: found.sender, files: ordered }
   }
-  if (found.supplier.source && NOTICE.test(mail.subject)) return { kind: 'fetch', supplier: found.supplier, sender: found.sender }
+  const { supplier, sender } = found
+  if (NOTICE.test(mail.subject)) {
+    if (supplier.source) return { kind: 'fetch', supplier, sender }
+    return {
+      kind: 'ignored',
+      supplier,
+      sender,
+      reason: 'Hinweis auf neue Daten – für diesen Lieferanten ist kein automatischer Abruf eingerichtet',
+    }
+  }
+  const others = mail.attachments.map((a) => a.filename).filter((name) => !/\.(png|jpe?g|gif|ics|vcf|p7s|asc)$/i.test(name))
   return {
-    kind: 'ignored',
-    supplier: found.supplier,
-    sender: found.sender,
-    reason: found.supplier.source ? 'keine Datanorm-Datei und kein Hinweis auf neue Daten' : 'keine Datanorm-Datei im Anhang',
+    kind: 'unrecognized',
+    supplier,
+    sender,
+    reason: others.length
+      ? `Anhang nicht als Datanorm erkannt (${others.slice(0, 3).join(', ')})`
+      : 'Weder Datanorm-Anhang noch Hinweis auf neue Daten im Betreff',
   }
 }
 

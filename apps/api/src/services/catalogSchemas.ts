@@ -408,7 +408,7 @@ export const MailboxMessageSchema = z
     receivedAt: IsoDateTimeSchema.nullable(),
     supplierId: z.string().nullable(),
     supplierName: z.string().nullable(),
-    action: z.enum(['imported', 'fetch', 'ignored', 'failed']),
+    action: z.enum(['imported', 'fetch', 'ignored', 'unrecognized', 'failed']),
     note: z.string(),
     files: z.array(z.object({ name: z.string(), importId: z.string().nullable(), status: z.string() })),
     processedAt: IsoDateTimeSchema,

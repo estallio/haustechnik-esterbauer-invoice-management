@@ -160,7 +160,11 @@ Migration `0013`):
   angehängten Mails (`message/rfc822`, samt deren Anhängen).
 - **Anhänge** (`.rab`, `DATPREIS.*`, `DATANORM.*`, `*.001`, `.wrg`, ZIP) werden eingelesen, Artikel vor Preisen vor
   Rabatten. **Hinweis-Mails** ohne Anhang (Betreff mit Datanorm, Artikelstamm, Preisliste, Update, …) starten den Abruf
-  des Lieferanten, wenn er eine Abruf-Quelle hat. Alles andere wird übergangen und vermerkt.
+  des Lieferanten, wenn er eine Abruf-Quelle hat. Mails eines bekannten Lieferanten, auf die keine Regel passt (z. B.
+  Anhang in neuem Format), werden als **„nicht erkannt“** gewarnt (Einstellungen und Server-Log) – Zeichen, dass ein
+  Lieferant den Weg geändert hat. Mails unbekannter Absender werden nur vermerkt.
+- Bewusst **kein Sprachmodell**: Die Mails sind wenige und gleichförmig; feste Regeln sind nachvollziehbar und nicht per
+  Mail-Inhalt beeinflussbar (Prompt-Injection). Änderungen zeigen sich als Warnung und werden in der Regel nachgezogen.
 - Geprüft werden Mails der letzten 30 Tage, höchstens 50 je Lauf; jede Mail nur einmal (`mailbox_messages`).
 - Mit den 46 Datanorm-Mails aus dem Export geprüft (Wegwerf-Datenbank): 5 mit Dateien eingelesen (IMPEX 2 × Rabatte +
   Nettopreise, Heinze 3 × Rabatte/ZIP), 13 Hinweise lösten Abrufe aus (IMPEX, Hargassner), 28 übergangen (Werbung,

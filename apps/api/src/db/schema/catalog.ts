@@ -246,7 +246,7 @@ export const mailboxMessages = pgTable(
     subject: text('subject').notNull().default(''),
     receivedAt: timestamp('received_at', { withTimezone: true }),
     supplierId: text('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
-    action: text('action', { enum: ['imported', 'fetch', 'ignored', 'failed'] }).notNull(),
+    action: text('action', { enum: ['imported', 'fetch', 'ignored', 'unrecognized', 'failed'] }).notNull(),
     note: text('note').notNull().default(''),
     files: jsonb('files').$type<{ name: string; importId: string | null; status: string }[]>().notNull().default([]),
     processedAt: timestamp('processed_at', { withTimezone: true }).notNull(),

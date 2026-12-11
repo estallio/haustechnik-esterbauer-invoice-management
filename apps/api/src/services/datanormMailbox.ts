@@ -251,7 +251,7 @@ async function runCheck(ctx: ServiceContext, options: { connect?: MailboxConnect
   } catch (error) {
     return finish('failed', mailError(error))
   }
-  const counts = { imported: 0, fetches: 0, ignored: 0, failed: 0 }
+  const counts = { imported: 0, fetches: 0, ignored: 0, unrecognized: 0, failed: 0 }
   try {
     const all = await ctx.db
       .select({ id: suppliers.id, name: suppliers.name, mailSenders: suppliers.mailSenders, source: suppliers.source })
@@ -275,6 +275,7 @@ async function runCheck(ctx: ServiceContext, options: { connect?: MailboxConnect
     counts.imported && `${counts.imported} mit Dateien eingelesen`,
     counts.fetches && `${counts.fetches} Abruf${counts.fetches === 1 ? '' : 'e'} ausgelöst`,
     counts.ignored && `${counts.ignored} übergangen`,
+    counts.unrecognized && `${counts.unrecognized} nicht erkannt`,
     counts.failed && `${counts.failed} fehlgeschlagen`,
   ].filter(Boolean)
   return finish(counts.failed ? 'failed' : 'done', parts.length ? `Neue Mails: ${parts.join(', ')}` : 'keine neuen Mails')
@@ -286,7 +287,7 @@ async function handleMail(
   raw: Uint8Array,
   all: Parameters<typeof decide>[1],
   fetcher: typeof fetch | undefined,
-): Promise<'imported' | 'fetches' | 'ignored' | 'failed'> {
+): Promise<'imported' | 'fetches' | 'ignored' | 'unrecognized' | 'failed'> {
   const mail = await parseMail(raw)
   const decision = decide(mail, all)
   const base = {
@@ -297,6 +298,14 @@ async function handleMail(
     receivedAt: mail.date,
     supplierId: decision.supplier?.id ?? null,
     processedAt: nowOf(ctx),
+  }
+  if (decision.kind === 'unrecognized') {
+    await ctx.db
+      .insert(mailboxMessages)
+      .values({ ...base, action: 'unrecognized', note: decision.reason })
+      .onConflictDoNothing()
+    console.warn(`[mailbox] Mail von ${decision.supplier.name} nicht erkannt: ${decision.reason}`)
+    return 'unrecognized'
   }
   if (decision.kind === 'ignored') {
     await ctx.db

@@ -16,7 +16,7 @@ ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen
 
 | Thema | Entscheidung |
 |---|---|
-| Händler | GC Wagner, Holter, IMPEX, Sanitär Heinze, Weinmann & Schanz, Nöbauer; Hersteller Hargassner, KNV/NIBE, Buderus (Liste und Bezugswege in [lieferanten.md](lieferanten.md); SHT gestrichen, 11.12.2026) |
+| Händler | GC Wagner, Holter, IMPEX, Sanitär Heinze, Weinmann & Schanz, Nöbauer; Hersteller Hargassner, KNV/NIBE, Buderus; Nöbauer zurückgestellt (Liste und Bezugswege in [lieferanten.md](lieferanten.md); SHT gestrichen, 11.12.2026) |
 | Datenbasis | **Datanorm-Dateien und Rabattgruppen der Händler.** Liegen für die Altsoftware bereits vor |
 | Händlervergleich | Pro Position wird der günstigste Händler angezeigt. **Kein** Bewertungsmodell für die Zuordnung, **keine** Bestelloptimierung (MILP/OR-Tools) |
 | Katalogpreise | Werden **nicht** verändert. Preise werden nur in der Angebots- bzw. Rechnungsposition angepasst |
@@ -24,7 +24,7 @@ ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen
 | Live-Preise | Ein Webshop-Adapter pro Händler mit dem Login des Installateurs. **Kein Chrome**: Login über HTTP, Daten von den JSON-Endpunkten des Shops. Wird ein Shop umgebaut, zeigt die App einen Fehler |
 | Katalog-Scraping | **Nein.** Der Shop wird nur pro Suche oder Position abgefragt, nicht vollständig ausgelesen |
 | Automatischer Abruf (11.12.2026) | **Täglicher Lauf** für alle Lieferanten: öffentliche Downloads (HTTP), ein eigenes **Datanorm-Postfach per IMAP** und **Portal-Adapter mit Login**, wo die Dateien nur im Kundenbereich liegen. Zugangsdaten verschlüsselt in der Datenbank; dieselben Zugänge dienen später der Live-Suche (Abschnitt 5.5) |
-| IDS-Connect / Open Masterdata | Später für die Live-Suche. Sanitär Heinze bietet OMD offiziell an, W&S und GC IDS (siehe lieferanten.md) |
+| IDS-Connect / Open Masterdata | **Vorerst nicht** (11.12.2026): bräuchten ITEK-Spezifikation bzw. eine Client-ID der Software. Angeboten von Heinze (OMD), W&S und GC (IDS) |
 | Software | Keine Handwerker-Komplettsoftware, kein SaaS, keine kostenpflichtigen Vermittler wie SHK-Connect |
 
 ## 3. Händler und Zugänge
@@ -120,7 +120,7 @@ Die Bezugswege je Lieferant stehen in [lieferanten.md](lieferanten.md). Daraus f
 |---|---|---|
 | **HTTP** ohne Login | Holter (Monatswartung), IMPEX (Downloads), Hargassner (jährlich) | Adresse je Lieferant (mit Platzhaltern für Datum/Jahr); neu ist eine Datei, wenn sich Größe, Datum oder Prüfsumme ändern |
 | **Datanorm-Postfach (IMAP)** | IMPEX und Holter (Rabatte, Nettopreise), Heinze (Rabattsätze), Hinweis-Mails von W&S, IMPEX, Hargassner, KNV | Absender-Domain → Lieferant. Anhänge werden importiert, Hinweis-Mails lösen den Abruf des Lieferanten aus. Verarbeitete Mails bekommen ein Kennzeichen (IMAP-Flag), nichts wird gelöscht |
-| **Portal-Adapter** mit Login | GC Wagner, Weinmann & Schanz, Sanitär Heinze (Anforderung) | Login über HTTP, Datei-Liste lesen, neue Dateien laden (siehe 5.4) |
+| **Portal-Adapter** mit Login | GC Wagner, Weinmann & Schanz, Buderus, Sanitär Heinze (Anforderung) | Login über HTTP, Datei-Liste lesen, neue Dateien laden (siehe 5.4) |
 | **Hochladen** | alle (Rückfall), KNV/NIBE | Einstellungen → Import |
 
 **Täglicher Lauf** (im API-Server, einmal pro Nacht, auch von Hand startbar):
@@ -235,7 +235,7 @@ Beispiele für Aufträge im Chat:
    2. **Zugangsdaten-Speicher** (verschlüsselt) und Einstellungen → Lieferanten (Quellen, Zugänge, letzter Abruf).
    3. **Täglicher Lauf** mit HTTP-Quellen: Holter, IMPEX, Hargassner.
    4. **Datanorm-Postfach** (IMAP) mit Absender-Regeln.
-   5. **Portal-Adapter** für Downloads: Weinmann & Schanz, GC Wagner, Sanitär Heinze.
+   5. **Portal-Adapter** für Downloads: Weinmann & Schanz, GC Wagner, Buderus, Sanitär Heinze.
 4. **Erster Shop-Adapter** (Holter oder IMPEX):
    - Endpunkte gemeinsam mit dem User ermitteln.
    - Live-Preis auf Knopfdruck, Selbsttest, Fehleranzeige.

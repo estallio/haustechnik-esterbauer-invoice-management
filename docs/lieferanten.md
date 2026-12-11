@@ -33,11 +33,10 @@ Legende: ✅ geprüft · ❓ offen · — gibt es nicht
 | **Sanitär Heinze** | Großhandel | ✅ Datanorm 4.0 im Shop-Servicebereich (bei uns derzeit leer) bzw. per Mail | ✅ im Shop „Dateien anfordern“ (Rabattsatz, Preissatz); bisher `datanorm.rab` per Mail vom Datanorm-Team | bei Änderungen | **MAIL** (+ PORTAL) | Portal + Mails geprüft |
 | **Hargassner** | Hersteller (Kessel) | ✅ ohne Login: `VK-DATANORM_{Jahr}.zip` (Geräte), `ET-DATANORM_{Jahr}.zip` (Ersatzteile) | — | jährlich (Preisliste, Mai) | **HTTP** | Portal + Mails geprüft |
 | **KNV / NIBE Österreich** | Hersteller (Wärmepumpen) | ✅ `NIBE_Datanorm_{Jahr}.zip`; Partnernet derzeit abgeschaltet, Unterlagen per OneDrive auf Anfrage | — | jährlich (Jänner) | **MANUELL** | Portal + Mails geprüft |
-| **Buderus** | Hersteller | ❓ | ❓ | ❓ | ❓ | Portal-Adresse fehlt |
-| **Nöbauer** | ❓ | ❓ | ❓ | ❓ | ❓ | Portal-Adresse fehlt |
-| *Stocker* (Kamine, Tirol) | Hersteller | Datanorm/Excelnorm unter stocker.tirol/Preisliste | Rabattgruppen-Bezeichnungen | jährlich (April) | HTTP | nur aus Mail bekannt; in Taifun-Liste? |
+| **Buderus** (Bosch) | Hersteller | ✅ nur nach Login (Partner Portal): Gesamtkatalog und Änderungsdienst, V4 und V5 | ✅ Sondernettopreisdatei (V4/V5) im Portal | mehrmals im Jahr (zuletzt 09/2026 → 01/2027) | **PORTAL** | Portal geprüft |
 
-Lieferanten laut Taifun (Stand 11.12.2026). **SHT** ist kein Lieferant und wurde gestrichen.
+Lieferanten laut Taifun (Stand 11.12.2026). **SHT** ist kein Lieferant. **Nöbauer** (kein Zugang, keine Mails) und
+**Stocker** (Kamine) sind vorerst zurückgestellt.
 
 ## Was der Importer noch können muss
 
@@ -66,14 +65,11 @@ liest es täglich per IMAP:
 Absender laut bisherigen Mails: `impex.at` (Info + Webshop), `sanitaer-heinze.com` (Datanorm-Team), `weinmann-schanz.de`,
 `hargassner.com`, `knv.at`, `gc-gruppe.at`.
 
-## Live-Suche (später)
+## Live-Suche (zurückgestellt)
 
-| Händler | Schnittstelle |
-|---|---|
-| Sanitär Heinze | **Open Masterdata** offiziell: eigener Shop-Benutzer mit Berechtigung „OMD“ |
-| Weinmann & Schanz | IDS-Connect |
-| GC Wagner | IDS / „SHK Datanorm Online“ (Zugang 2024 von GC erhalten) |
-| Holter, IMPEX | keine Schnittstelle gesehen → Suche im Shop mit Login |
+IDS-Connect und Open Masterdata werden vorerst **nicht** gebaut (Entscheidung 11.12.2026). Beides bräuchte mehr als die
+eigenen Zugangsdaten: IDS die ITEK-Spezifikation (und ist eine Warenkorb-, keine Suchschnittstelle), OMD zusätzlich eine
+Client-ID für die Software. Angeboten werden sie von Sanitär Heinze (OMD), Weinmann & Schanz (IDS) und GC Wagner (IDS).
 
 ## Ablauf der Portal-Prüfung
 
@@ -172,6 +168,22 @@ kundenspezifische Rabatt- und Preisdaten (Format 4.0); „Dateien anfordern“ m
 - Das Partnernet ist derzeit „vorübergehend nicht verfügbar“; Unterlagen gibt es auf Anfrage (marketing@nibe.at)
   in einem OneDrive-Ordner.
 - **Automatik:** vorerst manuell (einmal im Jahr).
+
+### Buderus
+
+Buderus Partner Portal (Bosch, `buderus-at-home.thernovo.com`; Link „Fachkunden“ auf buderus.at) → Informationen →
+**Dokumente & Downloads → „Datanorm 01/2027“**:
+
+| Datei | Version |
+|---|---|
+| Datanorm **Gesamtkatalog Neuanlage** | V4 und V5, Datenstand 01/2027 |
+| Datanorm **Änderungsdienst** (von 09/2026 auf 01/2027) | V4 und V5 |
+| Datanorm **Sondernettopreisdatei** | V4 und V5, 01/2027 |
+| Anleitung Datanorm und FAQ | PDF (2022) |
+
+- Nur nach Login; Download über Links der Form `/downloads/{Bereich}?downloadId={ID}`.
+- Daneben „Preisliste 09/2026“ (PDF) und „Ersatzteile – Preisgruppenblatt“.
+- **Automatik:** Portal-Adapter; der Login läuft über das Bosch-Konto, das ist der aufwändigste Adapter.
 
 ### Weitere Funde aus den Mails
 

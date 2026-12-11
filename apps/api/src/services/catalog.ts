@@ -15,7 +15,7 @@ import {
   promoActive,
   purchasePriceCents,
   randomId,
-} from '@hte/shared';
+} from '@hte/shared'
 import type {
   DatanormAction,
   DatanormArticle,
@@ -25,22 +25,10 @@ import type {
   DatanormHeader,
   DatanormLongText,
   DatanormPriceItem,
-} from '@hte/shared';
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  lt,
-  ne,
-  or,
-  sql,
-} from 'drizzle-orm';
-import type { SQL } from 'drizzle-orm';
-import { Unzip, UnzipInflate } from 'fflate';
+} from '@hte/shared'
+import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import { Unzip, UnzipInflate } from 'fflate'
 import {
   catalogArticles,
   catalogGroups,
@@ -49,8 +37,8 @@ import {
   catalogTexts,
   supplierDiscountGroups,
   suppliers,
-} from '../db/schema/index.ts';
-import type { CatalogImportStats, CatalogPromo } from '../db/schema/index.ts';
+} from '../db/schema/index.ts'
+import type { CatalogImportStats, CatalogPromo } from '../db/schema/index.ts'
 import {
   ArticlePositionInputSchema,
   ArticleRefSchema,
@@ -60,7 +48,7 @@ import {
   DiscountGroupsInputSchema,
   SupplierInputSchema,
   SupplierUpdateInputSchema,
-} from './catalogSchemas.ts';
+} from './catalogSchemas.ts'
 import type {
   Article,
   ArticlePosition,
@@ -75,21 +63,16 @@ import type {
   Supplier,
   SupplierInput,
   SupplierUpdateInput,
-} from './catalogSchemas.ts';
-import type { ServiceContext, Tx } from './context.ts';
-import { nowOf } from './context.ts';
-import {
-  ServiceError,
-  isUniqueViolation,
-  notFound,
-  parseOrThrow,
-} from './errors.ts';
-import { forbidAgent } from './permissions.ts';
-import { containsPattern, searchWords } from './search.ts';
+} from './catalogSchemas.ts'
+import type { ServiceContext, Tx } from './context.ts'
+import { nowOf } from './context.ts'
+import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
+import { forbidAgent } from './permissions.ts'
+import { containsPattern, searchWords } from './search.ts'
 
 // ---------- Suppliers ----------
 
-type ImportRow = typeof catalogImports.$inferSelect;
+type ImportRow = typeof catalogImports.$inferSelect
 
 function toImport(row: ImportRow): CatalogImport {
   return {
@@ -100,46 +83,28 @@ function toImport(row: ImportRow): CatalogImport {
     status: row.status,
     catalogDate: row.catalogDate,
     info: row.info,
-    stats: row.stats
-      ? { discountGroups: 0, listPrices: 0, netPrices: 0, ...row.stats }
-      : null,
+    stats: row.stats ? { discountGroups: 0, listPrices: 0, netPrices: 0, ...row.stats } : null,
     errors: row.errors,
     startedAt: row.startedAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
-  };
+  }
 }
 
 async function supplierRow(db: Tx, id: string) {
-  const [row] = await db.select().from(suppliers).where(eq(suppliers.id, id));
-  if (!row) throw notFound('Lieferant nicht gefunden.');
-  return row;
+  const [row] = await db.select().from(suppliers).where(eq(suppliers.id, id))
+  if (!row) throw notFound('Lieferant nicht gefunden.')
+  return row
 }
 
-async function toSupplier(
-  db: Tx,
-  row: typeof suppliers.$inferSelect,
-): Promise<Supplier> {
+async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<Supplier> {
   const [[articles], [groups], [lastImport]] = await Promise.all([
     db
       .select({ n: count() })
       .from(catalogArticles)
-      .where(
-        and(
-          eq(catalogArticles.supplierId, row.id),
-          isNull(catalogArticles.deletedAt),
-        ),
-      ),
-    db
-      .select({ n: count() })
-      .from(supplierDiscountGroups)
-      .where(eq(supplierDiscountGroups.supplierId, row.id)),
-    db
-      .select()
-      .from(catalogImports)
-      .where(eq(catalogImports.supplierId, row.id))
-      .orderBy(desc(catalogImports.startedAt))
-      .limit(1),
-  ]);
+      .where(and(eq(catalogArticles.supplierId, row.id), isNull(catalogArticles.deletedAt))),
+    db.select({ n: count() }).from(supplierDiscountGroups).where(eq(supplierDiscountGroups.supplierId, row.id)),
+    db.select().from(catalogImports).where(eq(catalogImports.supplierId, row.id)).orderBy(desc(catalogImports.startedAt)).limit(1),
+  ])
   return {
     id: row.id,
     name: row.name,
@@ -149,104 +114,68 @@ async function toSupplier(
     lastImport: lastImport ? toImport(lastImport) : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-  };
+  }
 }
 
 function duplicateName(name: string | undefined, error: unknown): never {
-  if (isUniqueViolation(error))
-    throw new ServiceError(
-      'conflict',
-      `Einen Lieferanten „${name ?? ''}“ gibt es bereits.`,
-    );
-  throw error;
+  if (isUniqueViolation(error)) throw new ServiceError('conflict', `Einen Lieferanten „${name ?? ''}“ gibt es bereits.`)
+  throw error
 }
 
-export async function listSuppliers(
-  ctx: ServiceContext,
-): Promise<{ items: Supplier[] }> {
-  const rows = await ctx.db
-    .select()
-    .from(suppliers)
-    .orderBy(asc(suppliers.name));
-  return {
-    items: await Promise.all(rows.map((row) => toSupplier(ctx.db, row))),
-  };
+export async function listSuppliers(ctx: ServiceContext): Promise<{ items: Supplier[] }> {
+  const rows = await ctx.db.select().from(suppliers).orderBy(asc(suppliers.name))
+  return { items: await Promise.all(rows.map((row) => toSupplier(ctx.db, row))) }
 }
 
-export async function getSupplier(
-  ctx: ServiceContext,
-  id: string,
-): Promise<Supplier> {
-  return toSupplier(ctx.db, await supplierRow(ctx.db, id));
+export async function getSupplier(ctx: ServiceContext, id: string): Promise<Supplier> {
+  return toSupplier(ctx.db, await supplierRow(ctx.db, id))
 }
 
-export async function createSupplier(
-  ctx: ServiceContext,
-  input: SupplierInput,
-): Promise<Supplier> {
-  forbidAgent(ctx, 'Lieferanten anlegen');
-  const data = parseOrThrow(SupplierInputSchema, input, 'Lieferant');
+export async function createSupplier(ctx: ServiceContext, input: SupplierInput): Promise<Supplier> {
+  forbidAgent(ctx, 'Lieferanten anlegen')
+  const data = parseOrThrow(SupplierInputSchema, input, 'Lieferant')
   const [row] = await ctx.db
     .insert(suppliers)
     .values({ id: randomId(), name: data.name, notes: data.notes ?? '' })
     .returning()
-    .catch((error: unknown) => duplicateName(data.name, error));
-  return toSupplier(ctx.db, row!);
+    .catch((error: unknown) => duplicateName(data.name, error))
+  return toSupplier(ctx.db, row!)
 }
 
-export async function updateSupplier(
-  ctx: ServiceContext,
-  id: string,
-  input: SupplierUpdateInput,
-): Promise<Supplier> {
-  forbidAgent(ctx, 'Lieferanten ändern');
-  const data = parseOrThrow(SupplierUpdateInputSchema, input, 'Lieferant');
-  await supplierRow(ctx.db, id);
+export async function updateSupplier(ctx: ServiceContext, id: string, input: SupplierUpdateInput): Promise<Supplier> {
+  forbidAgent(ctx, 'Lieferanten ändern')
+  const data = parseOrThrow(SupplierUpdateInputSchema, input, 'Lieferant')
+  await supplierRow(ctx.db, id)
   const [row] = await ctx.db
     .update(suppliers)
     .set({ ...data, updatedAt: nowOf(ctx) })
     .where(eq(suppliers.id, id))
     .returning()
-    .catch((error: unknown) => duplicateName(data.name, error));
-  return toSupplier(ctx.db, row!);
+    .catch((error: unknown) => duplicateName(data.name, error))
+  return toSupplier(ctx.db, row!)
 }
 
 /** Deletes the supplier with its whole catalog, conditions and import log. */
-export async function deleteSupplier(
-  ctx: ServiceContext,
-  id: string,
-): Promise<Supplier> {
-  forbidAgent(ctx, 'Lieferanten löschen');
-  const supplier = await getSupplier(ctx, id);
+export async function deleteSupplier(ctx: ServiceContext, id: string): Promise<Supplier> {
+  forbidAgent(ctx, 'Lieferanten löschen')
+  const supplier = await getSupplier(ctx, id)
   if (supplier.lastImport?.status === 'running') {
-    throw new ServiceError(
-      'conflict',
-      'Für diesen Lieferanten läuft gerade ein Import.',
-    );
+    throw new ServiceError('conflict', 'Für diesen Lieferanten läuft gerade ein Import.')
   }
-  await ctx.db.delete(suppliers).where(eq(suppliers.id, id));
-  return supplier;
+  await ctx.db.delete(suppliers).where(eq(suppliers.id, id))
+  return supplier
 }
 
 // ---------- Discount groups ----------
 
-export async function listDiscountGroups(
-  ctx: ServiceContext,
-  supplierId: string,
-): Promise<{ items: DiscountGroup[] }> {
-  await supplierRow(ctx.db, supplierId);
+export async function listDiscountGroups(ctx: ServiceContext, supplierId: string): Promise<{ items: DiscountGroup[] }> {
+  await supplierRow(ctx.db, supplierId)
   const rows = await ctx.db
     .select()
     .from(supplierDiscountGroups)
     .where(eq(supplierDiscountGroups.supplierId, supplierId))
-    .orderBy(asc(supplierDiscountGroups.discountGroup));
-  return {
-    items: rows.map((r) => ({
-      discountGroup: r.discountGroup,
-      percent: r.percent,
-      label: r.label,
-    })),
-  };
+    .orderBy(asc(supplierDiscountGroups.discountGroup))
+  return { items: rows.map((r) => ({ discountGroup: r.discountGroup, percent: r.percent, label: r.label })) }
 }
 
 /**
@@ -254,102 +183,64 @@ export async function listDiscountGroups(
  * between group and percent), decimal comma allowed, `%` optional. A header line (no number) at the top is skipped.
  */
 export function parseDiscountGroupsText(text: string): DiscountGroup[] {
-  const groups: DiscountGroup[] = [];
-  const issues: string[] = [];
-  const lines = text.split(/\r?\n/);
+  const groups: DiscountGroup[] = []
+  const issues: string[] = []
+  const lines = text.split(/\r?\n/)
   lines.forEach((raw, index) => {
-    const line = raw.trim();
-    if (!line) return;
-    const fields = line.includes(';')
-      ? line.split(';')
-      : line.includes('\t')
-        ? line.split('\t')
-        : line.split(/\s+/);
-    const [group = '', percentRaw = '', ...rest] = fields.map((f) => f.trim());
-    const percent = Number(
-      percentRaw.replace('%', '').replace(',', '.').trim(),
-    );
+    const line = raw.trim()
+    if (!line) return
+    const fields = line.includes(';') ? line.split(';') : line.includes('\t') ? line.split('\t') : line.split(/\s+/)
+    const [group = '', percentRaw = '', ...rest] = fields.map((f) => f.trim())
+    const percent = Number(percentRaw.replace('%', '').replace(',', '.').trim())
     if (!group || percentRaw === '' || !Number.isFinite(percent)) {
-      if (groups.length === 0 && issues.length === 0) return; // header line
-      issues.push(
-        `Zeile ${index + 1}: „${line}“ – erwartet „Rabattgruppe;Prozent“`,
-      );
-      return;
+      if (groups.length === 0 && issues.length === 0) return // header line
+      issues.push(`Zeile ${index + 1}: „${line}“ – erwartet „Rabattgruppe;Prozent“`)
+      return
     }
-    const parsed = DiscountGroupSchema.safeParse({
-      discountGroup: group,
-      percent,
-      label: rest.join(' ').trim(),
-    });
-    if (!parsed.success)
-      issues.push(
-        `Zeile ${index + 1}: Rabatt ${percentRaw} ist ungültig (0–100 %, höchstens 2 Nachkommastellen)`,
-      );
-    else groups.push(parsed.data);
-  });
+    const parsed = DiscountGroupSchema.safeParse({ discountGroup: group, percent, label: rest.join(' ').trim() })
+    if (!parsed.success) issues.push(`Zeile ${index + 1}: Rabatt ${percentRaw} ist ungültig (0–100 %, höchstens 2 Nachkommastellen)`)
+    else groups.push(parsed.data)
+  })
   if (issues.length) {
-    throw new ServiceError(
-      'validation_error',
-      `Rabattgruppen: ${issues.length} Zeile(n) nicht lesbar. ${issues.slice(0, 5).join('; ')}`,
-    );
+    throw new ServiceError('validation_error', `Rabattgruppen: ${issues.length} Zeile(n) nicht lesbar. ${issues.slice(0, 5).join('; ')}`)
   }
-  return groups;
+  return groups
 }
 
 /** Sets the installer's discount per discount group (insert/update; with `replace`, other groups are removed). */
-export async function setDiscountGroups(
-  ctx: ServiceContext,
-  supplierId: string,
-  input: DiscountGroupsInput,
-) {
-  forbidAgent(ctx, 'Rabattgruppen ändern');
-  const data = parseOrThrow(DiscountGroupsInputSchema, input, 'Rabattgruppen');
-  await supplierRow(ctx.db, supplierId);
-  const byGroup = new Map<string, DiscountGroup>();
-  for (const g of [
-    ...(data.groups ?? []),
-    ...(data.text !== undefined ? parseDiscountGroupsText(data.text) : []),
-  ]) {
-    byGroup.set(g.discountGroup, g);
+export async function setDiscountGroups(ctx: ServiceContext, supplierId: string, input: DiscountGroupsInput) {
+  forbidAgent(ctx, 'Rabattgruppen ändern')
+  const data = parseOrThrow(DiscountGroupsInputSchema, input, 'Rabattgruppen')
+  await supplierRow(ctx.db, supplierId)
+  const byGroup = new Map<string, DiscountGroup>()
+  for (const g of [...(data.groups ?? []), ...(data.text !== undefined ? parseDiscountGroupsText(data.text) : [])]) {
+    byGroup.set(g.discountGroup, g)
   }
-  const groups = [...byGroup.values()];
-  const now = nowOf(ctx);
+  const groups = [...byGroup.values()]
+  const now = nowOf(ctx)
   await ctx.db.transaction(async (tx) => {
     if (data.replace) {
-      const keep = groups.map((g) => g.discountGroup);
+      const keep = groups.map((g) => g.discountGroup)
       await tx
         .delete(supplierDiscountGroups)
         .where(
           and(
             eq(supplierDiscountGroups.supplierId, supplierId),
-            keep.length
-              ? sql`${supplierDiscountGroups.discountGroup} not in ${keep}`
-              : undefined,
+            keep.length ? sql`${supplierDiscountGroups.discountGroup} not in ${keep}` : undefined,
           ),
-        );
+        )
     }
     for (let i = 0; i < groups.length; i += 1000) {
       await tx
         .insert(supplierDiscountGroups)
-        .values(
-          groups
-            .slice(i, i + 1000)
-            .map((g) => ({ supplierId, ...g, updatedAt: now })),
-        )
+        .values(groups.slice(i, i + 1000).map((g) => ({ supplierId, ...g, updatedAt: now })))
         .onConflictDoUpdate({
-          target: [
-            supplierDiscountGroups.supplierId,
-            supplierDiscountGroups.discountGroup,
-          ],
-          set: {
-            percent: sql`excluded.percent`,
-            label: sql`excluded.label`,
-            updatedAt: now,
-          },
-        });
+          target: [supplierDiscountGroups.supplierId, supplierDiscountGroups.discountGroup],
+          set: { percent: sql`excluded.percent`, label: sql`excluded.label`, updatedAt: now },
+        })
     }
-  });
-  return listDiscountGroups(ctx, supplierId);
+  })
+  return listDiscountGroups(ctx, supplierId)
 }
 
 // ---------- Articles ----------
@@ -361,16 +252,16 @@ const articleColumns = {
   netPriceCents: catalogNetPrices.priceCents,
   groupName: catalogGroups.name,
   priceDate: catalogImports.catalogDate,
-};
+}
 
 type ArticleRow = {
-  article: typeof catalogArticles.$inferSelect;
-  supplierName: string;
-  discountPercent: number | null;
-  netPriceCents: number | null;
-  groupName: string | null;
-  priceDate: string | null;
-};
+  article: typeof catalogArticles.$inferSelect
+  supplierName: string
+  discountPercent: number | null
+  netPriceCents: number | null
+  groupName: string | null
+  priceDate: string | null
+}
 
 function articleQuery(db: Tx) {
   return db
@@ -386,10 +277,7 @@ function articleQuery(db: Tx) {
     )
     .leftJoin(
       catalogNetPrices,
-      and(
-        eq(catalogNetPrices.supplierId, catalogArticles.supplierId),
-        eq(catalogNetPrices.articleNo, catalogArticles.articleNo),
-      ),
+      and(eq(catalogNetPrices.supplierId, catalogArticles.supplierId), eq(catalogNetPrices.articleNo, catalogArticles.articleNo)),
     )
     .leftJoin(
       catalogGroups,
@@ -399,30 +287,23 @@ function articleQuery(db: Tx) {
         eq(catalogGroups.group, catalogArticles.productGroup),
       ),
     )
-    .leftJoin(catalogImports, eq(catalogImports.id, catalogArticles.importId));
+    .leftJoin(catalogImports, eq(catalogImports.id, catalogArticles.importId))
 }
 
-function toArticle(
-  row: ArticleRow,
-  today: string,
-  longText: string | null = null,
-): Article {
-  const a = row.article;
-  const catalogPriceCents = pricePerUnitCents(a.priceCents, a.priceUnit);
-  const discountPercent = row.discountPercent ?? null;
+function toArticle(row: ArticleRow, today: string, longText: string | null = null): Article {
+  const a = row.article
+  const catalogPriceCents = pricePerUnitCents(a.priceCents, a.priceUnit)
+  const discountPercent = row.discountPercent ?? null
   // Personal net price (price file) wins over the discount group; a catalog net price needs no discount.
-  const netPriceCents =
-    row.netPriceCents === null
-      ? null
-      : pricePerUnitCents(row.netPriceCents, a.priceUnit);
+  const netPriceCents = row.netPriceCents === null ? null : pricePerUnitCents(row.netPriceCents, a.priceUnit)
   const purchase =
     netPriceCents ??
     (a.priceKind === 'net'
       ? catalogPriceCents
       : discountPercent === null
         ? null
-        : purchasePriceCents(catalogPriceCents, 'list', discountPercent));
-  const promo: CatalogPromo | null = a.promo ?? null;
+        : purchasePriceCents(catalogPriceCents, 'list', discountPercent))
+  const promo: CatalogPromo | null = a.promo ?? null
   return {
     supplierId: a.supplierId,
     supplierName: row.supplierName,
@@ -457,206 +338,140 @@ function toArticle(
     priceDate: row.priceDate ?? null,
     deleted: a.deletedAt !== null,
     updatedAt: a.updatedAt.toISOString(),
-  };
+  }
 }
 
-const todayOf = (ctx: ServiceContext) => isoDateInTimeZone(nowOf(ctx));
+const todayOf = (ctx: ServiceContext) => isoDateInTimeZone(nowOf(ctx))
 
 /**
  * Searches the catalogs: every word must appear in article number, short texts, matchcode or EAN. Exact article
  * number/EAN hits come first, then alphabetically. Deleted articles are not listed.
  */
-export async function searchArticles(
-  ctx: ServiceContext,
-  filter: ArticleSearchFilter,
-): Promise<ArticleSearchResult> {
-  const f = parseOrThrow(ArticleSearchFilterSchema, filter, 'Artikelsuche');
-  const words = searchWords(f.q.toLowerCase());
+export async function searchArticles(ctx: ServiceContext, filter: ArticleSearchFilter): Promise<ArticleSearchResult> {
+  const f = parseOrThrow(ArticleSearchFilterSchema, filter, 'Artikelsuche')
+  const words = searchWords(f.q.toLowerCase())
   const conditions: (SQL | undefined)[] = [
     isNull(catalogArticles.deletedAt),
     f.supplierId ? eq(catalogArticles.supplierId, f.supplierId) : undefined,
-    ...words.map(
-      (word) =>
-        sql`${catalogArticles.searchText} like ${containsPattern(word)}`,
-    ),
-  ];
-  const exact = sql`(${catalogArticles.articleNo} = ${f.q} or ${catalogArticles.ean} = ${f.q})`;
+    ...words.map((word) => sql`${catalogArticles.searchText} like ${containsPattern(word)}`),
+  ]
+  const exact = sql`(${catalogArticles.articleNo} = ${f.q} or ${catalogArticles.ean} = ${f.q})`
   const rows = await articleQuery(ctx.db)
     .where(and(...conditions))
-    .orderBy(
-      desc(exact),
-      asc(catalogArticles.shortText1),
-      asc(catalogArticles.articleNo),
-    )
+    .orderBy(desc(exact), asc(catalogArticles.shortText1), asc(catalogArticles.articleNo))
     .limit(f.limit + 1)
-    .offset(f.offset);
-  const today = todayOf(ctx);
+    .offset(f.offset)
+  const today = todayOf(ctx)
   return {
     items: rows.slice(0, f.limit).map((row) => toArticle(row, today)),
     hasMore: rows.length > f.limit,
     limit: f.limit,
     offset: f.offset,
-  };
+  }
 }
 
 /** Loads one article with its long text (also deleted ones – the response says so). */
-export async function getArticle(
-  ctx: ServiceContext,
-  ref: ArticleRef,
-): Promise<Article> {
-  const r = parseOrThrow(ArticleRefSchema, ref, 'Artikel');
+export async function getArticle(ctx: ServiceContext, ref: ArticleRef): Promise<Article> {
+  const r = parseOrThrow(ArticleRefSchema, ref, 'Artikel')
   const [row] = await articleQuery(ctx.db).where(
-    and(
-      eq(catalogArticles.supplierId, r.supplierId),
-      eq(catalogArticles.articleNo, r.articleNo),
-    ),
-  );
-  if (!row) throw notFound(`Artikel ${r.articleNo} nicht gefunden.`);
-  let longText: string | null = null;
+    and(eq(catalogArticles.supplierId, r.supplierId), eq(catalogArticles.articleNo, r.articleNo)),
+  )
+  if (!row) throw notFound(`Artikel ${r.articleNo} nicht gefunden.`)
+  let longText: string | null = null
   if (row.article.longTextKey) {
     const [text] = await ctx.db
       .select({ text: catalogTexts.text })
       .from(catalogTexts)
-      .where(
-        and(
-          eq(catalogTexts.supplierId, r.supplierId),
-          eq(catalogTexts.textKey, row.article.longTextKey),
-        ),
-      );
-    longText = text?.text ?? null;
+      .where(and(eq(catalogTexts.supplierId, r.supplierId), eq(catalogTexts.textKey, row.article.longTextKey)))
+    longText = text?.text ?? null
   }
-  return toArticle(row, todayOf(ctx), longText);
+  return toArticle(row, todayOf(ctx), longText)
 }
 
 /**
  * The same article at all suppliers (matched by EAN), cheapest purchase price first. Articles without EAN are not
  * matched (no guessing): then only the article itself is returned.
  */
-export async function comparePrices(
-  ctx: ServiceContext,
-  ref: ArticleRef,
-): Promise<PriceComparison> {
-  const article = await getArticle(ctx, ref);
-  const today = todayOf(ctx);
+export async function comparePrices(ctx: ServiceContext, ref: ArticleRef): Promise<PriceComparison> {
+  const article = await getArticle(ctx, ref)
+  const today = todayOf(ctx)
   const offers = article.ean
-    ? (
-        await articleQuery(ctx.db).where(
-          and(
-            eq(catalogArticles.ean, article.ean),
-            isNull(catalogArticles.deletedAt),
-          ),
-        )
-      ).map((row) => toArticle(row, today))
-    : [article];
-  if (
-    !offers.some(
-      (o) =>
-        o.supplierId === article.supplierId &&
-        o.articleNo === article.articleNo,
-    )
-  )
-    offers.push(article);
+    ? (await articleQuery(ctx.db).where(and(eq(catalogArticles.ean, article.ean), isNull(catalogArticles.deletedAt)))).map((row) =>
+        toArticle(row, today),
+      )
+    : [article]
+  if (!offers.some((o) => o.supplierId === article.supplierId && o.articleNo === article.articleNo)) offers.push(article)
   offers.sort((a, b) => {
     if (a.purchasePriceCents === null || b.purchasePriceCents === null) {
       return a.purchasePriceCents === b.purchasePriceCents
         ? a.catalogPriceCents - b.catalogPriceCents
         : a.purchasePriceCents === null
           ? 1
-          : -1;
+          : -1
     }
-    return (
-      a.purchasePriceCents - b.purchasePriceCents ||
-      a.supplierName.localeCompare(b.supplierName, 'de')
-    );
-  });
-  const cheapest = offers.findIndex((o) => o.purchasePriceCents !== null);
-  return {
-    ean: article.ean,
-    offers,
-    cheapestIndex: cheapest === -1 ? null : cheapest,
-  };
+    return a.purchasePriceCents - b.purchasePriceCents || a.supplierName.localeCompare(b.supplierName, 'de')
+  })
+  const cheapest = offers.findIndex((o) => o.purchasePriceCents !== null)
+  return { ean: article.ean, offers, cheapestIndex: cheapest === -1 ? null : cheapest }
 }
 
 /**
  * A ready position for an offer/invoice from a catalog article, priced by `pricing` (list price, hidden or visible
  * discount, markup on the purchase price, own price), with the price source (internal, never printed) and the margin.
  */
-export async function articlePosition(
-  ctx: ServiceContext,
-  input: ArticlePositionInput,
-): Promise<ArticlePosition> {
-  const data = parseOrThrow(
-    ArticlePositionInputSchema,
-    input,
-    'Position aus Artikel',
-  );
-  const article = await getArticle(ctx, data);
+export async function articlePosition(ctx: ServiceContext, input: ArticlePositionInput): Promise<ArticlePosition> {
+  const data = parseOrThrow(ArticlePositionInputSchema, input, 'Position aus Artikel')
+  const article = await getArticle(ctx, data)
   try {
     const priced = catalogPosition(article, {
       pricing: data.pricing,
       quantity: data.quantity,
       date: article.priceDate ?? article.updatedAt.slice(0, 10),
-    });
-    return {
-      position: { type: 'POSITION', ...priced, alternatives: [] },
-      margin: positionMargin(priced),
-    };
+    })
+    return { position: { type: 'POSITION', ...priced, alternatives: [] }, margin: positionMargin(priced) }
   } catch (error) {
-    if (error instanceof PricingError)
-      throw new ServiceError('validation_error', error.message);
-    throw error;
+    if (error instanceof PricingError) throw new ServiceError('validation_error', error.message)
+    throw error
   }
 }
 
 // ---------- Import ----------
 
 /** Imports that run in this process (id → promise), for status and tests. */
-const runningImports = new Map<string, Promise<CatalogImport>>();
+const runningImports = new Map<string, Promise<CatalogImport>>()
 
 /** A running import older than this is considered aborted (e.g. server restart). */
-const STALE_IMPORT_MS = 2 * 60 * 60 * 1000;
+const STALE_IMPORT_MS = 2 * 60 * 60 * 1000
 
-export type CatalogSource = Uint8Array | Blob | AsyncIterable<Uint8Array>;
+export type CatalogSource = Uint8Array | Blob | AsyncIterable<Uint8Array>
 
 export interface CatalogImportInput {
-  supplierId: string;
-  fileName: string;
+  supplierId: string
+  fileName: string
   /** ZIP (with Datanorm files and `datanorm.wrg`) or a single Datanorm file. */
-  data: CatalogSource;
-  mode?: 'auto' | 'full' | 'changes';
+  data: CatalogSource
+  mode?: 'auto' | 'full' | 'changes'
 }
 
-export async function listCatalogImports(
-  ctx: ServiceContext,
-  supplierId?: string,
-): Promise<{ items: CatalogImport[] }> {
+export async function listCatalogImports(ctx: ServiceContext, supplierId?: string): Promise<{ items: CatalogImport[] }> {
   const rows = await ctx.db
     .select()
     .from(catalogImports)
     .where(supplierId ? eq(catalogImports.supplierId, supplierId) : undefined)
     .orderBy(desc(catalogImports.startedAt))
-    .limit(50);
-  return { items: rows.map(toImport) };
+    .limit(50)
+  return { items: rows.map(toImport) }
 }
 
-export async function getCatalogImport(
-  ctx: ServiceContext,
-  id: string,
-): Promise<CatalogImport> {
-  const [row] = await ctx.db
-    .select()
-    .from(catalogImports)
-    .where(eq(catalogImports.id, id));
-  if (!row) throw notFound('Import nicht gefunden.');
-  return toImport(row);
+export async function getCatalogImport(ctx: ServiceContext, id: string): Promise<CatalogImport> {
+  const [row] = await ctx.db.select().from(catalogImports).where(eq(catalogImports.id, id))
+  if (!row) throw notFound('Import nicht gefunden.')
+  return toImport(row)
 }
 
 /** Waits for an import of this process to finish (returns the current state if it is not running here). */
-export async function waitForCatalogImport(
-  ctx: ServiceContext,
-  id: string,
-): Promise<CatalogImport> {
-  return (await runningImports.get(id)) ?? getCatalogImport(ctx, id);
+export async function waitForCatalogImport(ctx: ServiceContext, id: string): Promise<CatalogImport> {
+  return (await runningImports.get(id)) ?? getCatalogImport(ctx, id)
 }
 
 /**
@@ -664,80 +479,44 @@ export async function waitForCatalogImport(
  * background (`waitForCatalogImport`, `getCatalogImport`). With `wait: true` it returns the finished entry.
  * One import per supplier at a time.
  */
-export async function startCatalogImport(
-  ctx: ServiceContext,
-  input: CatalogImportInput,
-  options: { wait?: boolean } = {},
-) {
-  forbidAgent(ctx, 'Kataloge importieren');
-  const mode = parseOrThrow(CatalogImportModeSchema, input.mode, 'Importart');
-  await supplierRow(ctx.db, input.supplierId);
-  const now = nowOf(ctx);
+export async function startCatalogImport(ctx: ServiceContext, input: CatalogImportInput, options: { wait?: boolean } = {}) {
+  forbidAgent(ctx, 'Kataloge importieren')
+  const mode = parseOrThrow(CatalogImportModeSchema, input.mode, 'Importart')
+  await supplierRow(ctx.db, input.supplierId)
+  const now = nowOf(ctx)
   // Imports that were cut off (restart) count as failed.
   await ctx.db
     .update(catalogImports)
-    .set({
-      status: 'failed',
-      finishedAt: now,
-      errors: ['Abgebrochen (Server neu gestartet?).'],
-    })
-    .where(
-      and(
-        eq(catalogImports.status, 'running'),
-        lt(catalogImports.startedAt, new Date(now.getTime() - STALE_IMPORT_MS)),
-      ),
-    );
+    .set({ status: 'failed', finishedAt: now, errors: ['Abgebrochen (Server neu gestartet?).'] })
+    .where(and(eq(catalogImports.status, 'running'), lt(catalogImports.startedAt, new Date(now.getTime() - STALE_IMPORT_MS))))
   const running = await ctx.db
     .select({ id: catalogImports.id })
     .from(catalogImports)
-    .where(
-      and(
-        eq(catalogImports.supplierId, input.supplierId),
-        eq(catalogImports.status, 'running'),
-      ),
-    );
-  if (running.length)
-    throw new ServiceError(
-      'conflict',
-      'Für diesen Lieferanten läuft bereits ein Import.',
-    );
+    .where(and(eq(catalogImports.supplierId, input.supplierId), eq(catalogImports.status, 'running')))
+  if (running.length) throw new ServiceError('conflict', 'Für diesen Lieferanten läuft bereits ein Import.')
 
   const [row] = await ctx.db
     .insert(catalogImports)
-    .values({
-      id: randomId(),
-      supplierId: input.supplierId,
-      fileName: input.fileName,
-      startedAt: now,
-      createdBy: ctx.userId,
-    })
-    .returning();
-  const id = row!.id;
-  const job = runImport(ctx, id, input, mode).finally(() =>
-    runningImports.delete(id),
-  );
-  runningImports.set(id, job);
-  if (options.wait) return job;
-  job.catch(() => {}); // the outcome is stored in the log entry
-  return toImport(row!);
+    .values({ id: randomId(), supplierId: input.supplierId, fileName: input.fileName, startedAt: now, createdBy: ctx.userId })
+    .returning()
+  const id = row!.id
+  const job = runImport(ctx, id, input, mode).finally(() => runningImports.delete(id))
+  runningImports.set(id, job)
+  if (options.wait) return job
+  job.catch(() => {}) // the outcome is stored in the log entry
+  return toImport(row!)
 }
 
-async function runImport(
-  ctx: ServiceContext,
-  id: string,
-  input: CatalogImportInput,
-  requested: 'auto' | 'full' | 'changes',
-) {
-  const importer = new CatalogImporter(input.supplierId, id, nowOf(ctx));
+async function runImport(ctx: ServiceContext, id: string, input: CatalogImportInput, requested: 'auto' | 'full' | 'changes') {
+  const importer = new CatalogImporter(input.supplierId, id, nowOf(ctx))
   try {
     await ctx.db.transaction(async (tx) => {
-      importer.activeBefore = await activeArticleCount(tx, input.supplierId);
-      await importer.read(tx, input.data);
-      const mode =
-        requested !== 'auto' ? requested : importer.detectMode(input.fileName);
-      importer.mode = mode;
-      if (mode === 'full') await importer.markMissingDeleted(tx);
-    });
+      importer.activeBefore = await activeArticleCount(tx, input.supplierId)
+      await importer.read(tx, input.data)
+      const mode = requested !== 'auto' ? requested : importer.detectMode(input.fileName)
+      importer.mode = mode
+      if (mode === 'full') await importer.markMissingDeleted(tx)
+    })
     const [row] = await ctx.db
       .update(catalogImports)
       .set({
@@ -750,23 +529,16 @@ async function runImport(
         finishedAt: nowOf(ctx),
       })
       .where(eq(catalogImports.id, id))
-      .returning();
-    return toImport(row!);
+      .returning()
+    return toImport(row!)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error)
     const [row] = await ctx.db
       .update(catalogImports)
-      .set({
-        status: 'failed',
-        errors: [`Import fehlgeschlagen: ${message}`, ...importer.errors].slice(
-          0,
-          100,
-        ),
-        finishedAt: nowOf(ctx),
-      })
+      .set({ status: 'failed', errors: [`Import fehlgeschlagen: ${message}`, ...importer.errors].slice(0, 100), finishedAt: nowOf(ctx) })
       .where(eq(catalogImports.id, id))
-      .returning();
-    return toImport(row!);
+      .returning()
+    return toImport(row!)
   }
 }
 
@@ -774,38 +546,28 @@ async function activeArticleCount(db: Tx, supplierId: string) {
   const [row] = await db
     .select({ n: count() })
     .from(catalogArticles)
-    .where(
-      and(
-        eq(catalogArticles.supplierId, supplierId),
-        isNull(catalogArticles.deletedAt),
-      ),
-    );
-  return row?.n ?? 0;
+    .where(and(eq(catalogArticles.supplierId, supplierId), isNull(catalogArticles.deletedAt)))
+  return row?.n ?? 0
 }
 
 /** Input in slices of at most 256 KB: a ZIP slice inflates to a few MB, so memory stays bounded between DB writes. */
-const SLICE = 256 * 1024;
+const SLICE = 256 * 1024
 
 async function* chunksOf(source: CatalogSource): AsyncIterable<Uint8Array> {
   const chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array> =
-    source instanceof Uint8Array
-      ? [source]
-      : source instanceof Blob
-        ? (source.stream() as unknown as AsyncIterable<Uint8Array>)
-        : source;
+    source instanceof Uint8Array ? [source] : source instanceof Blob ? (source.stream() as unknown as AsyncIterable<Uint8Array>) : source
   for await (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i += SLICE)
-      yield chunk.subarray(i, i + SLICE);
+    for (let i = 0; i < chunk.length; i += SLICE) yield chunk.subarray(i, i + SLICE)
   }
 }
 
-const BATCH = 1000;
+const BATCH = 1000
 
 /** One file (or ZIP entry): decoder (encoding detected at the first non-ASCII chunk) + Datanorm reader. */
 class CatalogFile {
-  private encoding: DatanormEncoding | null = null;
-  private decoder = createDatanormDecoder('cp850');
-  readonly reader: DatanormReader;
+  private encoding: DatanormEncoding | null = null
+  private decoder = createDatanormDecoder('cp850')
+  readonly reader: DatanormReader
 
   constructor(
     readonly name: string,
@@ -819,31 +581,31 @@ class CatalogFile {
       promo: (p) => importer.pendingPromos.push(p),
       discount: (d) => importer.pendingDiscounts.push(d),
       price: (p) => importer.pendingPrices.push(p),
-    });
+    })
   }
 
   push(bytes: Uint8Array) {
     if (this.encoding === null && bytes.some((b) => b >= 0x80)) {
-      this.encoding = detectDatanormEncoding(bytes.subarray(0, 1 << 16));
-      this.decoder = createDatanormDecoder(this.encoding);
+      this.encoding = detectDatanormEncoding(bytes.subarray(0, 1 << 16))
+      this.decoder = createDatanormDecoder(this.encoding)
     }
-    this.reader.push(this.decoder.decode(bytes));
+    this.reader.push(this.decoder.decode(bytes))
   }
 
   end() {
-    this.reader.push(this.decoder.decode());
-    this.reader.end();
+    this.reader.push(this.decoder.decode())
+    this.reader.end()
   }
 }
 
 class CatalogImporter {
-  pendingArticles: DatanormArticle[] = [];
-  pendingTexts: DatanormLongText[] = [];
-  pendingGroups: DatanormGroupRecord[] = [];
-  pendingPromos: { articleNo: string; promo: CatalogPromo | null }[] = [];
-  pendingDiscounts: DatanormDiscountRecord[] = [];
-  pendingPrices: (DatanormPriceItem & { action: DatanormAction })[] = [];
-  header: DatanormHeader | null = null;
+  pendingArticles: DatanormArticle[] = []
+  pendingTexts: DatanormLongText[] = []
+  pendingGroups: DatanormGroupRecord[] = []
+  pendingPromos: { articleNo: string; promo: CatalogPromo | null }[] = []
+  pendingDiscounts: DatanormDiscountRecord[] = []
+  pendingPrices: (DatanormPriceItem & { action: DatanormAction })[] = []
+  header: DatanormHeader | null = null
   stats: CatalogImportStats = {
     articles: 0,
     deleted: 0,
@@ -854,15 +616,15 @@ class CatalogImporter {
     listPrices: 0,
     netPrices: 0,
     errors: 0,
-  };
+  }
   /** Discount groups and net prices that came with this file (for replacing the old ones on a full import). */
-  private sawDiscounts = false;
-  private sawNetPrices = false;
-  errors: string[] = [];
-  mode: 'full' | 'changes' | null = null;
-  activeBefore = 0;
-  private sawChanges = false;
-  private files: CatalogFile[] = [];
+  private sawDiscounts = false
+  private sawNetPrices = false
+  errors: string[] = []
+  mode: 'full' | 'changes' | null = null
+  activeBefore = 0
+  private sawChanges = false
+  private files: CatalogFile[] = []
 
   constructor(
     readonly supplierId: string,
@@ -872,101 +634,70 @@ class CatalogImporter {
 
   onHeader(header: DatanormHeader) {
     // The article file's header wins over the product group file's.
-    if (!this.header || /artikel/i.test(header.info)) this.header = header;
+    if (!this.header || /artikel/i.test(header.info)) this.header = header
     if (header.version && header.version !== '04') {
-      throw new ServiceError(
-        'validation_error',
-        `Datanorm-Version ${header.version} wird noch nicht unterstützt (nur Datanorm 4).`,
-      );
+      throw new ServiceError('validation_error', `Datanorm-Version ${header.version} wird noch nicht unterstützt (nur Datanorm 4).`)
     }
   }
 
   async read(tx: Tx, source: CatalogSource) {
-    let zip: Unzip | null = null;
-    let plain: CatalogFile | null = null;
-    let zipError: Error | null = null;
-    let first = true;
+    let zip: Unzip | null = null
+    let plain: CatalogFile | null = null
+    let zipError: Error | null = null
+    let first = true
     for await (const chunk of chunksOf(source)) {
       if (first) {
-        first = false;
-        if (
-          chunk[0] === 0x50 &&
-          chunk[1] === 0x4b &&
-          chunk[2] === 0x03 &&
-          chunk[3] === 0x04
-        ) {
+        first = false
+        if (chunk[0] === 0x50 && chunk[1] === 0x4b && chunk[2] === 0x03 && chunk[3] === 0x04) {
           zip = new Unzip((entry) => {
-            if (entry.name.endsWith('/')) return;
-            const file = new CatalogFile(entry.name, this);
-            this.files.push(file);
+            if (entry.name.endsWith('/')) return
+            const file = new CatalogFile(entry.name, this)
+            this.files.push(file)
             entry.ondata = (error, data, final) => {
               if (error) {
-                zipError = error;
-                return;
+                zipError = error
+                return
               }
-              file.push(data);
-              if (final) file.end();
-            };
-            entry.start();
-          });
-          zip.register(UnzipInflate);
+              file.push(data)
+              if (final) file.end()
+            }
+            entry.start()
+          })
+          zip.register(UnzipInflate)
         } else {
-          plain = new CatalogFile('', this);
-          this.files.push(plain);
+          plain = new CatalogFile('', this)
+          this.files.push(plain)
         }
       }
-      if (zip) zip.push(chunk);
-      else plain!.push(chunk);
-      if (zipError)
-        throw new ServiceError(
-          'validation_error',
-          `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`,
-        );
-      await this.flush(tx, false);
+      if (zip) zip.push(chunk)
+      else plain!.push(chunk)
+      if (zipError) throw new ServiceError('validation_error', `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`)
+      await this.flush(tx, false)
     }
-    if (first)
-      throw new ServiceError('validation_error', 'Die Datei ist leer.');
-    if (zip) zip.push(new Uint8Array(0), true);
-    else plain!.end();
-    if (zipError)
-      throw new ServiceError(
-        'validation_error',
-        `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`,
-      );
-    await this.flush(tx, true);
+    if (first) throw new ServiceError('validation_error', 'Die Datei ist leer.')
+    if (zip) zip.push(new Uint8Array(0), true)
+    else plain!.end()
+    if (zipError) throw new ServiceError('validation_error', `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`)
+    await this.flush(tx, true)
     for (const file of this.files) {
-      this.stats.errors += file.reader.errorCount;
+      this.stats.errors += file.reader.errorCount
       for (const message of file.reader.errors) {
-        if (this.errors.length < 100)
-          this.errors.push(file.name ? `${file.name}: ${message}` : message);
+        if (this.errors.length < 100) this.errors.push(file.name ? `${file.name}: ${message}` : message)
       }
     }
-    const s = this.stats;
+    const s = this.stats
     if (
-      s.articles +
-        s.deleted +
-        s.groups +
-        s.texts +
-        s.promos +
-        (s.discountGroups ?? 0) +
-        (s.listPrices ?? 0) +
-        (s.netPrices ?? 0) ===
-        0 &&
+      s.articles + s.deleted + s.groups + s.texts + s.promos + (s.discountGroups ?? 0) + (s.listPrices ?? 0) + (s.netPrices ?? 0) === 0 &&
       !this.sawDiscounts &&
       !this.sawNetPrices
     ) {
-      throw new ServiceError(
-        'validation_error',
-        'Keine Datanorm-Daten gefunden (erwartet: Datanorm 4, ZIP oder einzelne Datei).',
-      );
+      throw new ServiceError('validation_error', 'Keine Datanorm-Daten gefunden (erwartet: Datanorm 4, ZIP oder einzelne Datei).')
     }
   }
 
   detectMode(fileName: string): 'full' | 'changes' {
-    const text = `${this.header?.info ?? ''} ${fileName}`;
-    return this.sawChanges || /(ä|ae)nderung|update|delta/i.test(text)
-      ? 'changes'
-      : 'full';
+    const text = `${this.header?.info ?? ''} ${fileName}`
+    return this.sawChanges || /(ä|ae)nderung|update|delta/i.test(text) ? 'changes' : 'full'
   }
 
   /**
@@ -975,28 +706,15 @@ class CatalogImporter {
    */
   async markMissingDeleted(tx: Tx) {
     if (this.sawDiscounts)
-      await this.replaceOld(
-        tx,
-        'Rabattgruppen',
-        supplierDiscountGroups,
-        supplierDiscountGroups.discountGroup,
-        this.discountGroupsSeen,
-      );
-    if (this.sawNetPrices)
-      await this.replaceOld(
-        tx,
-        'Nettopreise',
-        catalogNetPrices,
-        catalogNetPrices.articleNo,
-        this.netPricesSeen,
-      );
+      await this.replaceOld(tx, 'Rabattgruppen', supplierDiscountGroups, supplierDiscountGroups.discountGroup, this.discountGroupsSeen)
+    if (this.sawNetPrices) await this.replaceOld(tx, 'Nettopreise', catalogNetPrices, catalogNetPrices.articleNo, this.netPricesSeen)
     // A file with only conditions (no articles) leaves the article list alone.
-    if (this.stats.articles === 0 && this.stats.deleted === 0) return;
+    if (this.stats.articles === 0 && this.stats.deleted === 0) return
     if (this.activeBefore > 0 && this.stats.articles < this.activeBefore / 2) {
       this.errors.unshift(
         `Vollimport mit nur ${this.stats.articles} von bisher ${this.activeBefore} Artikeln – fehlende Artikel wurden NICHT als gelöscht markiert (Änderungsdatei? Dann als „changes“ importieren).`,
-      );
-      return;
+      )
+      return
     }
     const deleted = await tx
       .update(catalogArticles)
@@ -1005,130 +723,89 @@ class CatalogImporter {
         and(
           eq(catalogArticles.supplierId, this.supplierId),
           isNull(catalogArticles.deletedAt),
-          or(
-            isNull(catalogArticles.importId),
-            ne(catalogArticles.importId, this.importId),
-          ),
+          or(isNull(catalogArticles.importId), ne(catalogArticles.importId, this.importId)),
         ),
       )
-      .returning({ articleNo: catalogArticles.articleNo });
-    this.stats.deleted += deleted.length;
+      .returning({ articleNo: catalogArticles.articleNo })
+    this.stats.deleted += deleted.length
   }
 
-  private discountGroupsSeen = new Set<string>();
-  private netPricesSeen = new Set<string>();
+  private discountGroupsSeen = new Set<string>()
+  private netPricesSeen = new Set<string>()
 
   /** Removes the supplier's rows whose key did not come with this file – unless the file holds less than half. */
   private async replaceOld(
     tx: Tx,
     what: string,
     table: typeof supplierDiscountGroups | typeof catalogNetPrices,
-    key:
-      | typeof supplierDiscountGroups.discountGroup
-      | typeof catalogNetPrices.articleNo,
+    key: typeof supplierDiscountGroups.discountGroup | typeof catalogNetPrices.articleNo,
     seen: Set<string>,
   ) {
-    const rows = await tx
-      .select({ key })
-      .from(table)
-      .where(eq(table.supplierId, this.supplierId));
-    const stale = rows.map((r) => r.key).filter((k) => !seen.has(k));
-    if (!stale.length) return;
+    const rows = await tx.select({ key }).from(table).where(eq(table.supplierId, this.supplierId))
+    const stale = rows.map((r) => r.key).filter((k) => !seen.has(k))
+    if (!stale.length) return
     if (seen.size < rows.length / 2) {
       this.errors.unshift(
         `Nur ${seen.size} von bisher ${rows.length} ${what} in der Datei – die übrigen wurden NICHT entfernt (Teil-Liste?).`,
-      );
-      return;
+      )
+      return
     }
     for (let i = 0; i < stale.length; i += BATCH) {
-      await tx
-        .delete(table)
-        .where(
-          and(
-            eq(table.supplierId, this.supplierId),
-            inArray(key, stale.slice(i, i + BATCH)),
-          ),
-        );
+      await tx.delete(table).where(and(eq(table.supplierId, this.supplierId), inArray(key, stale.slice(i, i + BATCH))))
     }
   }
 
   private async flush(tx: Tx, final: boolean) {
-    if (
-      !final &&
-      this.pendingArticles.length < BATCH &&
-      this.pendingTexts.length < BATCH &&
-      this.pendingPrices.length < BATCH * 5
-    )
-      return;
-    const articles = this.pendingArticles.splice(0);
-    const texts = this.pendingTexts.splice(0);
-    const groups = this.pendingGroups.splice(0);
-    const promos = this.pendingPromos.splice(0);
-    const discounts = this.pendingDiscounts.splice(0);
-    const prices = this.pendingPrices.splice(0);
+    if (!final && this.pendingArticles.length < BATCH && this.pendingTexts.length < BATCH && this.pendingPrices.length < BATCH * 5) return
+    const articles = this.pendingArticles.splice(0)
+    const texts = this.pendingTexts.splice(0)
+    const groups = this.pendingGroups.splice(0)
+    const promos = this.pendingPromos.splice(0)
+    const discounts = this.pendingDiscounts.splice(0)
+    const prices = this.pendingPrices.splice(0)
 
     // Keep the file order between upserts and deletions: process runs of the same kind.
-    let run: DatanormArticle[] = [];
-    let runDelete = false;
+    let run: DatanormArticle[] = []
+    let runDelete = false
     const flushRun = async () => {
-      if (run.length)
-        await (runDelete
-          ? this.deleteArticles(tx, run)
-          : this.upsertArticles(tx, run));
-      run = [];
-    };
-    for (const article of articles) {
-      if (article.action !== 'new') this.sawChanges = true;
-      const isDelete = article.action === 'delete';
-      if (isDelete !== runDelete || run.length >= BATCH) {
-        await flushRun();
-        runDelete = isDelete;
-      }
-      run.push(article);
+      if (run.length) await (runDelete ? this.deleteArticles(tx, run) : this.upsertArticles(tx, run))
+      run = []
     }
-    await flushRun();
+    for (const article of articles) {
+      if (article.action !== 'new') this.sawChanges = true
+      const isDelete = article.action === 'delete'
+      if (isDelete !== runDelete || run.length >= BATCH) {
+        await flushRun()
+        runDelete = isDelete
+      }
+      run.push(article)
+    }
+    await flushRun()
 
-    for (let i = 0; i < texts.length; i += BATCH)
-      await this.upsertTexts(tx, texts.slice(i, i + BATCH));
-    for (let i = 0; i < groups.length; i += BATCH)
-      await this.upsertGroups(tx, groups.slice(i, i + BATCH));
-    if (promos.length) this.sawChanges = true;
+    for (let i = 0; i < texts.length; i += BATCH) await this.upsertTexts(tx, texts.slice(i, i + BATCH))
+    for (let i = 0; i < groups.length; i += BATCH) await this.upsertGroups(tx, groups.slice(i, i + BATCH))
+    if (promos.length) this.sawChanges = true
     for (const { articleNo, promo } of promos) {
       const updated = await tx
         .update(catalogArticles)
         .set({ promo, updatedAt: this.now })
-        .where(
-          and(
-            eq(catalogArticles.supplierId, this.supplierId),
-            eq(catalogArticles.articleNo, articleNo),
-          ),
-        )
-        .returning({ articleNo: catalogArticles.articleNo });
-      this.stats.promos += updated.length;
+        .where(and(eq(catalogArticles.supplierId, this.supplierId), eq(catalogArticles.articleNo, articleNo)))
+        .returning({ articleNo: catalogArticles.articleNo })
+      this.stats.promos += updated.length
     }
-    if (discounts.length) await this.upsertDiscounts(tx, discounts);
-    const netPrices = prices.filter((p) => p.priceKind === 'net');
-    const listPrices = prices.filter((p) => p.priceKind === 'list');
-    for (let i = 0; i < netPrices.length; i += BATCH)
-      await this.upsertNetPrices(tx, netPrices.slice(i, i + BATCH));
-    for (let i = 0; i < listPrices.length; i += BATCH)
-      await this.updateListPrices(tx, listPrices.slice(i, i + BATCH));
+    if (discounts.length) await this.upsertDiscounts(tx, discounts)
+    const netPrices = prices.filter((p) => p.priceKind === 'net')
+    const listPrices = prices.filter((p) => p.priceKind === 'list')
+    for (let i = 0; i < netPrices.length; i += BATCH) await this.upsertNetPrices(tx, netPrices.slice(i, i + BATCH))
+    for (let i = 0; i < listPrices.length; i += BATCH) await this.updateListPrices(tx, listPrices.slice(i, i + BATCH))
   }
 
   /** R records: the installer's discount per group (`L` removes the group). */
   private async upsertDiscounts(tx: Tx, batch: DatanormDiscountRecord[]) {
-    this.sawDiscounts = true;
-    const removed = batch
-      .filter((d) => d.action === 'delete')
-      .map((d) => d.discountGroup);
-    const unique = [
-      ...new Map(
-        batch
-          .filter((d) => d.action !== 'delete')
-          .map((d) => [d.discountGroup, d]),
-      ).values(),
-    ];
-    for (const d of unique) this.discountGroupsSeen.add(d.discountGroup);
+    this.sawDiscounts = true
+    const removed = batch.filter((d) => d.action === 'delete').map((d) => d.discountGroup)
+    const unique = [...new Map(batch.filter((d) => d.action !== 'delete').map((d) => [d.discountGroup, d])).values()]
+    for (const d of unique) this.discountGroupsSeen.add(d.discountGroup)
     if (unique.length) {
       await tx
         .insert(supplierDiscountGroups)
@@ -1142,46 +819,24 @@ class CatalogImporter {
           })),
         )
         .onConflictDoUpdate({
-          target: [
-            supplierDiscountGroups.supplierId,
-            supplierDiscountGroups.discountGroup,
-          ],
-          set: {
-            percent: sql`excluded.percent`,
-            label: sql`excluded.label`,
-            updatedAt: sql`excluded.updated_at`,
-          },
-        });
+          target: [supplierDiscountGroups.supplierId, supplierDiscountGroups.discountGroup],
+          set: { percent: sql`excluded.percent`, label: sql`excluded.label`, updatedAt: sql`excluded.updated_at` },
+        })
     }
     if (removed.length) {
       await tx
         .delete(supplierDiscountGroups)
-        .where(
-          and(
-            eq(supplierDiscountGroups.supplierId, this.supplierId),
-            inArray(supplierDiscountGroups.discountGroup, removed),
-          ),
-        );
+        .where(and(eq(supplierDiscountGroups.supplierId, this.supplierId), inArray(supplierDiscountGroups.discountGroup, removed)))
     }
-    this.stats.discountGroups =
-      (this.stats.discountGroups ?? 0) + unique.length;
+    this.stats.discountGroups = (this.stats.discountGroups ?? 0) + unique.length
   }
 
   /** P records with net prices: the installer's personal price per article (`L` removes it). */
-  private async upsertNetPrices(
-    tx: Tx,
-    batch: (DatanormPriceItem & { action: DatanormAction })[],
-  ) {
-    this.sawNetPrices = true;
-    const removed = batch
-      .filter((p) => p.action === 'delete')
-      .map((p) => p.articleNo);
-    const unique = [
-      ...new Map(
-        batch.filter((p) => p.action !== 'delete').map((p) => [p.articleNo, p]),
-      ).values(),
-    ];
-    for (const p of unique) this.netPricesSeen.add(p.articleNo);
+  private async upsertNetPrices(tx: Tx, batch: (DatanormPriceItem & { action: DatanormAction })[]) {
+    this.sawNetPrices = true
+    const removed = batch.filter((p) => p.action === 'delete').map((p) => p.articleNo)
+    const unique = [...new Map(batch.filter((p) => p.action !== 'delete').map((p) => [p.articleNo, p])).values()]
+    for (const p of unique) this.netPricesSeen.add(p.articleNo)
     if (unique.length) {
       await tx
         .insert(catalogNetPrices)
@@ -1196,56 +851,37 @@ class CatalogImporter {
         )
         .onConflictDoUpdate({
           target: [catalogNetPrices.supplierId, catalogNetPrices.articleNo],
-          set: {
-            priceCents: sql`excluded.price_cents`,
-            importId: sql`excluded.import_id`,
-            updatedAt: sql`excluded.updated_at`,
-          },
-        });
+          set: { priceCents: sql`excluded.price_cents`, importId: sql`excluded.import_id`, updatedAt: sql`excluded.updated_at` },
+        })
     }
     if (removed.length) {
       await tx
         .delete(catalogNetPrices)
-        .where(
-          and(
-            eq(catalogNetPrices.supplierId, this.supplierId),
-            inArray(catalogNetPrices.articleNo, removed),
-          ),
-        );
+        .where(and(eq(catalogNetPrices.supplierId, this.supplierId), inArray(catalogNetPrices.articleNo, removed)))
     }
-    this.stats.netPrices = (this.stats.netPrices ?? 0) + unique.length;
+    this.stats.netPrices = (this.stats.netPrices ?? 0) + unique.length
   }
 
   /** P records with list prices: new list price for articles already in the catalog (price unit stays). */
-  private async updateListPrices(
-    tx: Tx,
-    batch: (DatanormPriceItem & { action: DatanormAction })[],
-  ) {
-    const unique = [
-      ...new Map(
-        batch.filter((p) => p.action !== 'delete').map((p) => [p.articleNo, p]),
-      ).values(),
-    ];
-    if (!unique.length) return;
+  private async updateListPrices(tx: Tx, batch: (DatanormPriceItem & { action: DatanormAction })[]) {
+    const unique = [...new Map(batch.filter((p) => p.action !== 'delete').map((p) => [p.articleNo, p])).values()]
+    if (!unique.length) return
     const values = sql.join(
       unique.map((p) => sql`(${p.articleNo}, ${p.priceCents}::bigint)`),
       sql`, `,
-    );
+    )
     const updated = await tx.execute<{ article_no: string }>(sql`
       update ${catalogArticles} set price_cents = v.price, price_kind = 'list', updated_at = ${this.now.toISOString()}::timestamptz
       from (values ${values}) as v(article_no, price)
       where ${catalogArticles.supplierId} = ${this.supplierId} and ${catalogArticles.articleNo} = v.article_no
-      returning ${catalogArticles.articleNo}`);
+      returning ${catalogArticles.articleNo}`)
     this.stats.listPrices =
-      (this.stats.listPrices ?? 0) +
-      (Array.isArray(updated)
-        ? updated.length
-        : (updated as { rows: unknown[] }).rows.length);
+      (this.stats.listPrices ?? 0) + (Array.isArray(updated) ? updated.length : (updated as { rows: unknown[] }).rows.length)
   }
 
   private async upsertArticles(tx: Tx, batch: DatanormArticle[]) {
     // An article number twice in one statement is not allowed by ON CONFLICT: the last one wins.
-    const unique = [...new Map(batch.map((a) => [a.articleNo, a])).values()];
+    const unique = [...new Map(batch.map((a) => [a.articleNo, a])).values()]
     await tx
       .insert(catalogArticles)
       .values(
@@ -1292,19 +928,15 @@ class CatalogImporter {
           deletedAt: null,
           updatedAt: sql`excluded.updated_at`,
         },
-      });
-    this.stats.articles += unique.length;
-    this.stats.promos += unique.filter((a) => a.promo).length;
+      })
+    this.stats.articles += unique.length
+    this.stats.promos += unique.filter((a) => a.promo).length
   }
 
   private async deleteArticles(tx: Tx, batch: DatanormArticle[]) {
     const deleted = await tx
       .update(catalogArticles)
-      .set({
-        deletedAt: this.now,
-        importId: this.importId,
-        updatedAt: this.now,
-      })
+      .set({ deletedAt: this.now, importId: this.importId, updatedAt: this.now })
       .where(
         and(
           eq(catalogArticles.supplierId, this.supplierId),
@@ -1315,72 +947,39 @@ class CatalogImporter {
           isNull(catalogArticles.deletedAt),
         ),
       )
-      .returning({ articleNo: catalogArticles.articleNo });
-    this.stats.deleted += deleted.length;
+      .returning({ articleNo: catalogArticles.articleNo })
+    this.stats.deleted += deleted.length
   }
 
   private async upsertTexts(tx: Tx, batch: DatanormLongText[]) {
-    const byKey = new Map<string, string>();
-    const removed: string[] = [];
+    const byKey = new Map<string, string>()
+    const removed: string[] = []
     for (const t of batch) {
-      if (t.action === 'delete') removed.push(t.key);
-      else byKey.set(t.key, joinTextLines(t.lines));
+      if (t.action === 'delete') removed.push(t.key)
+      else byKey.set(t.key, joinTextLines(t.lines))
     }
     if (byKey.size) {
       await tx
         .insert(catalogTexts)
-        .values(
-          [...byKey].map(([textKey, text]) => ({
-            supplierId: this.supplierId,
-            textKey,
-            text,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [catalogTexts.supplierId, catalogTexts.textKey],
-          set: { text: sql`excluded.text` },
-        });
+        .values([...byKey].map(([textKey, text]) => ({ supplierId: this.supplierId, textKey, text })))
+        .onConflictDoUpdate({ target: [catalogTexts.supplierId, catalogTexts.textKey], set: { text: sql`excluded.text` } })
     }
     if (removed.length) {
-      await tx
-        .delete(catalogTexts)
-        .where(
-          and(
-            eq(catalogTexts.supplierId, this.supplierId),
-            inArray(catalogTexts.textKey, removed),
-          ),
-        );
+      await tx.delete(catalogTexts).where(and(eq(catalogTexts.supplierId, this.supplierId), inArray(catalogTexts.textKey, removed)))
     }
-    this.stats.texts += byKey.size;
+    this.stats.texts += byKey.size
   }
 
   private async upsertGroups(tx: Tx, batch: DatanormGroupRecord[]) {
-    const unique = [
-      ...new Map(
-        batch
-          .filter((g) => g.mainGroup && g.name)
-          .map((g) => [`${g.mainGroup}\u0000${g.group}`, g]),
-      ).values(),
-    ];
-    if (!unique.length) return;
+    const unique = [...new Map(batch.filter((g) => g.mainGroup && g.name).map((g) => [`${g.mainGroup}\u0000${g.group}`, g])).values()]
+    if (!unique.length) return
     await tx
       .insert(catalogGroups)
-      .values(
-        unique.map((g) => ({
-          supplierId: this.supplierId,
-          mainGroup: g.mainGroup,
-          group: g.group,
-          name: g.name,
-        })),
-      )
+      .values(unique.map((g) => ({ supplierId: this.supplierId, mainGroup: g.mainGroup, group: g.group, name: g.name })))
       .onConflictDoUpdate({
-        target: [
-          catalogGroups.supplierId,
-          catalogGroups.mainGroup,
-          catalogGroups.group,
-        ],
+        target: [catalogGroups.supplierId, catalogGroups.mainGroup, catalogGroups.group],
         set: { name: sql`excluded.name` },
-      });
-    this.stats.groups += unique.length;
+      })
+    this.stats.groups += unique.length
   }
 }

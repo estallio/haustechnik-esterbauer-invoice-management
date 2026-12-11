@@ -2,39 +2,78 @@
 
 Stand: 11.12.2026 · Arbeitsliste zu [lieferanten-integration.md](lieferanten-integration.md) (Abschnitt 3 „Händler und Zugänge“)
 
-Ziel: Für jeden Lieferanten festhalten, **woher die Datanorm-Dateien und Rabattgruppen kommen** und **wie sie automatisch
-aktualisiert werden können**. Danach wird je Lieferant der passende Abruf gebaut (siehe „Wege“ unten).
+Ziel: Für jeden Lieferanten festhalten, **woher Artikelstamm, Rabattgruppen und Nettopreise kommen** und **wie sie
+automatisch aktualisiert werden**. Quellen: Portal-Prüfung im Browser (11.12.2026) und die bisherigen Datanorm-E-Mails
+(Export „Datanorm per Email“, 2022–2026; Werbung und Newsletter aussortiert).
 
-**Nicht in dieses Repo:** Zugangsdaten, Kundennummern, Ansprechpartner mit Telefonnummern und Konditionen. Zugangsdaten
-kommen später verschlüsselt in die App-Datenbank, nie in Dateien.
+**Nicht in dieses Repo:** Zugangsdaten, Kundennummern, Download-Tokens, Ansprechpartner mit Telefonnummern und
+Konditionen. Zugangsdaten kommen verschlüsselt in die App-Datenbank, nie in Dateien.
 
 ## Wege der Aktualisierung
 
 | Kürzel | Weg | Was die App dafür braucht |
 |---|---|---|
-| **HTTP** | Öffentlicher Download ohne Login (feste Adresse) | Adresse; regelmäßiger Abruf, Import nur bei neuer Datei |
-| **FTP** | FTP/SFTP-Zugang des Händlers | Host, Benutzer, Passwort (verschlüsselt gespeichert) |
-| **MAIL** | Händler schickt die Datei oder einen Link per E-Mail | Eigenes Postfach (IMAP); Zuordnung Absender → Lieferant |
-| **PORTAL** | Download nur im Kundenbereich des Webshops | Login je Händler; Abruf je Händler eigens gebaut, bricht bei Umbauten |
-| **MANUELL** | Datei kommt unregelmäßig (z. B. Rabattgruppen einmal im Jahr) | Einstellungen → Import |
+| **HTTP** | Öffentlicher Download ohne Login (feste oder vorhersagbare Adresse) | Adresse; täglicher Blick, Import nur bei neuer Datei |
+| **MAIL** | Händler schickt die Datei als Anhang oder eine Hinweis-Mail | Datanorm-Postfach (IMAP); Zuordnung Absender → Lieferant |
+| **PORTAL** | Download nur nach Login im Kundenbereich | Zugangsdaten je Händler (verschlüsselt); Adapter je Händler, bricht bei Umbauten |
+| **MANUELL** | Datei kommt selten oder nur auf Anfrage | Einstellungen → Import |
+| **OMD / IDS** | Live-Schnittstellen des Händlers | Später für die Live-Suche (siehe unten) |
 | **DN-ONLINE** | Über TAIFUN DATANORM Online | Zertifizierung bei TAIFUN eBusiness – vorerst nicht |
 
-## Liste
+## Übersicht
 
 Legende: ✅ geprüft · ❓ offen · — gibt es nicht
 
-| Lieferant | Art | Ort | Shop / Portal | Datanorm im Portal | Rabattgruppen | Weg für die Automatik | Stand |
-|---|---|---|---|---|---|---|---|
-| **GC Wagner** (Wagner Haustechnik KG, GC-Gruppe) | Großhandel | ❓ | [GC ONLINE PLUS Österreich](https://gconlineplus.at) → Download → Datanorm | ✅ monatlich: Artikelstamm (Vollstand) und Änderungen, nur nach Login (Details unten) | ✅ monatlich im Portal: persönliche Rabattgruppen- und Preispflege | **PORTAL** (Login) – oder DATANORM Online | Portal geprüft 11.12.2026 |
-| **Holter** | Großhandel | Wels | [HOLTER Online](https://online.holter.at) → Werkzeuge → Datanorm | ✅ Datanorm 4.0: Vollstand und monatliche Wartung, Adressen ohne Login abrufbar (Details unten) | ✅ nur „als E-Mail anfordern“ | **HTTP** (monatlich) + **MAIL** (Rabattgruppen, Nettoliste) | Portal geprüft 11.12.2026 |
-| **IMPEX** | Großhandel | Steyr | [Webshop](https://shop.impex.at) → DATANORM | ✅ öffentlich unter [impex.at/downloads](https://www.impex.at/downloads/) (Vollstand + Änderungen, ZIP, Datanorm 4.0, CP850); im Shop zusätzlich per E-Mail | ✅ Rabatte und Nettopreise nur **per E-Mail anfordern** (frei wählbare Adresse) | **HTTP** (Artikel) + **MAIL** (Rabatte, Nettopreise) | Portal geprüft 11.12.2026; Testdaten importiert |
-| **Sanitär Heinze** | Großhandel | ❓ | ❓ | ❓ | ❓ | ❓ | Portal prüfen |
-| **Weinmann & Schanz** | Großhandel | DE | [weinmann-schanz.de](https://www.weinmann-schanz.de) | Gegen [Nutzungserklärung](https://www.weinmann-schanz.de/de/de/download/anforderung-datanorm.html) | ❓ | ❓ | Portal prüfen |
-| **Hargassner** | Hersteller (Heizkessel) | ❓ | ❓ | ❓ (Hersteller liefern oft Preislisten statt Datanorm) | ❓ | ❓ | Portal prüfen |
-| **KNV** | Hersteller (Wärmepumpen) | ❓ | ❓ | ❓ | ❓ | ❓ | Portal prüfen |
-| **Nöbauer** | ❓ | ❓ | ❓ | ❓ | ❓ | ❓ | Portal prüfen |
+| Lieferant | Art | Artikelstamm | Rabatte / Nettopreise | Rhythmus | Weg | Stand |
+|---|---|---|---|---|---|---|
+| **Holter** (Wels) | Großhandel | ✅ ohne Login, feste Adressen, Datanorm 4.0 | ✅ nur „als E-Mail anfordern“ | monatlich zum 1. | **HTTP** + **MAIL** | Portal geprüft |
+| **IMPEX** (Steyr) | Großhandel | ✅ ohne Login unter impex.at/downloads, Datanorm 4.0 | ✅ im Shop „per E-Mail zusenden“ (`Datanorm.rab`, `Datpreis.001`), Adresse frei wählbar | ca. monatlich, unregelmäßig; Hinweis-Mail mit Kontrollartikel | **HTTP** + **MAIL** | Portal + Mails geprüft |
+| **GC Wagner** (GC-Gruppe) | Großhandel | ✅ nur nach Login (GC ONLINE PLUS) | ✅ nur nach Login: persönliche Rabattgruppen- und Preispflege | monatlich | **PORTAL** (oder DN-ONLINE/IDS, Zugang vorhanden) | Portal + Mails geprüft |
+| **Weinmann & Schanz** (DE) | Großhandel | ✅ nur nach Login: Grund- und Änderungsdatei, Datanorm 4.0 und 5.0, Archiv, CSV | ❓ keine eigene Datei gesehen | monatlich; Hinweis-Mail „Aktualisierung …“ | **PORTAL**, ausgelöst per **MAIL** | Portal + Mails geprüft |
+| **Sanitär Heinze** | Großhandel | ✅ Datanorm 4.0 im Shop-Servicebereich (bei uns derzeit leer) bzw. per Mail | ✅ im Shop „Dateien anfordern“ (Rabattsatz, Preissatz); bisher `datanorm.rab` per Mail vom Datanorm-Team | bei Änderungen | **MAIL** (+ PORTAL) | Portal + Mails geprüft |
+| **Hargassner** | Hersteller (Kessel) | ✅ ohne Login: `VK-DATANORM_{Jahr}.zip` (Geräte), `ET-DATANORM_{Jahr}.zip` (Ersatzteile) | — | jährlich (Preisliste, Mai) | **HTTP** | Portal + Mails geprüft |
+| **KNV / NIBE Österreich** | Hersteller (Wärmepumpen) | ✅ `NIBE_Datanorm_{Jahr}.zip`; Partnernet derzeit abgeschaltet, Unterlagen per OneDrive auf Anfrage | — | jährlich (Jänner) | **MANUELL** | Portal + Mails geprüft |
+| **Buderus** | Hersteller | ❓ | ❓ | ❓ | ❓ | Portal-Adresse fehlt |
+| **Nöbauer** | ❓ | ❓ | ❓ | ❓ | ❓ | Portal-Adresse fehlt |
+| *Stocker* (Kamine, Tirol) | Hersteller | Datanorm/Excelnorm unter stocker.tirol/Preisliste | Rabattgruppen-Bezeichnungen | jährlich (April) | HTTP | nur aus Mail bekannt; in Taifun-Liste? |
 
 Lieferanten laut Taifun (Stand 11.12.2026). **SHT** ist kein Lieferant und wurde gestrichen.
+
+## Was der Importer noch können muss
+
+Heute liest der Datanorm-Importer Artikel-, Text-, Preis-Aktions- und Warengruppensätze (A, B, D, T, Z, S).
+Für die Händler-Dateien fehlen:
+
+| Datei | Satzart | Kommt von | Inhalt |
+|---|---|---|---|
+| `Datanorm.rab` / `datanorm.rab` | **R** (Rabattsatz) | IMPEX, Sanitär Heinze, vermutlich Holter und GC | Rabatt je Rabattgruppe → ersetzt das Eintippen in „Rabattgruppen“ |
+| `Datpreis.001` / `DATPREIS.002` | **P** (Preissatz, bis zu 3 Artikel je Zeile) | IMPEX (Nettopreise), Holter (Monatswartung), vermutlich GC und Heinze | Neue Listen- oder persönliche Nettopreise je Artikel |
+
+Beide Formate liegen als echte Dateien aus den Mails vor (IMPEX, Heinze) und dienen als Testfälle.
+
+## Datanorm-Postfach (MAIL)
+
+Geplant ist ein eigenes Postfach (z. B. `datanorm@…`), in das alle Mails mit „Datanorm“ weitergeleitet werden. Die App
+liest es täglich per IMAP:
+
+| Mail | Erkennung | Aktion |
+|---|---|---|
+| Mit Datanorm-Anhang (`.rab`, `Datpreis.*`, `DATANORM.*`, `.zip`) | Absender-Domain → Lieferant | Anhang importieren (Rabatte, Preise oder Artikel) |
+| Hinweis „Update steht bereit“ (W&S, IMPEX, KNV, Hargassner) | Absender + Betreff | Abruf des Lieferanten auslösen (HTTP oder PORTAL) |
+| Links auf Datanorm-ZIPs (Hargassner) | Link im Text, Domain des Lieferanten | Datei laden und importieren |
+| Sonstiges (Newsletter, Werbung) | keine Regel trifft | liegen lassen, nicht importieren |
+
+Absender laut bisherigen Mails: `impex.at` (Info + Webshop), `sanitaer-heinze.com` (Datanorm-Team), `weinmann-schanz.de`,
+`hargassner.com`, `knv.at`, `gc-gruppe.at`.
+
+## Live-Suche (später)
+
+| Händler | Schnittstelle |
+|---|---|
+| Sanitär Heinze | **Open Masterdata** offiziell: eigener Shop-Benutzer mit Berechtigung „OMD“ |
+| Weinmann & Schanz | IDS-Connect |
+| GC Wagner | IDS / „SHK Datanorm Online“ (Zugang 2024 von GC erhalten) |
+| Holter, IMPEX | keine Schnittstelle gesehen → Suche im Shop mit Login |
 
 ## Ablauf der Portal-Prüfung
 
@@ -43,13 +82,12 @@ Je Lieferant, gemeinsam im Browser:
 1. Der Benutzer meldet sich selbst an (Passwort tippt nur er).
 2. Gesucht wird nur nach Bereichen wie „Datanorm“, „Download“, „Artikelstamm“, „Preisdaten“, „Schnittstellen“.
    Bestellungen, Rechnungen, Kundendaten und Lieferadressen werden nicht geöffnet.
-3. Ergebnis je Lieferant in die Liste: Gibt es einen Download? Vollstand/Änderungen? Format und Version? Feste Adresse
-   oder nur nach Login? Rabattgruppen dabei? Angebot von E-Mail-Versand oder FTP?
+3. Ergebnis je Lieferant in die Liste.
 4. Heruntergeladen wird dabei nichts ohne ausdrückliches OK.
 
-## Ergebnisse der Portal-Prüfung
+## Ergebnisse je Lieferant
 
-### Holter (11.12.2026)
+### Holter
 
 HOLTER Online → Werkzeuge → **Datanorm** (Seite `O4190W.PGM`). Alles Datanorm **4.0**, Preisliste `PL3`.
 
@@ -59,48 +97,83 @@ HOLTER Online → Werkzeuge → **Datanorm** (Seite `O4190W.PGM`). Alles Datanor
 | Langtexte (optional) | `…/ONLINE/PL3/V40/DATANORM.008` | – |
 | **Monatliche Wartung** (Änderungen + Preise) | `…/W{JJMMTT}/PL3/V40/DATANORM.001` und `DATPREIS.002`, z. B. `W261201` | 1,8 MB (Dezember), immer zum Monatsersten |
 | Änderungsmitteilung, Begleitbrief | `…/W{JJMMTT}/PL3/AENMITT.PDF`, `BRIEF.PDF` | PDF |
-| Archiv | Liste der letzten Monate (W260701 … W261201) | – |
-| **Rabatt- und Warengruppen** | nur **„als E-Mail anfordern“** | – |
-| **Persönliche Nettoliste** | nur **„als E-Mail anfordern“** (Datanorm) | – |
-| Montagezeiten (optional) | „als E-Mail anfordern“ | – |
-| Rabattkarte | „als E-Mail anfordern“ (PDF) | – |
+| **Rabatt- und Warengruppen**, **persönliche Nettoliste** | nur **„als E-Mail anfordern“** | – |
 
-- Die Datei-Adressen antworten **ohne Anmeldung** (HTTP 200, geprüft nur mit den Kopfzeilen, nichts geladen). Die
-  Monatsadresse ist vorhersagbar (`W` + Datum des Monatsersten).
-- Außerdem Berichte im Portal: Nettopreis-, Mengeneinheits-, Rabatt- und Preisänderungen, Löschartikel.
-- **Automatik:** monatlich am Ersten die Wartungsdateien per HTTP holen und als Änderung importieren; den Vollstand nur
-  bei Neuanlage oder zur Kontrolle. Rabattgruppen und Nettoliste kommen per E-Mail → Postfach-Abruf (**MAIL**).
-- Offen: `DATPREIS.002` (Datanorm-Preisdatei) muss der Importer noch verarbeiten; prüfen mit der echten Datei.
+- Die Datei-Adressen antworten **ohne Anmeldung** (nur Kopfzeilen geprüft). Die Monatsadresse ist vorhersagbar.
+- **Automatik:** am Monatsersten die Wartung per HTTP holen; Rabattgruppen und Nettoliste ans Postfach anfordern.
 
-### GC Wagner (11.12.2026)
+### IMPEX
 
-GC ONLINE PLUS Österreich (Portal der Wagner Haustechnik KG) → **Download → Schnittstellendaten → Datanorm**
-(`/p/download-center/category/DTN`). Daneben UGL-Dateien je Vorgang (Bestellungen, nicht relevant).
+- Webshop → **DATANORM** (`Datanorm.do`): „per E-Mail zusenden“ mit Auswahl Artikelstamm, Änderungen, **Rabatte**,
+  **Nettopreise** und frei wählbarer E-Mail-Adresse.
+- Die Webshop-Mail (`impex_webshop@impex.at`) enthält `Datanorm.rab` (≈ 1.270 Rabattsätze) und `Datpreis.001`
+  (≈ 17.000 Preissätze) als Anhang.
+- Info-Mails (`info@impex.at`) „Datanorm per TT.MM.JJJJ“ kündigen neue Stände an, mit Kontrollartikel und Bruttopreis
+  (2026: 03.02., 17.03., 17.04., 19.05., 02.06., 17.06., 14.07., 04.08., 02.09., 16.10., 17.11., 03.12.).
+- **Automatik:** Info-Mail oder täglicher Blick → Artikel per HTTP; Rabatte/Nettopreise kommen als Anhang ins Postfach.
+  Der Kontrollartikel kann nach dem Import automatisch geprüft werden.
+
+### GC Wagner
+
+GC ONLINE PLUS Österreich → **Download → Schnittstellendaten → Datanorm** (`/p/download-center/category/DTN`).
 
 | Datei (Beispiel Dezember 2026) | Erstellt | Rhythmus |
 |---|---|---|
 | „Datanorm GC Österreich – Dezember 2026 – **Artikelstamm**“ | 29.11.2026 | monatlich, Monatsende |
-| „Datanorm GC Österreich – Dezember 2026 – **Änderung Artikel**“ | 24.11.2026 | monatlich, um den 24. |
+| „… – **Änderung Artikel**“ | 24.11.2026 | monatlich, um den 24. |
 | „**Persönliche Rabattgruppenpflege**“ | 27.11.2026 | monatlich |
 | „**Persönliche Preispflege**“ (persönliche Nettopreise) | 27.11.2026 | monatlich |
 
-- Alles nur **nach Login**, Download über Knöpfe im Portal (keine festen öffentlichen Adressen gesehen).
-- Ältere Monate stehen in derselben Liste (Oktober, November …).
-- Kein Hinweis auf E-Mail-Versand, Abo, IDS oder Open Masterdata im Portal gefunden.
-- **Automatik:** Abruf mit dem Portal-Login (**PORTAL**): monatlich die vier Dateien holen, Artikelstamm/Änderung als
-  Datanorm importieren, Rabattgruppen- und Preispflege als Konditionen. Alternative: GC ist bei TAIFUN DATANORM Online
-  dabei (Zertifizierung nötig, vorerst nicht).
-- Offen: Format der „Persönlichen Rabattgruppen-“ und „Preispflege“ (vermutlich Datanorm-Rabatt- bzw. Preissätze) mit
-  einer echten Datei prüfen.
+- Alles nur **nach Login**, Download über Knöpfe (Single-Page-App).
+- GC hat 2024 per Mail Zugangsdaten für **„SHK Datanorm Online / IDS“** (Server gconlineplus.at, Kunden-ID, Benutzer)
+  und einen **SFTP-Zugang für UGL** (Bestellungen) geschickt. Die Daten stehen nicht im Repo.
+- **Automatik:** Portal-Adapter, monatlich die vier Dateien.
 
-### IMPEX (11.12.2026)
+### Weinmann & Schanz
 
-Webshop (Anmeldung mit Kartennummer) → **DATANORM** (`Datanorm.do`): „DATANORM-Importdateien per E-Mail zusenden“ mit
-Auswahl **Artikelstamm**, **Artikelstamm-Änderungen** (zuletzt per 03.12.2026), **Rabatte**, **Nettopreise** und einem
-Feld für die **E-Mail-Adresse** (frei wählbar, also auch ein eigenes Import-Postfach).
+Kundencenter → **Datanorm & IDS** (`/de/de/kundencenter/datanorm.html`), Nutzungsvertrag 2024 unterschrieben.
 
-- Artikelstamm und Änderungen gibt es zusätzlich öffentlich ohne Login unter impex.at/downloads (siehe Testdaten oben).
-- Rabatte und Nettopreise gibt es **nur** über die E-Mail-Anforderung; im Shop selbst keine Download-Datei.
-- **Automatik:** Artikel per **HTTP** von der öffentlichen Seite; Rabatte/Nettopreise im Shop an das Import-Postfach
-  anfordern → **MAIL**. Die Anforderung selbst ist ein Formular im Shop (anfangs von Hand, z. B. nach Konditionsänderungen).
-- Offen: Format der Rabatt- und Nettopreis-Datei mit einer echten Datei prüfen.
+| Datei (Dezember 2026) | Größe |
+|---|---|
+| Grundversion 4.0 `Datanorm4_WS_Grund_122026` / 5.0 `Datanorm5_WS_Grund_122026` | 8,8 / 9,9 MB |
+| Änderungsdatei 4.0 `Datanorm4_WS_Aenderungen_122026` / 5.0 | 9,4 / 10,5 MB |
+| Artikelstamm als CSV `WS_Artikelstammdaten` | 82,1 MB |
+| Archiv aller früheren Versionen | – |
+
+- Download nur nach Login. Die Links bestehen aus einem festen Pfad (z. B. `current/changes/version_4/…_MMJJJJ.zip`)
+  und einem **Anmelde-Token (gültig ≈ 40 Stunden)**.
+- Monatliche Mail „Datanorm | Aktualisierung {Monat}“ von `verkauf@weinmann-schanz.de`; Prüfartikel **01 001 01**
+  enthält Version und Datum.
+- Eigene Rabattdatei nicht gesehen (Nettopreise vermutlich im Datanorm).
+- **Automatik:** Hinweis-Mail → Portal-Adapter lädt die Änderungsdatei 4.0.
+
+### Sanitär Heinze
+
+Shop → Service → **Datanorm** (`service-datanorm`). Laut FAQ: Erstausrüstung, monatliche Pflegesätze und
+kundenspezifische Rabatt- und Preisdaten (Format 4.0); „Dateien anfordern“ mit Auswahl **Rabattsatz** und **Preissatz**.
+
+- Bei unserem Konto derzeit keine Dateien und keine Historie.
+- Das Datanorm-Team (`…@sanitaer-heinze.com`) schickt bei Rabattänderungen `datanorm.rab` per Mail (2025, 2026),
+  2022 auch eine Änderungsdatei als ZIP.
+- **Open Masterdata** wird offiziell unterstützt (eigener Shop-Benutzer mit Berechtigung „OMD“).
+- **Automatik:** Mails ins Postfach; Artikelstamm klären (Pflegesätze per Mail oder im Shop).
+
+### Hargassner
+
+- Preislisten-Mail (`verkauf@hargassner.com`, jährlich, 2026 am 30.04.) mit festen Links unter
+  `https://downloads.hargassner.at/preisliste-{Jahr}/`: `VK-DATANORM_{Jahr}.zip` (Geräte, 1,3 MB),
+  `ET-DATANORM_{Jahr}.zip` (Ersatzteile, 1,3 MB), dazu PDF-Preislisten. **Ohne Login** abrufbar.
+- Partnerportal web.hargassner.at → Downloads: dieselben Datanorm-Dateien (2025, 2026), keine Rabattdateien.
+- **Automatik:** jährlich per HTTP (Adresse aus Jahr ableiten oder aus der Mail lesen).
+
+### KNV / NIBE Österreich
+
+- KNV ist jetzt nibe.at. Mail „KNV Partnernet – Unterlagen aktualisiert“ (Jänner 2026): `NIBE_Datanorm_2026.zip`.
+- Das Partnernet ist derzeit „vorübergehend nicht verfügbar“; Unterlagen gibt es auf Anfrage (marketing@nibe.at)
+  in einem OneDrive-Ordner.
+- **Automatik:** vorerst manuell (einmal im Jahr).
+
+### Weitere Funde aus den Mails
+
+- 2024 Anfrage an Fröling, ob es eine Datanorm gibt (Antwort nicht im Export).
+- Newsletter (Buderus, GC „Das Wichtigste vom Tage“, TAIFUN, ETU) enthalten keine Datanorm-Dateien.

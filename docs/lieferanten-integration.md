@@ -16,14 +16,15 @@ ein eigener Wert. Später soll auch der Agent im Chat diese Schritte übernehmen
 
 | Thema | Entscheidung |
 |---|---|
-| Händler | GC Wagner, Holter, IMPEX, Sanitär Heinze, Weinmann & Schanz, Nöbauer; Hersteller Hargassner, KNV (Liste in [lieferanten.md](lieferanten.md); SHT gestrichen, 11.12.2026) |
+| Händler | GC Wagner, Holter, IMPEX, Sanitär Heinze, Weinmann & Schanz, Nöbauer; Hersteller Hargassner, KNV/NIBE, Buderus (Liste und Bezugswege in [lieferanten.md](lieferanten.md); SHT gestrichen, 11.12.2026) |
 | Datenbasis | **Datanorm-Dateien und Rabattgruppen der Händler.** Liegen für die Altsoftware bereits vor |
 | Händlervergleich | Pro Position wird der günstigste Händler angezeigt. **Kein** Bewertungsmodell für die Zuordnung, **keine** Bestelloptimierung (MILP/OR-Tools) |
 | Katalogpreise | Werden **nicht** verändert. Preise werden nur in der Angebots- bzw. Rechnungsposition angepasst |
 | Preislogik | Individuell pro Position, ohne festen Aufschlag. Möglich sind Listenpreis, unsichtbarer Rabatt, sichtbarer Rabatt und eigener Preis (siehe Abschnitt 6) |
 | Live-Preise | Ein Webshop-Adapter pro Händler mit dem Login des Installateurs. **Kein Chrome**: Login über HTTP, Daten von den JSON-Endpunkten des Shops. Wird ein Shop umgebaut, zeigt die App einen Fehler |
 | Katalog-Scraping | **Nein.** Der Shop wird nur pro Suche oder Position abgefragt, nicht vollständig ausgelesen |
-| IDS-Connect / Open Masterdata | Später möglich, **jetzt nicht bauen** |
+| Automatischer Abruf (11.12.2026) | **Täglicher Lauf** für alle Lieferanten: öffentliche Downloads (HTTP), ein eigenes **Datanorm-Postfach per IMAP** und **Portal-Adapter mit Login**, wo die Dateien nur im Kundenbereich liegen. Zugangsdaten verschlüsselt in der Datenbank; dieselben Zugänge dienen später der Live-Suche (Abschnitt 5.5) |
+| IDS-Connect / Open Masterdata | Später für die Live-Suche. Sanitär Heinze bietet OMD offiziell an, W&S und GC IDS (siehe lieferanten.md) |
 | Software | Keine Handwerker-Komplettsoftware, kein SaaS, keine kostenpflichtigen Vermittler wie SHK-Connect |
 
 ## 3. Händler und Zugänge
@@ -113,12 +114,29 @@ nutzen dieselbe Schicht.
 
 ### 5.3 Automatische Updates
 
-| Stufe | Wie | Für |
+Die Bezugswege je Lieferant stehen in [lieferanten.md](lieferanten.md). Daraus folgt:
+
+| Quelle | Lieferanten | Wie die App es holt |
 |---|---|---|
-| 1. Hochladen | ZIP in die App ziehen. Die App erkennt Händler, Version und Vollstand/Änderung selbst | alle, als Rückfall immer verfügbar |
-| 2. Öffentliche URL | Die Download-Seite wird täglich geprüft. Bei neuer Datei: laden, importieren, Änderungen melden | IMPEX |
-| 3. Mit Login | Der Shop-Adapter (5.4) lädt die Datei aus dem Kundenbereich | Händler mit Login-Download |
-| 4. Vom Händler geliefert | Abruf per E-Mail-Postfach oder FTP | falls ein Händler das anbietet; stabiler als Stufe 3 |
+| **HTTP** ohne Login | Holter (Monatswartung), IMPEX (Downloads), Hargassner (jährlich) | Adresse je Lieferant (mit Platzhaltern für Datum/Jahr); neu ist eine Datei, wenn sich Größe, Datum oder Prüfsumme ändern |
+| **Datanorm-Postfach (IMAP)** | IMPEX und Holter (Rabatte, Nettopreise), Heinze (Rabattsätze), Hinweis-Mails von W&S, IMPEX, Hargassner, KNV | Absender-Domain → Lieferant. Anhänge werden importiert, Hinweis-Mails lösen den Abruf des Lieferanten aus. Verarbeitete Mails bekommen ein Kennzeichen (IMAP-Flag), nichts wird gelöscht |
+| **Portal-Adapter** mit Login | GC Wagner, Weinmann & Schanz, Sanitär Heinze (Anforderung) | Login über HTTP, Datei-Liste lesen, neue Dateien laden (siehe 5.4) |
+| **Hochladen** | alle (Rückfall), KNV/NIBE | Einstellungen → Import |
+
+**Täglicher Lauf** (im API-Server, einmal pro Nacht, auch von Hand startbar):
+
+1. Postfach lesen → Anhänge importieren, Hinweise merken.
+2. Je Lieferant mit HTTP- oder Portal-Quelle: prüfen, ob es eine neue Datei gibt (bei Hinweis-Mail sofort).
+3. Neue Dateien in der richtigen Reihenfolge importieren: Artikel (Vollstand vor Änderung) → Preise → Rabatte.
+4. Ergebnis ins Import-Protokoll („Letzte Importe“); bei Fehlern (Login abgelehnt, Seite umgebaut, Datei unvollständig)
+   ein sichtbarer Hinweis in der App. Nach dem Import optional den Kontrollartikel des Händlers prüfen.
+
+Jede geladene Datei wird mit Prüfsumme gespeichert, damit dieselbe Datei nie doppelt importiert wird.
+
+**Zugangsdaten:** Tabelle `supplier_accounts` je Lieferant und Art (Portal, IMAP, OMD, IDS): Benutzer, Passwort,
+Zusatzfelder (z. B. Kunden-ID), verschlüsselt mit AES-256-GCM; der Schlüssel kommt aus der Server-Umgebung
+(`SUPPLIER_SECRET_KEY`). Die API nimmt Zugangsdaten nur entgegen und gibt sie nie zurück (nur „hinterlegt am …“).
+Eingabe in Einstellungen → Lieferanten, nur für Administratoren.
 
 ### 5.4 Webshop-Adapter (Live-Preis, Produktsuche)
 
@@ -129,7 +147,8 @@ interface ShopAdapter {
   login(credentials): Promise<Session>          // HTTP-Formular-Login, Cookies speichern
   search(query): Promise<ShopHit[]>             // optional
   getPrice(articleNo): Promise<LivePrice>       // Nettopreis, Verfügbarkeit, Zeitpunkt
-  downloadCatalog?(): Promise<File>             // für Stufe 3 in 5.3
+  listFiles?(): Promise<RemoteFile[]>           // Datanorm-Dateien im Kundenbereich (5.3)
+  download?(file): Promise<File>
   selfTest(): Promise<void>                     // täglich einen bekannten Artikel abfragen
 }
 ```
@@ -210,7 +229,13 @@ Beispiele für Aufträge im Chat:
    - Zuordnung über EAN, günstigsten Händler anzeigen.
    - Die vier Preis-Varianten aus Abschnitt 6.
    - *Braucht die Dateien des Users.*
-3. **Automatische Updates:** Hochladen, IMPEX-Abruf, Importprotokoll und Änderungsübersicht.
+3. **Automatische Updates** (Reihenfolge, Stand 11.12.2026):
+   1. Importer: **Rabattsätze (R, `.rab`)** und **Preissätze (P, `Datpreis`)** – Testdateien aus den Mails von IMPEX und
+      Heinze.
+   2. **Zugangsdaten-Speicher** (verschlüsselt) und Einstellungen → Lieferanten (Quellen, Zugänge, letzter Abruf).
+   3. **Täglicher Lauf** mit HTTP-Quellen: Holter, IMPEX, Hargassner.
+   4. **Datanorm-Postfach** (IMAP) mit Absender-Regeln.
+   5. **Portal-Adapter** für Downloads: Weinmann & Schanz, GC Wagner, Sanitär Heinze.
 4. **Erster Shop-Adapter** (Holter oder IMPEX):
    - Endpunkte gemeinsam mit dem User ermitteln.
    - Live-Preis auf Knopfdruck, Selbsttest, Fehleranzeige.

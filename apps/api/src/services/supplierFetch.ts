@@ -124,12 +124,15 @@ async function runFetch(ctx: ServiceContext, run: RunRow, adapter: SourceAdapter
 
     for (const file of offered) {
       if (file.initial && hasCatalog) continue
-      const head = await fetcher(file.url, { method: 'HEAD', signal: AbortSignal.timeout(60_000) })
-      if (!head.ok) {
-        errors.push(`${file.name}: Server antwortet mit ${head.status}.`)
-        continue
+      let version = file.version ?? null
+      if (!version) {
+        const head = await fetcher(file.url, { method: 'HEAD', signal: AbortSignal.timeout(60_000) })
+        if (!head.ok) {
+          errors.push(`${file.name}: Server antwortet mit ${head.status}.`)
+          continue
+        }
+        version = versionOf(head)
       }
-      const version = versionOf(head)
       if (version && seen.has(`${file.key}\n${version}`)) continue
       if (initialTaken && !file.initial) {
         // Same run as a full file: its state is contained there; remember it so it is not imported later.

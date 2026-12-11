@@ -9,7 +9,7 @@ export const SupplierInputSchema = z.object({ name: z.string().trim().min(1, 'De
 export type SupplierInput = z.input<typeof SupplierInputSchema>
 
 /** Download adapters of the automatic fetch (`services/supplierSources.ts`). */
-export const SUPPLIER_SOURCES = ['holter', 'impex', 'hargassner'] as const
+export const SUPPLIER_SOURCES = ['holter', 'impex', 'hargassner', 'weinmann-schanz'] as const
 export const SupplierSourceSchema = z.enum(SUPPLIER_SOURCES)
 
 export const SupplierUpdateInputSchema = SupplierInputSchema.partial().extend({

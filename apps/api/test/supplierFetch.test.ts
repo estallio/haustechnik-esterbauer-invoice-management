@@ -187,7 +187,7 @@ describe('Automatischer Abruf', () => {
   it('über REST: Quellen, Abruf starten, Login-Test', async () => {
     const admin = api(t.app, await signIn(t, 'admin@example.com', 'admin'))
     const sources = (await (await admin('GET', '/api/supplier-sources')).json()) as { items: { id: string }[] }
-    expect(sources.items.map((s) => s.id)).toEqual(['holter', 'impex', 'hargassner'])
+    expect(sources.items.map((s) => s.id)).toEqual(['holter', 'impex', 'hargassner', 'weinmann-schanz'])
     const s = (await (await admin('POST', '/api/suppliers', { name: 'REST' })).json()) as { id: string }
     expect((await admin('PATCH', `/api/suppliers/${s.id}`, { source: 'nope' })).status).toBe(422)
     expect((await admin('POST', `/api/suppliers/${s.id}/fetch`)).status).toBe(422)

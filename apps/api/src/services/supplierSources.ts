@@ -16,6 +16,8 @@ export interface RemoteFile {
    * afterwards the change files keep the catalog current. Other files of the same run are then contained in it.
    */
   initial?: boolean
+  /** Version known from the portal's list (then no HEAD request); otherwise taken from the server's headers. */
+  version?: string
 }
 
 export interface SourceEnv {
@@ -150,7 +152,112 @@ const hargassner: SourceAdapter = {
   },
 }
 
-export const SOURCE_ADAPTERS: readonly SourceAdapter[] = [holter, impex, hargassner]
+// ---------- Portal adapters (login) ----------
+
+/** The portal refused or answered unexpectedly; the message is shown as is (never contains the password). */
+export class PortalError extends Error {}
+
+const WS = 'https://www.weinmann-schanz.de'
+const WS_STORE_VIEW = 'wsDe'
+
+interface WsDatanormFile {
+  name: string
+  size: string
+  url: string
+  version: string | null
+  file_type: 'BASE' | 'CHANGES' | 'ARTICLE' | string
+}
+
+async function wsGraphql<T>(env: SourceEnv, query: string, variables: Record<string, unknown> = {}, token?: string): Promise<T> {
+  const res = await env.fetch(`${WS}/api/graphql`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+  })
+  if (!res.ok) throw new PortalError(`Weinmann & Schanz antwortet mit ${res.status}.`)
+  const body = (await res.json()) as { data?: T; errors?: { message: string; extensions?: { category?: string } }[] }
+  const error = body.errors?.[0]
+  if (error) {
+    const category = error.extensions?.category
+    if (category === 'graphql-authentication') throw new PortalError(`Anmeldung abgelehnt: ${error.message}`)
+    if (category === 'graphql-authorization') throw new PortalError(`Keine Berechtigung: ${error.message}`)
+    throw new PortalError(`Weinmann & Schanz: ${error.message}`)
+  }
+  if (!body.data) throw new PortalError('Weinmann & Schanz: unerwartete Antwort.')
+  return body.data
+}
+
+async function wsLogin(env: SourceEnv & { credentials: NonNullable<SourceEnv['credentials']> }): Promise<string> {
+  const data = await wsGraphql<{ generateCustomerToken: { token: string } | null }>(
+    env,
+    'mutation SignIn($email: String!, $password: String!) { generateCustomerToken(email: $email, password: $password) { token } }',
+    { email: env.credentials.username, password: env.credentials.password },
+  )
+  const token = data.generateCustomerToken?.token
+  if (!token) throw new PortalError('Anmeldung abgelehnt.')
+  return token
+}
+
+async function wsFiles(env: SourceEnv, token: string): Promise<WsDatanormFile[]> {
+  const data = await wsGraphql<{ currentDatanormFiles: { items: WsDatanormFile[] } | null }>(
+    env,
+    'query { currentDatanormFiles { items { name size url version file_type } } }',
+    {},
+    token,
+  )
+  return data.currentDatanormFiles?.items ?? []
+}
+
+/** Datanorm 4 only (the importer reads Datanorm 4; W&S also offers 5). */
+const isV4 = (f: WsDatanormFile) => (f.version ? Math.floor(Number(f.version)) === 4 : /datanorm4/i.test(f.name))
+
+const monthOf = (name: string) => /_(\d{2})(\d{4})\.zip$/i.exec(name)
+
+/**
+ * Weinmann & Schanz (Kundencenter → Datanorm & IDS): sign in like the shop (GraphQL `generateCustomerToken`), list the
+ * current files (`currentDatanormFiles`), download with the session token in the link. Monthly Grundversion (only
+ * the first time) and Aktualisierungsdatei, Datanorm 4.
+ */
+const weinmannSchanz: SourceAdapter = {
+  id: 'weinmann-schanz',
+  label: 'Weinmann & Schanz (Kundencenter, mit Login)',
+  description: 'Monatliche Aktualisierungsdatei (Datanorm 4); die Grundversion nur beim ersten Mal. Braucht den Portal-Zugang.',
+  needsLogin: true,
+  async listFiles(env) {
+    if (!env.credentials) throw new PortalError('Kein Portal-Zugang hinterlegt.')
+    const token = await wsLogin({ ...env, credentials: env.credentials })
+    const items = (await wsFiles(env, token)).filter(isV4)
+    const files: RemoteFile[] = []
+    for (const type of ['BASE', 'CHANGES'] as const) {
+      for (const item of items.filter((i) => i.file_type === type)) {
+        const url = new URL(item.url, WS)
+        url.search = ''
+        const month = monthOf(item.name)
+        const label = type === 'BASE' ? 'Grundversion' : 'Aktualisierung'
+        files.push({
+          key: url.href,
+          name: `W&S ${label}${month ? ` ${month[1]}/${month[2]}` : ''} ${item.name}`,
+          url: `${url.href}?token=${encodeURIComponent(token)}&view=${WS_STORE_VIEW}`,
+          mode: type === 'BASE' ? 'full' : 'changes',
+          ...(type === 'BASE' ? { initial: true } : {}),
+          version: `${item.name}|${item.size}`,
+        })
+      }
+    }
+    if (!files.length) throw new PortalError('Weinmann & Schanz: keine Datanorm-4-Dateien in der Liste – hat sich das Portal geändert?')
+    return files
+  },
+  async testLogin(env) {
+    const token = await wsLogin(env)
+    const items = await wsFiles(env, token)
+    const v4 = items.filter(isV4)
+    const names = v4.map((i) => i.name).join(', ')
+    return v4.length ? `Angemeldet – Datanorm freigeschaltet (${names}).` : 'Angemeldet, aber keine Datanorm-4-Dateien sichtbar.'
+  },
+}
+
+export const SOURCE_ADAPTERS: readonly SourceAdapter[] = [holter, impex, hargassner, weinmannSchanz]
 
 export function sourceAdapter(id: string | null | undefined): SourceAdapter | undefined {
   return SOURCE_ADAPTERS.find((a) => a.id === id)

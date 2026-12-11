@@ -119,7 +119,7 @@ Die Bezugswege je Lieferant stehen in [lieferanten.md](lieferanten.md). Daraus f
 | Quelle | Lieferanten | Wie die App es holt |
 |---|---|---|
 | **HTTP** ohne Login | Holter (Monatswartung), IMPEX (Downloads), Hargassner (jährlich) | Adresse je Lieferant (mit Platzhaltern für Datum/Jahr); neu ist eine Datei, wenn sich Größe, Datum oder Prüfsumme ändern |
-| **Datanorm-Postfach (IMAP)** | IMPEX und Holter (Rabatte, Nettopreise), Heinze (Rabattsätze), Hinweis-Mails von W&S, IMPEX, Hargassner, KNV | Absender-Domain → Lieferant. Anhänge werden importiert, Hinweis-Mails lösen den Abruf des Lieferanten aus. Verarbeitete Mails bekommen ein Kennzeichen (IMAP-Flag), nichts wird gelöscht |
+| **Datanorm-Postfach (IMAP)** | IMPEX und Holter (Rabatte, Nettopreise), Heinze (Rabattsätze), Hinweis-Mails von W&S, IMPEX, Hargassner, KNV | Absender-Domain → Lieferant. Anhänge werden importiert, Hinweis-Mails lösen den Abruf des Lieferanten aus. Das Postfach wird nur lesend geöffnet; welche Mails bearbeitet sind, merkt sich die App (Message-ID), nichts wird verschoben oder gelöscht |
 | **Portal-Adapter** mit Login | GC Wagner, Weinmann & Schanz, Buderus, Sanitär Heinze (Anforderung) | Login über HTTP, Datei-Liste lesen, neue Dateien laden (siehe 5.4) |
 | **Hochladen** | alle (Rückfall), KNV/NIBE | Einstellungen → Import |
 
@@ -149,12 +149,29 @@ Migration `0013`):
   speichern. Funktioniert mit den Portal-Adaptern (Schritt 5); bis dahin sagt die App, dass es noch nichts zu testen
   gibt.
 
+**Umgesetzt (11.12.2026): Datanorm-Postfach** (`services/datanormMail.ts`, `services/datanormMailbox.ts`, Migration
+`0014`):
+- Einstellungen → Lieferanten → Datanorm-Postfach: IMAP-Server, Port, Benutzer, Passwort (verschlüsselt wie die
+  Portal-Zugänge), Ordner; „Verbindung testen“, „stündlich prüfen“, „Jetzt prüfen“, letzte Prüfung und die zuletzt
+  bearbeiteten Mails (Absender, Betreff, was getan wurde – keine Mail-Inhalte).
+- Je Lieferant **„Absender im Postfach“**: Domains (`impex.at`, gilt auch für Subdomains) oder genaue Adressen
+  (`datanorm@sanitaer-heinze.com`, wenn von derselben Domain auch Werbung kommt).
+- Weitergeleitete Mails werden erkannt: Absender aus From, Resent-From, Reply-To, zitiertem „Von:“/„From:“ und
+  angehängten Mails (`message/rfc822`, samt deren Anhängen).
+- **Anhänge** (`.rab`, `DATPREIS.*`, `DATANORM.*`, `*.001`, `.wrg`, ZIP) werden eingelesen, Artikel vor Preisen vor
+  Rabatten. **Hinweis-Mails** ohne Anhang (Betreff mit Datanorm, Artikelstamm, Preisliste, Update, …) starten den Abruf
+  des Lieferanten, wenn er eine Abruf-Quelle hat. Alles andere wird übergangen und vermerkt.
+- Geprüft werden Mails der letzten 30 Tage, höchstens 50 je Lauf; jede Mail nur einmal (`mailbox_messages`).
+- Mit den 46 Datanorm-Mails aus dem Export geprüft (Wegwerf-Datenbank): 5 mit Dateien eingelesen (IMPEX 2 × Rabatte +
+  Nettopreise, Heinze 3 × Rabatte/ZIP), 13 Hinweise lösten Abrufe aus (IMPEX, Hargassner), 28 übergangen (Werbung,
+  W&S-Hinweise ohne Abruf-Quelle).
+
 **Zugangsdaten** (umgesetzt 11.12.2026): Tabelle `supplier_accounts`, ein Portal-Zugang je Lieferant (Login-Adresse,
 Benutzer, Passwort). Das Passwort ist mit AES-256-GCM verschlüsselt (`services/secrets.ts`); der Schlüssel kommt aus
 `SUPPLIER_SECRET_KEY` oder, wenn nicht gesetzt, per HKDF aus `BETTER_AUTH_SECRET`. Die API nimmt das Passwort nur
 entgegen und gibt es nie zurück; entschlüsselt wird es nur für die eigenen Abrufe des Servers
 (`supplierCredentials`). Eingabe in Einstellungen → Lieferanten, nur für Administratoren, nie für Agents. Das
-Datanorm-Postfach (IMAP) bekommt beim Bau seinen eigenen Eintrag mit derselben Verschlüsselung.
+Datanorm-Postfach (IMAP) hat seinen eigenen Eintrag (`datanorm_mailbox`) mit derselben Verschlüsselung.
 
 **Datenstand je Lieferant** (umgesetzt 11.12.2026): Einstellungen → Lieferanten zeigt je Lieferant Artikelstamm,
 Änderungen, Rabattgruppen und Nettopreise mit „Stand“ (Datum aus der Datei) und „eingelesen“ (Zeitpunkt des Imports)
@@ -257,7 +274,7 @@ Beispiele für Aufträge im Chat:
       Heinze. ✅ 11.12.2026
    2. **Zugangsdaten-Speicher** (verschlüsselt) und Einstellungen → Lieferanten (Quellen, Zugänge, letzter Abruf). ✅ 11.12.2026
    3. **Täglicher Lauf** mit HTTP-Quellen: Holter, IMPEX, Hargassner. ✅ 11.12.2026
-   4. **Datanorm-Postfach** (IMAP) mit Absender-Regeln.
+   4. **Datanorm-Postfach** (IMAP) mit Absender-Regeln. ✅ 11.12.2026
    5. **Portal-Adapter** für Downloads: Weinmann & Schanz, GC Wagner, Buderus, Sanitär Heinze.
 4. **Erster Shop-Adapter** (Holter oder IMPEX):
    - Endpunkte gemeinsam mit dem User ermitteln.
@@ -287,7 +304,7 @@ Position braucht den Editor aus Schritt 3.
 | Rabatt- und Preisdateien (11.12.2026) | `datanorm.ts` (R- und P-Sätze), Tabelle `catalog_net_prices` (Migration `0011`) | `.rab` → Rabattgruppen, `Datpreis` mit Preiskennzeichen 2 → persönliche Nettopreise (gehen vor dem Rabatt), Preiskennzeichen 1 → neuer Listenpreis. Eine Rabatt- bzw. Nettopreisliste ersetzt die bisherige (Schutz gegen Teil-Listen). Echte IMPEX-Dateien: 1.269 Rabattgruppen, 16.597 Nettopreise in < 1 s |
 
 **Noch offen**
-- Automatischer Abruf: Datanorm-Postfach (IMAP) und Portal-Adapter (Phase 3, Schritte 4 und 5).
+- Automatischer Abruf: Portal-Adapter (Phase 3, Schritt 5).
 - Webshop-Adapter (Phase 4).
 - Oberfläche im Editor: Suche in der Zeile, Händlervergleich und Marge.
 - Datanorm 5.

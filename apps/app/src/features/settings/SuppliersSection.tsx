@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Choice } from '@/components/ui/choice'
 import { Input } from '@/components/ui/input'
 import { formatDate, formatDateTime } from '@/lib/format'
+import { MailboxSection } from './MailboxSection'
 
 type Mark = NonNullable<SupplierDataStatus['catalog']>
 
@@ -29,6 +30,7 @@ export function SuppliersSection({ readOnly }: { readOnly: boolean }) {
         Imports. Mit einer Abruf-Quelle holt die App neue Dateien selbst (täglich ab 5 Uhr oder mit „Jetzt abrufen“); sonst liest du sie
         unter Einstellungen → Import ein.
       </div>
+      <MailboxSection readOnly={readOnly} />
       {suppliers.isLoading && <div className="say">Lädt …</div>}
       {suppliers.data && items.length === 0 && <div className="say">Noch keine Lieferanten – lege sie beim Import an.</div>}
       {items.map((s) => (
@@ -131,6 +133,7 @@ function AutoFetch({ supplier, readOnly }: { supplier: Supplier; readOnly: boole
         )}
       </div>
       {source && <div className="say">{source.description}</div>}
+      <MailSenders supplier={supplier} readOnly={readOnly} />
       {run && (
         <div className="say">
           Letzter Abruf {formatDateTime(run.startedAt)} ({run.trigger === 'schedule' ? 'täglich' : 'von Hand'}):{' '}
@@ -141,6 +144,39 @@ function AutoFetch({ supplier, readOnly }: { supplier: Supplier; readOnly: boole
             <> – {run.files.map((f) => (f.note ? `${f.name} (${f.note})` : f.name)).join(', ')}</>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+/** Sender addresses/domains of the supplier's mails for the Datanorm mailbox; saved when leaving the field. */
+function MailSenders({ supplier, readOnly }: { supplier: Supplier; readOnly: boolean }) {
+  const { configure } = useSupplierFetchMutations(supplier.id)
+  const [value, setValue] = useState(supplier.mailSenders)
+  const save = () => {
+    if (value.trim() === supplier.mailSenders) return
+    configure.mutate(
+      { mailSenders: value.trim() },
+      { onSuccess: () => toast.success(`Absender für ${supplier.name} gespeichert`), onError: (error) => toast.error(errorText(error)) },
+    )
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <label className="text-ink-3" htmlFor={`senders-${supplier.id}`}>
+        Absender im Postfach:
+      </label>
+      {readOnly ? (
+        <span>{supplier.mailSenders || '—'}</span>
+      ) : (
+        <Input
+          id={`senders-${supplier.id}`}
+          className="min-w-[220px] flex-1"
+          value={value}
+          placeholder="z. B. impex.at oder datanorm@lieferant.at"
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+        />
       )}
     </div>
   )
@@ -239,7 +275,7 @@ function PortalAccount({ supplier, readOnly }: { supplier: Supplier; readOnly: b
           aus dem Portal zu holen.
         </div>
         {testResult}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             className="mr-auto"

@@ -13,12 +13,14 @@ import { ServiceError, notFound } from './errors.ts'
 import { requireAdmin } from './permissions.ts'
 import { supplierCredentials } from './supplierAccounts.ts'
 import { sourceAdapter } from './supplierSources.ts'
+import { checkMailbox, mailboxDue } from './datanormMailbox.ts'
+import type { MailboxConnector } from './datanormMailbox.ts'
 import type { RemoteFile, SourceAdapter } from './supplierSources.ts'
 
 type RunRow = typeof supplierFetchRuns.$inferSelect
 
 export interface FetchOptions {
-  trigger: 'schedule' | 'manual'
+  trigger: 'schedule' | 'manual' | 'mail'
   /** Injectable for tests. Default: global `fetch`. */
   fetch?: typeof fetch
   /** Largest file in bytes (default 2 GB – Holter's article file has 165 MB). */
@@ -232,13 +234,29 @@ export interface FetchSchedule {
  */
 export function startFetchSchedule(
   ctx: ServiceContext,
-  { hour = 5, intervalMs = 15 * 60_000, fetch: fetcher }: { hour?: number; intervalMs?: number; fetch?: typeof fetch } = {},
+  {
+    hour = 5,
+    intervalMs = 15 * 60_000,
+    mailEveryMs = 60 * 60_000,
+    fetch: fetcher,
+    connect,
+  }: { hour?: number; intervalMs?: number; mailEveryMs?: number; fetch?: typeof fetch; connect?: MailboxConnector } = {},
 ): FetchSchedule {
   let busy = false
   const tick = async () => {
     if (busy) return
     busy = true
     try {
+      // The mailbox around the clock (cheap; notices start fetches right away) …
+      if (await mailboxDue(ctx, mailEveryMs)) {
+        const state = await checkMailbox(ctx, {
+          trigger: 'schedule',
+          ...(connect ? { connect } : {}),
+          ...(fetcher ? { fetch: fetcher } : {}),
+        }).catch((error: Error) => error)
+        console.log(`[mailbox] ${state instanceof Error ? state.message : state.lastCheckMessage}`)
+      }
+      // … the suppliers' sources once a day from `hour` on.
       const now = nowOf(ctx)
       if (viennaHour(now) < hour) return
       const today = isoDateInTimeZone(now, 'Europe/Vienna')

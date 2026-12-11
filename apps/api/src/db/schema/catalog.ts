@@ -46,6 +46,8 @@ export const suppliers = pgTable('suppliers', {
   source: text('source'),
   /** Fetch new files daily (only with a source). */
   autoFetch: boolean('auto_fetch').notNull().default(false),
+  /** Sender addresses or domains of the Datanorm mailbox (comma-separated, e.g. `impex.at`). */
+  mailSenders: text('mail_senders').notNull().default(''),
   ...timestamps,
 })
 
@@ -180,7 +182,7 @@ export const supplierFetchRuns = pgTable(
       .notNull()
       .references(() => suppliers.id, { onDelete: 'cascade' }),
     source: text('source').notNull(),
-    trigger: text('trigger', { enum: ['schedule', 'manual'] }).notNull(),
+    trigger: text('trigger', { enum: ['schedule', 'manual', 'mail'] }).notNull(),
     status: text('status', { enum: ['running', 'done', 'failed'] }).notNull().default('running'),
     /** Short German result, e.g. „2 Dateien eingelesen“ or „nichts Neues“. */
     message: text('message').notNull().default(''),
@@ -209,6 +211,47 @@ export const supplierFetchedFiles = pgTable(
     fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.supplierId, t.fileKey, t.version] })],
+)
+
+/**
+ * The Datanorm mailbox (IMAP, one row `default`): mails of the suppliers are forwarded there; the server reads them,
+ * imports attachments and starts fetches on notices. The password is encrypted like the portal logins.
+ */
+export const datanormMailbox = pgTable('datanorm_mailbox', {
+  id: text('id').primaryKey(),
+  host: text('host').notNull(),
+  port: integer('port').notNull().default(993),
+  /** TLS from the start (port 993); otherwise STARTTLS. */
+  secure: boolean('secure').notNull().default(true),
+  username: text('username').notNull(),
+  passwordEncrypted: text('password_encrypted').notNull(),
+  folder: text('folder').notNull().default('INBOX'),
+  /** Check regularly (otherwise only by hand). */
+  enabled: boolean('enabled').notNull().default(false),
+  lastCheckAt: timestamp('last_check_at', { withTimezone: true }),
+  lastCheckStatus: text('last_check_status', { enum: ['done', 'failed'] }),
+  lastCheckMessage: text('last_check_message').notNull().default(''),
+  updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+  ...timestamps,
+})
+
+/** Mails of the Datanorm mailbox that were looked at (by Message-ID): what was done with them. No mail bodies. */
+export const mailboxMessages = pgTable(
+  'mailbox_messages',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').notNull().unique(),
+    /** Sender that decided the supplier (address only). */
+    sender: text('sender').notNull().default(''),
+    subject: text('subject').notNull().default(''),
+    receivedAt: timestamp('received_at', { withTimezone: true }),
+    supplierId: text('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
+    action: text('action', { enum: ['imported', 'fetch', 'ignored', 'failed'] }).notNull(),
+    note: text('note').notNull().default(''),
+    files: jsonb('files').$type<{ name: string; importId: string | null; status: string }[]>().notNull().default([]),
+    processedAt: timestamp('processed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('mailbox_messages_processed_idx').on(t.processedAt)],
 )
 
 /** Import log: one row per imported file. */

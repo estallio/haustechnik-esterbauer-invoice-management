@@ -30,6 +30,10 @@ import {
   DiscountGroupsInputSchema,
   PriceComparisonSchema,
   LoginTestInputSchema,
+  MailboxMessageSchema,
+  MailboxSettingsInputSchema,
+  MailboxSettingsSchema,
+  MailboxTestInputSchema,
   LoginTestResultSchema,
   SupplierAccountInputSchema,
   SupplierAccountSchema,
@@ -47,6 +51,14 @@ import {
   setSupplierAccount,
   testSupplierLogin,
 } from '../services/supplierAccounts.ts'
+import {
+  checkMailbox,
+  deleteMailboxSettings,
+  getMailboxSettings,
+  listMailboxMessages,
+  setMailboxSettings,
+  testMailbox,
+} from '../services/datanormMailbox.ts'
 import { listFetchRuns, startSupplierFetch } from '../services/supplierFetch.ts'
 import type { AppEnv } from '../types.ts'
 import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
@@ -295,7 +307,77 @@ const fetchRunsRoute = createRoute({
   responses: { 200: jsonContent(z.object({ items: z.array(SupplierFetchRunSchema) }), 'Abrufe') },
 })
 
+const mailboxTags = ['Datanorm-Postfach']
+
+const getMailboxRoute = createRoute({
+  method: 'get',
+  path: '/api/datanorm-mailbox',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Datanorm-Postfach (ohne Passwort; nur Administratoren)',
+  responses: { 200: jsonContent(MailboxSettingsSchema.nullable(), 'Einstellungen oder null') },
+})
+
+const setMailboxRoute = createRoute({
+  method: 'put',
+  path: '/api/datanorm-mailbox',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Datanorm-Postfach einstellen (Passwort wird verschlüsselt; ohne `password` bleibt das bisherige)',
+  request: { body: jsonBody(MailboxSettingsInputSchema) },
+  responses: { 200: jsonContent(MailboxSettingsSchema, 'Gespeichert'), ...errorResponses(409, 422) },
+})
+
+const deleteMailboxRoute = createRoute({
+  method: 'delete',
+  path: '/api/datanorm-mailbox',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Datanorm-Postfach entfernen',
+  responses: { 200: jsonContent(z.object({ deleted: z.boolean() }), 'Entfernt') },
+})
+
+const testMailboxRoute = createRoute({
+  method: 'post',
+  path: '/api/datanorm-mailbox/test',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Verbindung zum Postfach testen (Werte aus dem Formular oder die gespeicherten; speichert nichts)',
+  request: { body: jsonBody(MailboxTestInputSchema) },
+  responses: { 200: jsonContent(LoginTestResultSchema, 'Ergebnis'), ...errorResponses(422) },
+})
+
+const checkMailboxRoute = createRoute({
+  method: 'post',
+  path: '/api/datanorm-mailbox/check',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Postfach jetzt prüfen: Anhänge einlesen, Abrufe auslösen (wartet auf das Ergebnis)',
+  responses: { 200: jsonContent(MailboxSettingsSchema, 'Stand des Postfachs'), ...errorResponses(422) },
+})
+
+const mailboxMessagesRoute = createRoute({
+  method: 'get',
+  path: '/api/datanorm-mailbox/messages',
+  tags: mailboxTags,
+  security,
+  middleware,
+  summary: 'Zuletzt bearbeitete Mails des Postfachs (Absender, Betreff, was getan wurde)',
+  responses: { 200: jsonContent(z.object({ items: z.array(MailboxMessageSchema) }), 'Mails') },
+})
+
 export function registerCatalog(app: OpenAPIHono<AppEnv>) {
+  app.openapi(getMailboxRoute, async (c) => c.json(await getMailboxSettings(serviceContext(c)), 200))
+  app.openapi(setMailboxRoute, async (c) => c.json(await setMailboxSettings(serviceContext(c), c.req.valid('json')), 200))
+  app.openapi(deleteMailboxRoute, async (c) => c.json(await deleteMailboxSettings(serviceContext(c)), 200))
+  app.openapi(testMailboxRoute, async (c) => c.json(await testMailbox(serviceContext(c), c.req.valid('json')), 200))
+  app.openapi(checkMailboxRoute, async (c) => c.json(await checkMailbox(serviceContext(c), { trigger: 'manual' }), 200))
+  app.openapi(mailboxMessagesRoute, async (c) => c.json(await listMailboxMessages(serviceContext(c)), 200))
   app.openapi(sourcesRoute, (c) => c.json(listSupplierSources(), 200))
   app.openapi(testAccountRoute, async (c) =>
     c.json(await testSupplierLogin(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),

@@ -138,6 +138,7 @@ async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<S
     hasAccount: account !== undefined,
     source: row.source,
     autoFetch: row.autoFetch,
+    mailSenders: row.mailSenders,
     lastFetch: lastFetch
       ? {
           id: lastFetch.id,

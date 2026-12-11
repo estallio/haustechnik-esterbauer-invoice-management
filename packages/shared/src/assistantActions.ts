@@ -456,6 +456,10 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
     label: 'Automatischen Abruf eines Lieferanten einstellen oder starten',
     excluded: 'Administration der Lieferanten-Anbindung bleibt beim Menschen.',
   },
+  'mailbox.settings': {
+    label: 'Datanorm-Postfach einstellen, testen oder prüfen',
+    excluded: 'Postfach-Zugang und Passwort gibt nur ein Administrator ein; Agents sehen sie nie.',
+  },
 }
 
 /** All client tools (run in the browser): view tools, question, actions. */

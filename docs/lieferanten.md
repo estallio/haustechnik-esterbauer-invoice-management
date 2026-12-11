@@ -63,7 +63,9 @@ liest es täglich per IMAP:
 | Sonstiges (Newsletter, Werbung) | keine Regel trifft | liegen lassen, nicht importieren |
 
 Absender laut bisherigen Mails: `impex.at` (Info + Webshop), `sanitaer-heinze.com` (Datanorm-Team), `weinmann-schanz.de`,
-`hargassner.com`, `knv.at`, `gc-gruppe.at`.
+`hargassner.com`, `knv.at`, `gc-gruppe.at`. In der App je Lieferant unter „Absender im Postfach“ eintragen (Domain oder
+genaue Adresse). Hinweis-Mails lösen nur bei Lieferanten mit Abruf-Quelle etwas aus (heute Holter, IMPEX, Hargassner);
+die W&S-Hinweise werden mit dem Portal-Adapter wirksam.
 
 ## Live-Suche (zurückgestellt)
 

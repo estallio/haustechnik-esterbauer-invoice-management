@@ -17,6 +17,8 @@ export const SupplierUpdateInputSchema = SupplierInputSchema.partial().extend({
   source: SupplierSourceSchema.nullable().optional(),
   /** Fetch daily (needs a source). */
   autoFetch: z.boolean().optional(),
+  /** Sender addresses or domains for the Datanorm mailbox, comma-separated (e.g. `impex.at`). */
+  mailSenders: z.string().trim().max(500).optional(),
 })
 export type SupplierUpdateInput = z.input<typeof SupplierUpdateInputSchema>
 
@@ -57,7 +59,7 @@ export const SupplierFetchRunSchema = z
     id: IdSchema,
     supplierId: IdSchema,
     source: z.string(),
-    trigger: z.enum(['schedule', 'manual']),
+    trigger: z.enum(['schedule', 'manual', 'mail']),
     status: z.enum(['running', 'done', 'failed']),
     /** „nichts Neues“, „2 Dateien eingelesen“ or the reason it failed. */
     message: z.string(),
@@ -112,6 +114,8 @@ export const SupplierSchema = z
     /** Download adapter of the automatic fetch, `null` = by hand only. */
     source: z.string().nullable(),
     autoFetch: z.boolean(),
+    /** Sender addresses or domains of its mails (Datanorm mailbox). */
+    mailSenders: z.string(),
     /** Latest fetch (daily or by hand). */
     lastFetch: SupplierFetchRunSchema.nullable(),
     createdAt: IsoDateTimeSchema,
@@ -349,3 +353,65 @@ export const LoginTestResultSchema = z
   })
   .meta({ id: 'LoginTestResult' })
 export type LoginTestResult = z.infer<typeof LoginTestResultSchema>
+
+// ---------- Datanorm mailbox ----------
+
+export const MailboxSettingsSchema = z
+  .object({
+    host: z.string(),
+    port: z.int(),
+    secure: z.boolean(),
+    username: z.string(),
+    folder: z.string(),
+    enabled: z.boolean(),
+    hasPassword: z.boolean(),
+    lastCheckAt: IsoDateTimeSchema.nullable(),
+    lastCheckStatus: z.enum(['done', 'failed']).nullable(),
+    lastCheckMessage: z.string(),
+    updatedAt: IsoDateTimeSchema,
+  })
+  .meta({ id: 'MailboxSettings' })
+export type MailboxSettings = z.infer<typeof MailboxSettingsSchema>
+
+export const MailboxSettingsInputSchema = z
+  .object({
+    host: z.string().trim().min(1, 'Der Server fehlt.').max(200),
+    port: z.int().min(1).max(65535).optional(),
+    /** TLS from the start (993); `false` = STARTTLS (143). */
+    secure: z.boolean().optional(),
+    username: z.string().trim().min(1, 'Der Benutzername fehlt.').max(200),
+    /** Leave out to keep the stored password. */
+    password: z.string().min(1).max(500).optional(),
+    folder: z.string().trim().max(200).optional(),
+    /** Check regularly. */
+    enabled: z.boolean().optional(),
+  })
+  .meta({ id: 'MailboxSettingsInput' })
+export type MailboxSettingsInput = z.infer<typeof MailboxSettingsInputSchema>
+
+export const MailboxTestInputSchema = z
+  .object({
+    host: z.string().trim().max(200).optional(),
+    port: z.int().min(1).max(65535).optional(),
+    secure: z.boolean().optional(),
+    username: z.string().trim().max(200).optional(),
+    password: z.string().max(500).optional(),
+    folder: z.string().trim().max(200).optional(),
+  })
+  .meta({ id: 'MailboxTestInput' })
+
+export const MailboxMessageSchema = z
+  .object({
+    id: IdSchema,
+    sender: z.string(),
+    subject: z.string(),
+    receivedAt: IsoDateTimeSchema.nullable(),
+    supplierId: z.string().nullable(),
+    supplierName: z.string().nullable(),
+    action: z.enum(['imported', 'fetch', 'ignored', 'failed']),
+    note: z.string(),
+    files: z.array(z.object({ name: z.string(), importId: z.string().nullable(), status: z.string() })),
+    processedAt: IsoDateTimeSchema,
+  })
+  .meta({ id: 'MailboxMessage' })
+export type MailboxMessage = z.infer<typeof MailboxMessageSchema>

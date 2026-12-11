@@ -32,6 +32,9 @@ export type {
   SupplierFetchRun,
   SupplierSourceInfo,
   LoginTestResult,
+  MailboxMessage,
+  MailboxSettings,
+  MailboxSettingsInput,
 } from '@hte/api/catalog-schemas'
 export type { Check, Company, DocumentType, NumberRanges } from '@hte/shared'
 

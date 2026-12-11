@@ -29,6 +29,9 @@ import type {
   StoredDocument,
   Supplier,
   LoginTestResult,
+  MailboxMessage,
+  MailboxSettings,
+  MailboxSettingsInput,
   SupplierAccount,
   SupplierAccountInput,
   SupplierFetchRun,
@@ -386,6 +389,35 @@ export const useSuppliers = () =>
       query.state.data?.items.some((s) => s.lastFetch?.status === 'running' || s.lastImport?.status === 'running') ? 2000 : false,
   })
 
+/** The Datanorm mailbox without its password (admins only). */
+export const useMailbox = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['catalog', 'mailbox'] as const,
+    queryFn: ({ signal }) => api.get<MailboxSettings | null>('/api/datanorm-mailbox', undefined, signal),
+    enabled,
+  })
+
+export const useMailboxMessages = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['catalog', 'mailbox', 'messages'] as const,
+    queryFn: ({ signal }) => api.get<{ items: MailboxMessage[] }>('/api/datanorm-mailbox/messages', undefined, signal),
+    enabled,
+  })
+
+export function useMailboxMutations() {
+  const client = useQueryClient()
+  const refresh = () => void client.invalidateQueries({ queryKey: ['catalog'] })
+  return {
+    save: useMutation({ mutationFn: (input: MailboxSettingsInput) => api.put<MailboxSettings>('/api/datanorm-mailbox', input), onSuccess: refresh }),
+    remove: useMutation({ mutationFn: () => api.delete<{ deleted: boolean }>('/api/datanorm-mailbox'), onSuccess: refresh }),
+    /** Connects with the form's values (or the stored ones); saves nothing. */
+    test: useMutation({
+      mutationFn: (input: Partial<MailboxSettingsInput>) => api.post<LoginTestResult>('/api/datanorm-mailbox/test', input),
+    }),
+    check: useMutation({ mutationFn: () => api.post<MailboxSettings>('/api/datanorm-mailbox/check'), onSuccess: refresh }),
+  }
+}
+
 /** Download adapters for the automatic fetch. */
 export const useSupplierSources = () =>
   useQuery({
@@ -400,7 +432,8 @@ export function useSupplierFetchMutations(supplierId: string) {
   const refresh = () => void client.invalidateQueries({ queryKey: ['catalog'] })
   return {
     configure: useMutation({
-      mutationFn: (input: { source?: string | null; autoFetch?: boolean }) => api.patch<Supplier>(`/api/suppliers/${supplierId}`, input),
+      mutationFn: (input: { source?: string | null; autoFetch?: boolean; mailSenders?: string }) =>
+        api.patch<Supplier>(`/api/suppliers/${supplierId}`, input),
       onSuccess: refresh,
     }),
     fetchNow: useMutation({

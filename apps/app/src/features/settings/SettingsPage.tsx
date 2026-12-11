@@ -1,7 +1,7 @@
 // U-Einstellungen: company data, number ranges, import (old documents, Datanorm catalogs). Changes only for administrators.
 import { formatDocumentNumber, validateNumberPattern } from '@hte/shared'
 import type { Company, NumberRanges } from '@hte/shared'
-import { Building2, Hash, Search, Upload } from 'lucide-react'
+import { Building2, Hash, Search, Truck, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -13,6 +13,7 @@ import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
 import { Choice } from '@/components/ui/choice'
 import { ImportSection } from './ImportSection'
+import { SuppliersSection } from './SuppliersSection'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords: string }[] = [
   { id: 'company', label: 'Firma & Bank', icon: <Building2 className="size-4" />, keywords: 'firma bank iban bic uid adresse telefon' },
@@ -22,6 +23,12 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords:
     label: 'Import',
     icon: <Upload className="size-4" />,
     keywords: 'import altdaten alte app export datanorm katalog lieferant rabatt',
+  },
+  {
+    id: 'suppliers',
+    label: 'Lieferanten',
+    icon: <Truck className="size-4" />,
+    keywords: 'lieferant großhandel datanorm stand zugang login portal passwort rabatt nettopreis',
   },
 ]
 
@@ -70,12 +77,15 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             {section === 'company' && <CompanySection readOnly={!isAdmin} />}
             {section === 'numbers' && <NumberRangesSection readOnly={!isAdmin} />}
             {section === 'import' && <ImportSection readOnly={!isAdmin} />}
+            {section === 'suppliers' && <SuppliersSection readOnly={!isAdmin} />}
           </div>
         </div>
         <div className="say flex flex-none items-center gap-2.5 border-t border-line px-7 py-2.5">
           {section === 'import'
             ? 'Importierte Belege lassen sich nicht automatisch zurücknehmen – deshalb zuerst der Probelauf.'
-            : 'Änderungen gelten für neue Belege und Ausstellungen; ausgestellte PDFs bleiben unverändert.'}
+            : section === 'suppliers'
+              ? 'Zugangsdaten sehen und ändern nur Administratoren; Agents haben keinen Zugriff.'
+              : 'Änderungen gelten für neue Belege und Ausstellungen; ausgestellte PDFs bleiben unverändert.'}
         </div>
       </div>
     </div>

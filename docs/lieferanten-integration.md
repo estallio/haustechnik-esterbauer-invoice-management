@@ -133,10 +133,17 @@ Die Bezugswege je Lieferant stehen in [lieferanten.md](lieferanten.md). Daraus f
 
 Jede geladene Datei wird mit Prüfsumme gespeichert, damit dieselbe Datei nie doppelt importiert wird.
 
-**Zugangsdaten:** Tabelle `supplier_accounts` je Lieferant und Art (Portal, IMAP, OMD, IDS): Benutzer, Passwort,
-Zusatzfelder (z. B. Kunden-ID), verschlüsselt mit AES-256-GCM; der Schlüssel kommt aus der Server-Umgebung
-(`SUPPLIER_SECRET_KEY`). Die API nimmt Zugangsdaten nur entgegen und gibt sie nie zurück (nur „hinterlegt am …“).
-Eingabe in Einstellungen → Lieferanten, nur für Administratoren.
+**Zugangsdaten** (umgesetzt 11.12.2026): Tabelle `supplier_accounts`, ein Portal-Zugang je Lieferant (Login-Adresse,
+Benutzer, Passwort). Das Passwort ist mit AES-256-GCM verschlüsselt (`services/secrets.ts`); der Schlüssel kommt aus
+`SUPPLIER_SECRET_KEY` oder, wenn nicht gesetzt, per HKDF aus `BETTER_AUTH_SECRET`. Die API nimmt das Passwort nur
+entgegen und gibt es nie zurück; entschlüsselt wird es nur für die eigenen Abrufe des Servers
+(`supplierCredentials`). Eingabe in Einstellungen → Lieferanten, nur für Administratoren, nie für Agents. Das
+Datanorm-Postfach (IMAP) bekommt beim Bau seinen eigenen Eintrag mit derselben Verschlüsselung.
+
+**Datenstand je Lieferant** (umgesetzt 11.12.2026): Einstellungen → Lieferanten zeigt je Lieferant Artikelstamm,
+Änderungen, Rabattgruppen und Nettopreise mit „Stand“ (Datum aus der Datei) und „eingelesen“ (Zeitpunkt des Imports)
+bzw. „von Hand geändert“. Die Katalogseite zeigt den Stand des Artikelstamms. Mit dem automatischen Abruf kommen der
+letzte Abrufversuch und Fehler dazu.
 
 ### 5.4 Webshop-Adapter (Live-Preis, Produktsuche)
 

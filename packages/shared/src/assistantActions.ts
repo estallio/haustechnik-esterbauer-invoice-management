@@ -448,6 +448,10 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
   'settings.update': { label: 'Firmendaten, Nummernkreise, App-Einstellungen ändern', excluded: 'Administration bleibt beim Menschen (nur Admins, selten).' },
   'import.legacy': { label: 'Altdaten importieren', excluded: 'Einmalige Administration.' },
   'import.catalog': { label: 'Datanorm-Katalog und Rabattgruppen importieren', excluded: 'Braucht Dateien vom Rechner des Benutzers; Administration bleibt beim Menschen.' },
+  'supplier.account': {
+    label: 'Portal-Zugang eines Lieferanten speichern',
+    excluded: 'Zugangsdaten und Passwörter gibt nur ein Administrator ein; Agents sehen sie nie.',
+  },
 }
 
 /** All client tools (run in the browser): view tools, question, actions. */

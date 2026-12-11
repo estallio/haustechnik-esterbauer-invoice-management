@@ -43,6 +43,34 @@ export type CatalogImport = z.infer<typeof CatalogImportSchema>
 
 export const CatalogImportListSchema = z.object({ items: z.array(CatalogImportSchema) }).meta({ id: 'CatalogImportList' })
 
+/** One kind of data of a supplier: when it was imported, which state („Stand“) it has, how many rows. */
+export const DataMarkSchema = z
+  .object({
+    importId: IdSchema.nullable(),
+    fileName: z.string().nullable(),
+    /** When the data came into the app (end of the import, or the last manual change). */
+    importedAt: IsoDateTimeSchema,
+    /** State of the file („Stand“ / „Preise per“) from its header, if it has one. */
+    catalogDate: z.string().nullable(),
+    count: z.int(),
+  })
+  .meta({ id: 'SupplierDataMark' })
+
+export const SupplierDataStatusSchema = z
+  .object({
+    /** Last full article file (Artikelstamm). */
+    catalog: DataMarkSchema.nullable(),
+    /** Last change file with articles, if newer than the full file. */
+    changes: DataMarkSchema.nullable(),
+    /** Last discount groups (Rabattdatei or entered by hand). */
+    discounts: DataMarkSchema.nullable(),
+    /** Last personal net price list. */
+    netPrices: DataMarkSchema.nullable(),
+    netPriceCount: z.int(),
+  })
+  .meta({ id: 'SupplierDataStatus' })
+export type SupplierDataStatus = z.infer<typeof SupplierDataStatusSchema>
+
 export const SupplierSchema = z
   .object({
     id: IdSchema,
@@ -52,6 +80,10 @@ export const SupplierSchema = z
     articleCount: z.int(),
     discountGroupCount: z.int(),
     lastImport: CatalogImportSchema.nullable(),
+    /** What data the app has and from when (Artikelstamm, Änderungen, Rabatte, Nettopreise). */
+    dataStatus: SupplierDataStatusSchema,
+    /** A portal login is stored (Einstellungen → Lieferanten). */
+    hasAccount: z.boolean(),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   })
@@ -231,3 +263,32 @@ export const ArticlePositionSchema = z
   })
   .meta({ id: 'ArticlePosition' })
 export type ArticlePosition = z.infer<typeof ArticlePositionSchema>
+
+// ---------- Portal login (access data, admins only) ----------
+
+export const SupplierAccountSchema = z
+  .object({
+    supplierId: IdSchema,
+    loginUrl: z.string(),
+    username: z.string(),
+    /** Always true when an account exists – the password itself never leaves the server. */
+    hasPassword: z.boolean(),
+    updatedAt: IsoDateTimeSchema,
+  })
+  .meta({ id: 'SupplierAccount' })
+export type SupplierAccount = z.infer<typeof SupplierAccountSchema>
+
+export const SupplierAccountInputSchema = z
+  .object({
+    loginUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((v) => v === '' || /^https?:\/\//i.test(v), 'Die Adresse muss mit http:// oder https:// beginnen.')
+      .optional(),
+    username: z.string().trim().min(1, 'Der Benutzername fehlt.').max(200),
+    /** Leave out to keep the stored password. */
+    password: z.string().min(1, 'Das Passwort fehlt.').max(500).optional(),
+  })
+  .meta({ id: 'SupplierAccountInput' })
+export type SupplierAccountInput = z.infer<typeof SupplierAccountInputSchema>

@@ -325,6 +325,24 @@ describe('Kataloge', () => {
     })
   })
 
+  it('zeigt je Lieferant den Datenstand (Artikelstamm, Änderungen, Rabatte, Nettopreise)', async () => {
+    const status = (await getSupplier(t.ctx, impex)).dataStatus
+    expect(status.catalog).toMatchObject({ count: expect.any(Number), catalogDate: expect.any(String), importId: expect.any(String) })
+    expect(status.discounts).toMatchObject({ fileName: expect.stringMatching(/\.rab$/i), importId: expect.any(String) })
+    expect(status.netPrices).toMatchObject({ fileName: 'Datpreis.001', count: 2 })
+    expect(status.netPriceCount).toBe(2)
+    const empty = await createSupplier(t.ctx, { name: 'Ohne Daten' })
+    expect(empty.dataStatus).toEqual({ catalog: null, changes: null, discounts: null, netPrices: null, netPriceCount: 0 })
+
+    // Rabattgruppen später von Hand geändert: das ist dann der Stand
+    await setDiscountGroups({ ...t.ctx, now: () => new Date('2026-12-05T08:00:00Z') }, impex, { text: 'R10;25' })
+    expect((await getSupplier(t.ctx, impex)).dataStatus.discounts).toMatchObject({
+      importId: null,
+      fileName: null,
+      importedAt: '2026-12-05T08:00:00.000Z',
+    })
+  })
+
   it('protokolliert fehlerhafte Dateien', async () => {
     const failed = await startCatalogImport(t.ctx, { supplierId: holter, fileName: 'leer.txt', data: cp850('nichts\n') }, { wait: true })
     expect(failed.status).toBe('failed')

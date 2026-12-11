@@ -107,14 +107,21 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
         {suppliers.data && suppliers.data.items.length === 0 && <div className="say px-2.5">Noch keine Kataloge importiert.</div>}
         <div className="flex-1" />
         {(suppliers.data?.items ?? [])
-          .filter((s) => s.lastImport)
-          .slice(0, 3)
-          .map((s) => (
-            <div key={s.id} className="say px-2.5">
-              {s.name}: Stand {s.lastImport?.catalogDate ? formatDate(s.lastImport.catalogDate) : '—'}
-              {s.lastImport?.status === 'running' ? ' · Import läuft' : ''}
-            </div>
-          ))}
+          .filter((s) => s.dataStatus.catalog || s.lastImport?.status === 'running')
+          .slice(0, 4)
+          .map((s) => {
+            const latest = s.dataStatus.changes ?? s.dataStatus.catalog
+            return (
+              <div
+                key={s.id}
+                className="say px-2.5"
+                title={latest ? `eingelesen ${formatDate(latest.importedAt.slice(0, 10))}` : undefined}
+              >
+                {s.name}: Stand {latest?.catalogDate ? formatDate(latest.catalogDate) : '—'}
+                {s.lastImport?.status === 'running' ? ' · Import läuft' : ''}
+              </div>
+            )
+          })}
       </nav>
       <div ref={scrollRef} className={`${PAGE_SCROLL_CLASS} min-w-0`}>
         <div className="ph">

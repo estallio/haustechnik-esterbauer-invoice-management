@@ -29,11 +29,14 @@ import {
   DiscountGroupListSchema,
   DiscountGroupsInputSchema,
   PriceComparisonSchema,
+  SupplierAccountInputSchema,
+  SupplierAccountSchema,
   SupplierInputSchema,
   SupplierListSchema,
   SupplierSchema,
   SupplierUpdateInputSchema,
 } from '../services/catalogSchemas.ts'
+import { deleteSupplierAccount, getSupplierAccount, setSupplierAccount } from '../services/supplierAccounts.ts'
 import type { AppEnv } from '../types.ts'
 import { IdParamSchema, errorResponses, jsonBody, jsonContent, security, serviceContext } from './common.ts'
 
@@ -205,7 +208,45 @@ const positionRoute = createRoute({
   responses: { 200: jsonContent(ArticlePositionSchema, 'Position'), ...errorResponses(404, 422) },
 })
 
+const getAccountRoute = createRoute({
+  method: 'get',
+  path: '/api/suppliers/{id}/account',
+  tags,
+  security,
+  middleware,
+  summary: 'Portal-Zugang des Lieferanten (ohne Passwort; nur Administratoren, nicht Agents)',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(SupplierAccountSchema.nullable(), 'Zugang oder null'), ...errorResponses(404) },
+})
+
+const setAccountRoute = createRoute({
+  method: 'put',
+  path: '/api/suppliers/{id}/account',
+  tags,
+  security,
+  middleware,
+  summary: 'Portal-Zugang speichern (Passwort wird verschlüsselt; ohne `password` bleibt das bisherige)',
+  request: { params: IdParamSchema, body: jsonBody(SupplierAccountInputSchema) },
+  responses: { 200: jsonContent(SupplierAccountSchema, 'Gespeichert'), ...errorResponses(404, 409, 422) },
+})
+
+const deleteAccountRoute = createRoute({
+  method: 'delete',
+  path: '/api/suppliers/{id}/account',
+  tags,
+  security,
+  middleware,
+  summary: 'Portal-Zugang löschen',
+  request: { params: IdParamSchema },
+  responses: { 200: jsonContent(z.object({ deleted: z.boolean() }), 'Gelöscht'), ...errorResponses(404) },
+})
+
 export function registerCatalog(app: OpenAPIHono<AppEnv>) {
+  app.openapi(getAccountRoute, async (c) => c.json(await getSupplierAccount(serviceContext(c), c.req.valid('param').id), 200))
+  app.openapi(setAccountRoute, async (c) =>
+    c.json(await setSupplierAccount(serviceContext(c), c.req.valid('param').id, c.req.valid('json')), 200),
+  )
+  app.openapi(deleteAccountRoute, async (c) => c.json(await deleteSupplierAccount(serviceContext(c), c.req.valid('param').id), 200))
   app.openapi(listSuppliersRoute, async (c) => c.json(await listSuppliers(serviceContext(c)), 200))
   app.openapi(createSupplierRoute, async (c) => c.json(await createSupplier(serviceContext(c), c.req.valid('json')), 201))
   app.openapi(getSupplierRoute, async (c) => c.json(await getSupplier(serviceContext(c), c.req.valid('param').id), 200))

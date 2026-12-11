@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { randomBytes } from 'node:crypto'
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
@@ -8,6 +9,7 @@ import type { Db } from '../src/db/client.ts'
 import { migrationsFolder } from '../src/db/migrate.ts'
 import { schema } from '../src/db/client.ts'
 import type { FilesConfig, PdfServiceConfig, ServiceContext } from '../src/services/context.ts'
+import { createSecretBox } from '../src/services/secrets.ts'
 import { RenderLimiter } from '../src/services/limiter.ts'
 import { MemoryFileStorage } from '../src/services/storage.ts'
 import { createUserAccount } from '../src/users.ts'
@@ -47,9 +49,18 @@ export async function createTestApp(
   }
   const storage = new MemoryFileStorage()
   const files: FilesConfig = { storage, ...overrides.files }
-  const app = createApp({ db, auth, webOrigins: [TEST_ORIGIN], pdf, files, ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}) })
+  const secrets = createSecretBox(randomBytes(32))
+  const app = createApp({
+    db,
+    auth,
+    webOrigins: [TEST_ORIGIN],
+    pdf,
+    files,
+    secrets,
+    ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}),
+  })
   /** Service context without user (services can be called directly in tests), with the (fake) PDF service and storage. */
-  const ctx: ServiceContext = { db, userId: null, pdf, files }
+  const ctx: ServiceContext = { db, userId: null, pdf, files, secrets }
   return { app, db, auth, ctx, storage, close: () => client.close() }
 }
 

@@ -18,6 +18,7 @@ import { registerMcp } from './routes/mcp.ts'
 import { registerMe } from './routes/me.ts'
 import { registerSettings } from './routes/settings.ts'
 import type { FilesConfig, PdfServiceConfig } from './services/context.ts'
+import type { SecretBox } from './services/secrets.ts'
 import { ServiceError, httpStatusOf } from './services/errors.ts'
 import { DEFAULT_AGENT_FILE_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, base64RequestBytes } from './services/files.ts'
 import type { AppEnv } from './types.ts'
@@ -31,6 +32,8 @@ export type AppDeps = {
   pdf?: PdfServiceConfig
   /** File storage and limits (uploads, issued PDFs). */
   files?: FilesConfig
+  /** Encryption of stored access data (supplier portals, Datanorm mailbox); without it they cannot be saved. */
+  secrets?: SecretBox
   /**
    * Request body limits in bytes (default: 1 MB, legacy import 50 MB, catalog upload 200 MB, saving an assistant chat
    * 8 MB; uploads and MCP: derived from the file limits).
@@ -63,7 +66,7 @@ function httpErrorCode(err: HTTPException): string {
 /** Room for multipart/JSON framing around a file. */
 const ENVELOPE_BYTES = 256 * 1024
 
-export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }: AppDeps) {
+export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimits = {} }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     // Uniform JSON body for request validation failures.
     defaultHook: (result, c) => {
@@ -87,6 +90,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, bodyLimits = {} }:
     c.set('auth', auth)
     c.set('pdf', pdf)
     c.set('files', files)
+    c.set('secrets', secrets)
     await next()
   })
 

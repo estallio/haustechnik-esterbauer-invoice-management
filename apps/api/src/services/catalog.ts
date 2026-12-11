@@ -35,6 +35,7 @@ import {
   catalogImports,
   catalogNetPrices,
   catalogTexts,
+  supplierAccounts,
   supplierDiscountGroups,
   suppliers,
 } from '../db/schema/index.ts'
@@ -61,6 +62,7 @@ import type {
   DiscountGroupsInput,
   PriceComparison,
   Supplier,
+  SupplierDataStatus,
   SupplierInput,
   SupplierUpdateInput,
 } from './catalogSchemas.ts'
@@ -97,13 +99,26 @@ async function supplierRow(db: Tx, id: string) {
 }
 
 async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<Supplier> {
-  const [[articles], [groups], [lastImport]] = await Promise.all([
+  const [[articles], [groups], [netPrices], [account], imports] = await Promise.all([
     db
       .select({ n: count() })
       .from(catalogArticles)
       .where(and(eq(catalogArticles.supplierId, row.id), isNull(catalogArticles.deletedAt))),
-    db.select({ n: count() }).from(supplierDiscountGroups).where(eq(supplierDiscountGroups.supplierId, row.id)),
-    db.select().from(catalogImports).where(eq(catalogImports.supplierId, row.id)).orderBy(desc(catalogImports.startedAt)).limit(1),
+    db
+      .select({
+        n: count(),
+        updatedAt: sql<Date | null>`max(${supplierDiscountGroups.updatedAt})`.mapWith(supplierDiscountGroups.updatedAt),
+      })
+      .from(supplierDiscountGroups)
+      .where(eq(supplierDiscountGroups.supplierId, row.id)),
+    db.select({ n: count() }).from(catalogNetPrices).where(eq(catalogNetPrices.supplierId, row.id)),
+    db.select({ id: supplierAccounts.supplierId }).from(supplierAccounts).where(eq(supplierAccounts.supplierId, row.id)),
+    db
+      .select()
+      .from(catalogImports)
+      .where(eq(catalogImports.supplierId, row.id))
+      .orderBy(desc(catalogImports.startedAt))
+      .limit(STATUS_IMPORTS),
   ])
   return {
     id: row.id,
@@ -111,9 +126,53 @@ async function toSupplier(db: Tx, row: typeof suppliers.$inferSelect): Promise<S
     notes: row.notes,
     articleCount: articles?.n ?? 0,
     discountGroupCount: groups?.n ?? 0,
-    lastImport: lastImport ? toImport(lastImport) : null,
+    lastImport: imports[0] ? toImport(imports[0]) : null,
+    dataStatus: dataStatus(imports, { count: groups?.n ?? 0, updatedAt: groups?.updatedAt ?? null }, netPrices?.n ?? 0),
+    hasAccount: account !== undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  }
+}
+
+/** Imports looked at for the data status (newest first) – enough for years of monthly files. */
+const STATUS_IMPORTS = 200
+
+/**
+ * What data a supplier has and from when: the newest successful import per kind (Artikelstamm, Änderungen,
+ * Rabatte, Nettopreise). Discount groups edited by hand after the last discount file count as their own state.
+ */
+function dataStatus(
+  imports: ImportRow[],
+  discountGroups: { count: number; updatedAt: Date | null },
+  netPriceCount: number,
+): SupplierDataStatus {
+  const done = imports.filter((i) => i.status === 'done' && i.stats && i.finishedAt)
+  const mark = (row: ImportRow | undefined, count: (s: CatalogImportStats) => number | undefined) =>
+    row
+      ? {
+          importId: row.id,
+          fileName: row.fileName,
+          importedAt: row.finishedAt!.toISOString(),
+          catalogDate: row.catalogDate,
+          count: count(row.stats!) ?? 0,
+        }
+      : null
+  const catalogRow = done.find((i) => i.mode === 'full' && i.stats!.articles > 0)
+  const changesRow = done.find((i) => i.mode === 'changes' && i.stats!.articles + i.stats!.deleted > 0)
+  const discountRow = done.find((i) => (i.stats!.discountGroups ?? 0) > 0)
+  const netPriceRow = done.find((i) => (i.stats!.netPrices ?? 0) > 0)
+  let discounts: SupplierDataStatus['discounts'] = mark(discountRow, (s) => s.discountGroups)
+  const editedAt = discountGroups.updatedAt
+  if (discountGroups.count > 0 && editedAt && (!discountRow || editedAt > discountRow.finishedAt!)) {
+    discounts = { importId: null, fileName: null, importedAt: editedAt.toISOString(), catalogDate: null, count: discountGroups.count }
+  }
+  return {
+    catalog: mark(catalogRow, (s) => s.articles),
+    changes:
+      changesRow && (!catalogRow || changesRow.startedAt > catalogRow.startedAt) ? mark(changesRow, (s) => s.articles + s.deleted) : null,
+    discounts: discountGroups.count > 0 ? discounts : null,
+    netPrices: netPriceCount > 0 ? mark(netPriceRow, (s) => s.netPrices) : null,
+    netPriceCount,
   }
 }
 

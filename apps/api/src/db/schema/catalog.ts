@@ -151,6 +151,22 @@ export const catalogNetPrices = pgTable(
   (t) => [primaryKey({ columns: [t.supplierId, t.articleNo] })],
 )
 
+/**
+ * Login of the installer at a supplier's portal (download of Datanorm files, later live search). The password is stored
+ * encrypted (`services/secrets.ts`, AES-256-GCM) and never returned by the API.
+ */
+export const supplierAccounts = pgTable('supplier_accounts', {
+  supplierId: text('supplier_id')
+    .primaryKey()
+    .references(() => suppliers.id, { onDelete: 'cascade' }),
+  /** Portal address where the login happens. */
+  loginUrl: text('login_url').notNull().default(''),
+  username: text('username').notNull(),
+  passwordEncrypted: text('password_encrypted').notNull(),
+  updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+  ...timestamps,
+})
+
 /** Import log: one row per imported file. */
 export const catalogImports = pgTable(
   'catalog_imports',

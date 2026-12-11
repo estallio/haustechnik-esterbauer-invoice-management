@@ -85,6 +85,13 @@
       "when": 1797003899875,
       "tag": "0011_catalog_net_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797004505125,
+      "tag": "0012_supplier_accounts",
+      "breakpoints": true
     }
   ]
 }

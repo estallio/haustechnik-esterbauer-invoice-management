@@ -68,6 +68,7 @@ export const security: Record<string, string[]>[] = [{ cookieAuth: [] }, { apiKe
 export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } = {}): ServiceContext {
   const pdf = c.get('pdf')
   const files = c.get('files')
+  const secrets = c.get('secrets')
   const actor = c.get('actor')
   return {
     db: c.get('db'),
@@ -75,6 +76,7 @@ export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } 
     actor: options.agent ? { ...actor, kind: 'agent' } : actor,
     ...(pdf ? { pdf } : {}),
     ...(files ? { files } : {}),
+    ...(secrets ? { secrets } : {}),
   }
 }
 

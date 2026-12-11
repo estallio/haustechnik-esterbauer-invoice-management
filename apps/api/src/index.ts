@@ -4,6 +4,7 @@ import { createAuth } from './auth.ts'
 import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
 import { RenderLimiter } from './services/limiter.ts'
+import { createSecretBox, secretKeyFrom } from './services/secrets.ts'
 import { LocalFileStorage } from './services/storage.ts'
 
 const env = loadEnv()
@@ -26,6 +27,7 @@ const app = createApp({
     maxBytes: Math.round(env.FILE_MAX_MB * 1024 * 1024),
     agentMaxBytes: Math.round(env.AGENT_FILE_MAX_MB * 1024 * 1024),
   },
+  secrets: createSecretBox(secretKeyFrom(env)),
   bodyLimits: { catalog: Math.round(env.CATALOG_MAX_MB * 1024 * 1024) },
 })
 

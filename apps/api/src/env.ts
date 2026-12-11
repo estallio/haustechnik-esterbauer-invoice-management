@@ -58,6 +58,15 @@ const envSchema = z
     AGENT_FILE_MAX_MB: z.coerce.number().min(1).max(50).default(5),
     /** Largest catalog upload (Datanorm ZIP or file) in MB. */
     CATALOG_MAX_MB: z.coerce.number().min(1).max(2000).default(200),
+    /**
+     * Key for stored supplier/mailbox access data (32 bytes, Base64: `openssl rand -base64 32`). Optional: without it
+     * the key is derived from BETTER_AUTH_SECRET. Changing it makes stored access data unreadable (enter them again).
+     */
+    SUPPLIER_SECRET_KEY: z
+      .string()
+      .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, Base64 (openssl rand -base64 32)')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
   })
   .superRefine((env, ctx) => {
     const hasUrl = env.DATABASE_URL !== undefined

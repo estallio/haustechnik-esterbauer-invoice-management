@@ -28,6 +28,8 @@ import type {
   SiteInput,
   StoredDocument,
   Supplier,
+  SupplierAccount,
+  SupplierAccountInput,
   CatalogImport,
   DiscountGroup,
   LegacyImportReport,
@@ -415,6 +417,32 @@ export const useDiscountGroups = (supplierId: string | null) =>
     queryFn: ({ signal }) => api.get<{ items: DiscountGroup[] }>(`/api/suppliers/${supplierId}/discount-groups`, undefined, signal),
     enabled: Boolean(supplierId),
   })
+
+/** Portal login of a supplier without the password (admins only). */
+export const useSupplierAccount = (supplierId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['catalog', 'account', supplierId] as const,
+    queryFn: ({ signal }) => api.get<SupplierAccount | null>(`/api/suppliers/${supplierId}/account`, undefined, signal),
+    enabled,
+  })
+
+export function useSupplierAccountMutations(supplierId: string) {
+  const client = useQueryClient()
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ['catalog', 'account', supplierId] })
+    void client.invalidateQueries({ queryKey: qk.catalog.suppliers })
+  }
+  return {
+    save: useMutation({
+      mutationFn: (input: SupplierAccountInput) => api.put<SupplierAccount>(`/api/suppliers/${supplierId}/account`, input),
+      onSuccess: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: () => api.delete<{ deleted: boolean }>(`/api/suppliers/${supplierId}/account`),
+      onSuccess: refresh,
+    }),
+  }
+}
 
 export function useImportMutations() {
   const client = useQueryClient()

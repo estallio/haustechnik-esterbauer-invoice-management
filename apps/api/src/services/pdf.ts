@@ -46,13 +46,14 @@ async function upstreamMessage(response: Response): Promise<string> {
 
 /**
  * PDF preview of the current state of any document (drafts without number print no number). Not blocked by checks,
- * changes nothing and is never an issue – use `issueDocument` for that. Errors: `not_found`, `company_not_configured`,
+ * changes nothing and is never an issue – use `issueDocument` for that. As long as the document was never issued, the
+ * PDF is marked “Entwurf”. Errors: `not_found`, `company_not_configured`,
  * `pdf_service_error`, `busy`.
  */
 export async function renderPreviewPdf(ctx: ServiceContext, id: string): Promise<RenderedPdf> {
   const stored = await getDocument(ctx, id)
   const company = await requireCompanySettings(ctx)
-  const pdf = await renderPdf(ctx, stored, company)
+  const pdf = await renderPdf(ctx, stored, company, { preview: stored.issuedAt === null })
   return { ...pdf, filename: pdfFilename(stored.type, stored.number, { preview: true }) }
 }
 
@@ -74,13 +75,26 @@ export async function getIssuedPdf(ctx: ServiceContext, id: string): Promise<Ren
 }
 
 /** Calls the PDF service for a document, bounded by the render limiter. Errors: `pdf_service_error`, `busy`. */
-export async function renderPdf(ctx: ServiceContext, stored: StoredDocument, company: Company): Promise<RenderedPdf> {
-  return limiterOf(ctx).run(() => callPdfService(ctx, stored, company))
+export async function renderPdf(
+  ctx: ServiceContext,
+  stored: StoredDocument,
+  company: Company,
+  options: { preview?: boolean } = {},
+): Promise<RenderedPdf> {
+  return limiterOf(ctx).run(() => callPdfService(ctx, stored, company, options))
 }
 
-/** One call of the PDF service with timeout (no limiter – the caller holds a slot). Errors: `pdf_service_error`. */
-export async function callPdfService(ctx: ServiceContext, stored: StoredDocument, company: Company): Promise<RenderedPdf> {
-  const input = toTypstData(toDomainDocument(stored), company)
+/**
+ * One call of the PDF service with timeout (no limiter – the caller holds a slot). `options.preview` prints “Entwurf”
+ * (issuing never sets it). Errors: `pdf_service_error`.
+ */
+export async function callPdfService(
+  ctx: ServiceContext,
+  stored: StoredDocument,
+  company: Company,
+  options: { preview?: boolean } = {},
+): Promise<RenderedPdf> {
+  const input = toTypstData(toDomainDocument(stored), company, options)
   if (!ctx.pdf?.url) {
     throw new ServiceError('pdf_service_error', 'Der PDF-Dienst ist nicht konfiguriert (PDF_SERVICE_URL).')
   }

@@ -302,9 +302,23 @@ describe('PDF', () => {
     expect(new TextDecoder().decode((await res.arrayBuffer()).slice(0, 5))).toBe('%PDF-')
     const last = calls.at(-1)!
     expect(last.url).toBe('http://pdf.test/render')
-    expect(last.body).toEqual(JSON.parse(JSON.stringify(toTypstData(toDomainDocument(document), company))))
+    expect(last.body).toEqual(JSON.parse(JSON.stringify(toTypstData(toDomainDocument(document), company, { preview: true }))))
     expect((last.body as { data: { subject?: string } }).data.subject).toBe('Heizungstausch')
     expect(JSON.stringify(last.body)).not.toContain('intern')
+  })
+
+  it('marks only previews of never issued documents as draft, never the issued PDF', async () => {
+    const lastData = () => (calls.at(-1)!.body as { data: Record<string, unknown> }).data
+    const { document } = await createDocument(t.ctx, sampleOfferInput())
+    await call('GET', `/api/documents/${document.id}/preview.pdf`)
+    expect(lastData().preview).toBe(true)
+    const before = calls.length
+    expect((await call('POST', `/api/documents/${document.id}/issue`, {})).status).toBe(200)
+    expect(calls).toHaveLength(before + 1)
+    expect(lastData()).not.toHaveProperty('preview')
+    await call('GET', `/api/documents/${document.id}/preview.pdf`)
+    expect(calls).toHaveLength(before + 2)
+    expect(lastData()).not.toHaveProperty('preview')
   })
 
   it('maps PDF service errors to 502', async () => {

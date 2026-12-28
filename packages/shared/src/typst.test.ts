@@ -86,3 +86,42 @@ describe('toTypstData – Übergang der Steuerschuld', () => {
     expect('reverseCharge' in toTypstData(documentFromSample(sampleNoGroups), company).data).toBe(false)
   })
 })
+
+describe('toTypstData – preview, letters, ungrouped positions', () => {
+  const line = (id: string, unitPriceCents: number) => ({
+    id,
+    title: id,
+    text: '',
+    unit: 'PIECES' as const,
+    quantity: 1,
+    unitPriceCents,
+    discountPercent: 0,
+  })
+  const position = (id: string, unitPriceCents: number, alternatives: ReturnType<typeof line>[] = []) => ({
+    ...line(id, unitPriceCents),
+    type: 'POSITION' as const,
+    alternatives,
+  })
+  const group = { id: 'g', type: 'GROUP' as const, title: 'Heizung' }
+  const base = createEmptyDocument('OFFER', { id: 'd', now: '2027-03-12T08:00:00.000Z' })
+
+  it('sets the preview flag only on request', () => {
+    expect(toTypstData(base, company, { preview: true }).data.preview).toBe(true)
+    expect(toTypstData(base, company, { preview: false }).data).not.toHaveProperty('preview')
+    expect(toTypstData(base, company).data).not.toHaveProperty('preview')
+  })
+
+  it('passes the letters of the alternatives, beyond Z as AA, AB', () => {
+    const alternatives = Array.from({ length: 28 }, (_, i) => line(`a${i}`, 100))
+    const [first] = toTypstData({ ...base, items: [position('p', 100, alternatives)] }, company).data.positions
+    const letters = first?.type === 'POSITION' ? first.alternatives.map((a) => a.letter) : []
+    expect([letters[0], letters[25], letters[26], letters[27]]).toEqual(['A', 'Z', 'AA', 'AB'])
+  })
+
+  it('passes the sum of the positions before the first group, only if there are any', () => {
+    const totals = (items: (typeof group | ReturnType<typeof position>)[]) => toTypstData({ ...base, items }, company).data.totals
+    expect(totals([position('a', 100), position('b', 250), group, position('c', 1000)]).ungroupedCents).toBe(350)
+    expect(totals([group, position('c', 1000)])).not.toHaveProperty('ungroupedCents')
+    expect(totals([position('a', 100)])).not.toHaveProperty('ungroupedCents')
+  })
+})

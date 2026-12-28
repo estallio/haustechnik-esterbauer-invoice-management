@@ -99,7 +99,8 @@
           "listTotalCents": 1125000,
           "discountCents": 0,
           "lineTotalCents": 1125000,
-          "differenceCents": 239400
+          "differenceCents": 239400,
+          "letter": "A"
         },
         {
           "id": "p21b",
@@ -112,7 +113,8 @@
           "listTotalCents": 2490000,
           "discountCents": 0,
           "lineTotalCents": 2490000,
-          "differenceCents": 1604400
+          "differenceCents": 1604400,
+          "letter": "B"
         }
       ]
     },
@@ -208,7 +210,8 @@
           "listTotalCents": 412000,
           "discountCents": 0,
           "lineTotalCents": 412000,
-          "differenceCents": 114000
+          "differenceCents": 114000,
+          "letter": "A"
         }
       ]
     },
@@ -305,7 +308,8 @@
           "listTotalCents": 189000,
           "discountCents": 0,
           "lineTotalCents": 189000,
-          "differenceCents": 65000
+          "differenceCents": 65000,
+          "letter": "A"
         }
       ]
     },

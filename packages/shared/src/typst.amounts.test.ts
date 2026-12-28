@@ -108,7 +108,8 @@ describe('toTypstData: Beträge = calculateDocumentTotals', () => {
       const totals = calculateDocumentTotals(doc)
 
       expect(TypstInputSchema.safeParse(input).success, `seed ${seed}`).toBe(true)
-      expect(data.totals, `seed ${seed}`).toEqual({
+      const { ungroupedCents, ...documentTotals } = data.totals
+      expect(documentTotals, `seed ${seed}`).toEqual({
         positionsSumCents: totals.positionsSumCents,
         documentDiscountCents: totals.documentDiscountCents,
         netCents: totals.netCents,
@@ -121,6 +122,13 @@ describe('toTypstData: Beträge = calculateDocumentTotals', () => {
       expect(positions).toHaveLength(totals.positions.length)
       expect(groups.map((g) => [g.id, g.pos, g.subtotalCents])).toEqual(totals.groups.map((g) => [g.id, g.pos, g.subtotalCents]))
       groupsChecked += groups.length
+      // the rows of the printed summary add up to the sum of all positions
+      if (groups.length > 0) {
+        const groupSum = totals.groups.reduce((sum, group) => sum + group.subtotalCents, 0)
+        expect(groupSum + (ungroupedCents ?? 0), `seed ${seed}`).toBe(totals.positionsSumCents)
+      } else {
+        expect(ungroupedCents).toBeUndefined()
+      }
 
       positions.forEach((position, index) => {
         const expected = totals.positions[index]!

@@ -60,6 +60,8 @@ export const TypstAlternativeSchema = TypstLineSchema.extend({
    * (`__fixtures__/sample.ts`). Fehlt er, bricht das Template mit einem Fehler ab (statt falsch zu drucken).
    */
   differenceCents: Cents.optional(),
+  /** „A“ … „Z“, „AA“ … aus `alternativeLetter`; optional aus demselben Grund wie `differenceCents`. */
+  letter: z.string().optional(),
 })
 export type TypstAlternative = z.infer<typeof TypstAlternativeSchema>
 
@@ -84,6 +86,8 @@ export type TypstPosition = z.infer<typeof TypstPositionSchema>
 
 /** Belegdaten für das Template (`--input data=…`). */
 export const TypstDocumentDataSchema = z.object({
+  /** Draft preview: the template prints “Entwurf”. Absent for issued PDFs. */
+  preview: z.literal(true).optional(),
   type: DocumentTypeSchema,
   /** Belegnummer; leer bei Entwürfen ohne Nummer. */
   documentId: z.string(),
@@ -114,6 +118,8 @@ export const TypstDocumentDataSchema = z.object({
   totals: z.object({
     /** Summe aller Positionen (nach Positionsrabatten). */
     positionsSumCents: Cents,
+    /** Positions before the first group; only present if there are groups and such positions (row in the summary). */
+    ungroupedCents: Cents.optional(),
     /** Belegrabatt (positiver Betrag, wird abgezogen). */
     documentDiscountCents: Cents,
     netCents: Cents,
@@ -163,7 +169,7 @@ function toTypstLine(line: Alternative, amounts: LineAmounts): TypstLine {
 
 function toTypstAlternative(line: Alternative, amounts: AlternativeTotals | undefined): TypstAlternative {
   if (!amounts) throw new Error(`Keine Beträge für Alternative ${line.id}`)
-  return { ...toTypstLine(line, amounts), differenceCents: amounts.differenceCents }
+  return { ...toTypstLine(line, amounts), differenceCents: amounts.differenceCents, letter: amounts.letter }
 }
 
 /**
@@ -173,15 +179,19 @@ function toTypstAlternative(line: Alternative, amounts: AlternativeTotals | unde
  *
  * Alle Beträge (Zeilen, Alternativen-Differenzen, Gruppensummen, Belegsummen) stammen aus
  * `calculateDocumentTotals` und werden als ganzzahlige Cent übergeben – das Template rechnet nicht selbst.
+ *
+ * `options.preview` marks the PDF as a draft (“Entwurf”); never set it for a PDF that gets issued.
  */
-export function toTypstData(document: Document, company: Company): TypstInput {
+export function toTypstData(document: Document, company: Company, options: { preview?: boolean } = {}): TypstInput {
   const numbers = derivePositionNumbers(document.items)
   const totals = calculateDocumentTotals(document)
   const { customer } = document
+  const ungrouped = totals.groups.length > 0 ? totals.positions.filter((position) => position.groupId === null) : []
   // Zuordnung über die Reihenfolge, nicht über die ID (Altdaten können doppelte IDs enthalten).
   let positionIndex = 0
   let groupIndex = 0
   const data: TypstDocumentData = {
+    ...(options.preview ? { preview: true as const } : {}),
     type: document.type,
     documentId: document.number ?? '',
     date: formatDate(document.date),
@@ -219,6 +229,7 @@ export function toTypstData(document: Document, company: Company): TypstInput {
     }),
     totals: {
       positionsSumCents: totals.positionsSumCents,
+      ...(ungrouped.length > 0 ? { ungroupedCents: ungrouped.reduce((sum, position) => sum + position.lineTotalCents, 0) } : {}),
       documentDiscountCents: totals.documentDiscountCents,
       netCents: totals.netCents,
       vatCents: totals.vatCents,

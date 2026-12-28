@@ -1,0 +1,102 @@
+# One public origin for everything: the web app, /api, /mcp and /agent. SITE_ADDRESS and SITE_WS come from
+# PUBLIC_ORIGIN (entrypoint.sh). With https:// Caddy fetches and renews the certificate itself.
+{
+	admin off
+	persist_config off
+}
+
+(upstream) {
+	# Node closes idle connections after 5 s; reuse them for a shorter time, otherwise a request now and then hits a
+	# connection that is just being closed (502).
+	transport http {
+		keepalive 4s
+	}
+}
+
+# Container healthcheck, not reachable from outside.
+http://:2020 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+{$SITE_ADDRESS} {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		# Microphone: voice input of the assistant.
+		Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+		-Server
+		defer
+	}
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+
+	# Separate `handle` blocks on purpose: a `try_files` at the top level would rewrite /api/* to /index.html before the
+	# proxy sees it (POST sign-in → 405).
+
+	# No body limit here: the API enforces its own per route (CATALOG_MAX_MB, FILE_MAX_MB, …) with a readable message.
+	handle /api/* {
+		encode zstd gzip
+		reverse_proxy api:3000 {
+			import upstream
+		}
+	}
+
+	# The desktop app checks this before it stores the server address; also useful for monitoring (503 = database down).
+	handle /health {
+		reverse_proxy api:3000 {
+			import upstream
+		}
+	}
+
+	handle /mcp {
+		reverse_proxy api:3000 {
+			import upstream
+		}
+	}
+
+	# Chat replies are `text/event-stream`: Caddy passes those on immediately. Do not set `flush_interval -1`: it would
+	# keep the model running after the browser has closed the connection. No compression, for the same reason (buffering).
+	# WebSocket upgrades (/agent/transcribe/realtime) need no extra setting; there is no response timeout.
+	handle /agent/* {
+		reverse_proxy agent:3302 {
+			import upstream
+		}
+	}
+
+	# Hashed file names: cache forever. No fallback to index.html – a missing file must stay a 404.
+	handle /assets/* {
+		root * /srv
+		encode zstd gzip
+		header {
+			match status 2xx 304
+			Cache-Control "public, max-age=31536000, immutable"
+		}
+		file_server
+	}
+
+	# The app: every other path is a route of the single-page app.
+	handle {
+		root * /srv
+		encode zstd gzip
+		header {
+			Cache-Control no-store
+			# blob: scripts = the microphone's AudioWorklet; blob: frames = PDF preview; inline styles = UI libraries;
+			# api.openai.com = conversation mode (the audio itself goes over WebRTC, which CSP does not restrict).
+			Content-Security-Policy "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' {$SITE_WS} https://api.openai.com https://*.api.openai.com; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		}
+		try_files {path} /index.html
+		file_server
+	}
+
+	# Assistant not running (profile `assistant` off): a readable answer. Everything else keeps the plain status – the app
+	# recognises an unreachable API by a 502 without JSON.
+	handle_errors 502 503 504 {
+		@agent path /agent/*
+		handle @agent {
+			header Content-Type application/json
+			respond `{"error":"agent_unavailable","message":"Der Assistent ist nicht verfügbar."}` 503
+		}
+	}
+}

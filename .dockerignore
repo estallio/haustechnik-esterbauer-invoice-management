@@ -8,12 +8,17 @@
 .idea
 .vscode
 .DS_Store
-.env
-.env.*
+# Never in an image: env files anywhere in the tree (apps/app/.env.local, apps/web/.env.local, …)
+**/.env
+**/.env.*
 !.env.example
+# Backups and the hooks with their SSH keys
+backups
+deploy/backup/hooks
 docs
 img
 prototypes
 apps/web
+apps/desktop
 apps/pdf/out
 apps/api/data

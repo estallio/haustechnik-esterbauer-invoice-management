@@ -34,9 +34,13 @@ const app = createApp({
   bodyLimits: { catalog: Math.round(env.CATALOG_MAX_MB * 1024 * 1024) },
 })
 
-const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
-  console.log(`API listening on http://localhost:${info.port}`)
-})
+const server = serve(
+  // A catalog of 200 MB over a slow line takes longer than Node's default of 5 minutes for a whole request.
+  { fetch: app.fetch, port: env.PORT, serverOptions: { requestTimeout: 30 * 60_000 } },
+  (info) => {
+    console.log(`API listening on http://localhost:${info.port}`)
+  },
+)
 
 // Daily fetch of supplier files (only suppliers with a source and „täglich“ switched on).
 const fetchSchedule = env.SUPPLIER_FETCH

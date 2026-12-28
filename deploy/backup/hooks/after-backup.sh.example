@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Kopiert jede Sicherung auf einen anderen Rechner. Einrichten: diese Datei als `after-backup.sh` in denselben Ordner legen
+# und anpassen. Sie läuft nach jeder Sicherung im Container `backup` (rsync und ssh sind vorhanden); $1 ist der Ordner
+# der neuen Sicherung. Endet sie mit einem Fehler, wird der Container „unhealthy“ (docker compose ps).
+# Der Ordner ist git-ignoriert (außer *.example): SSH-Schlüssel und known_hosts können hier liegen.
+set -euo pipefail
+
+target='backup@backup.example.com:/srv/haustechnik-backup/'
+
+# -H erhält die Hardlinks: unveränderte Dateien werden nicht noch einmal übertragen. Kopiert alle vorhandenen
+# Sicherungen, löscht am Ziel aber nichts.
+rsync -aH --exclude='.*' \
+  -e 'ssh -i /hooks/id_ed25519 -o UserKnownHostsFile=/hooks/known_hosts' \
+  /backups/ "$target"

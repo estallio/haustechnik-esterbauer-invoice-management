@@ -67,4 +67,6 @@ try {
 
 console.log(created ? '.env angelegt.' : '.env geprüft.')
 console.log(changed.length > 0 ? `Gesetzt/ergänzt: ${changed.join(', ')}` : 'Nichts zu ändern – alle Geheimnisse sind bereits gesetzt.')
+const origin = lines.map(parseLine).find((e) => e?.key === 'PUBLIC_ORIGIN')
+if (!origin?.value) console.log('Noch offen: PUBLIC_ORIGIN – die Adresse der App, z. B. https://app.example.com (für Docker Compose nötig).')
 console.log('Hinweis: MISTRAL_API_KEY trägst du selbst ein (wird nie automatisch erzeugt).')

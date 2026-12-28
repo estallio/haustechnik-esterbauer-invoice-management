@@ -1,4 +1,4 @@
-# Self-hosted stack. Copy .env.example to .env and fill in the secrets first.
+# Self-hosted stack on one server; setup, updates, backup: README.md. Settings come from .env (template: .env.example).
 name: haustechnik
 
 services:
@@ -19,6 +19,38 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 10s
+
+  # The only public service: Caddy with the web app, /api, /mcp and /agent on one origin (deploy/web/Caddyfile).
+  web:
+    build:
+      context: .
+      dockerfile: apps/app/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      # https://<domain>: certificate from Let's Encrypt, fetched and renewed by Caddy. http:// only for localhost.
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env, e.g. https://app.example.com (local test http://localhost:8080 with HTTP_PORT=8080)}
+      PUBLISHED_HTTP_PORT: ${HTTP_PORT:-80}
+      PUBLISHED_HTTPS_PORT: ${HTTPS_PORT:-443}
+    # All interfaces (IPv4 and IPv6) unless WEB_BIND is set.
+    ports:
+      - '${WEB_BIND:+${WEB_BIND}:}${HTTP_PORT:-80}:80'
+      - '${WEB_BIND:+${WEB_BIND}:}${HTTPS_PORT:-443}:443'
+      - '${WEB_BIND:+${WEB_BIND}:}${HTTPS_PORT:-443}:443/udp'
+    volumes:
+      # Certificates: keep them across updates (Let's Encrypt limits how often they can be issued).
+      - caddy-data:/data
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test:
+        ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2020/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
       start_period: 10s
 
   api:
@@ -44,8 +76,10 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       DATABASE_NAME: ${POSTGRES_DB:-invoice}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
-      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+      # Always the public origin (sign-in from any other origin: 403 INVALID_ORIGIN). BETTER_AUTH_URL and WEB_ORIGIN in .env
+      # are only for running the API on the host (pnpm dev:api).
+      BETTER_AUTH_URL: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
+      WEB_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
       # No sign-up: users are created with `docker compose exec -it api pnpm user:create` (the first one becomes admin).
       RUN_MIGRATIONS: 'true'
       PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://pdf:3001}
@@ -55,6 +89,7 @@ services:
       FILE_STORAGE_DIR: /data/files
       FILE_MAX_MB: ${FILE_MAX_MB:-20}
       AGENT_FILE_MAX_MB: ${AGENT_FILE_MAX_MB:-5}
+      CATALOG_MAX_MB: ${CATALOG_MAX_MB:-200}
       # Key for stored supplier logins (optional; default: derived from BETTER_AUTH_SECRET).
       SUPPLIER_SECRET_KEY: ${SUPPLIER_SECRET_KEY:-}
       # Daily fetch of supplier files (from this hour on, Vienna time).
@@ -62,7 +97,7 @@ services:
       SUPPLIER_FETCH_HOUR: ${SUPPLIER_FETCH_HOUR:-5}
     volumes:
       - files-data:/data/files
-    # Bound to localhost by default (reverse proxy in front). To expose it on all interfaces set API_BIND=0.0.0.0.
+    # Bound to localhost, for direct access on the server only; the public way is `web`.
     ports:
       - '${API_BIND:-127.0.0.1}:${API_PORT:-3000}:3000'
     healthcheck:
@@ -105,14 +140,14 @@ services:
       retries: 5
       start_period: 10s
 
-  # KI-Assistent (Hono + Mastra). Internal only (no host port): talks to the API's /mcp with the user's own session and to
-  # Mistral La Plateforme. Later behind the same origin as the web app (reverse proxy: /agent/* -> agent:3302, no buffering
-  # of the event stream, WebSocket upgrade for /agent/transcribe/realtime). Needs MISTRAL_API_KEY in .env: without it the agent exits at startup (apps/agent/README.md);
-  # start the rest with `docker compose up -d db pdf api`.
+  # KI-Assistent (Hono + Mastra). Internal only (no host port): `web` forwards /agent/*; it talks to the API's /mcp with the
+  # user's own session and to Mistral La Plateforme. Needs MISTRAL_API_KEY and exits at startup without it, therefore only
+  # started with the profile: set COMPOSE_PROFILES=assistant in .env together with the key.
   agent:
     build:
       context: .
       dockerfile: apps/agent/Dockerfile
+    profiles: [assistant]
     restart: unless-stopped
     init: true
     depends_on:
@@ -127,6 +162,22 @@ services:
       AGENT_REASONING_EFFORT: ${AGENT_REASONING_EFFORT:-none}
       # Optional: threads in Postgres (schema `mastra`); empty = in memory, lost on restart.
       AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:-}
+      # Only needed when the app is not served from PUBLIC_ORIGIN (comma-separated).
+      AGENT_ALLOWED_ORIGINS: ${AGENT_ALLOWED_ORIGINS:-}
+      # Names without a value: passed on from .env if set there, otherwise unset (default from apps/agent/src/config.ts).
+      MISTRAL_BASE_URL:
+      MISTRAL_TRANSCRIBE_MODEL:
+      MISTRAL_REALTIME_MODEL:
+      MISTRAL_TTS_MODEL:
+      MISTRAL_TTS_VOICE:
+      # Optional: conversation mode with OpenAI Realtime; hidden in the app without a key.
+      OPENAI_API_KEY:
+      # Never empty: Mastra does not start with an empty OPENAI_BASE_URL.
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_REALTIME_MODEL:
+      OPENAI_REALTIME_MINI_MODEL:
+      OPENAI_VOICE:
+      OPENAI_TRANSCRIBE_MODEL:
     expose:
       - '3302'
     healthcheck:
@@ -142,7 +193,38 @@ services:
       retries: 5
       start_period: 15s
 
-  # ---- Planned services (see docs/MODERNISIERUNG.md, section 5) ----
+  # Daily pg_dump plus a copy of the files volume into BACKUP_DIR; restore: `docker compose run --rm backup restore <name>`
+  # (README.md). Copying off the server: deploy/backup/hooks. The .env is not included and must be kept separately.
+  backup:
+    build:
+      context: .
+      dockerfile: deploy/backup/Dockerfile
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: Europe/Vienna
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-invoice}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGDATABASE: ${POSTGRES_DB:-invoice}
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+    volumes:
+      # Outside the repository: only root can read it, and an unreadable directory in the build context breaks `docker compose build`.
+      - ${BACKUP_DIR:-../haustechnik-backups}:/backups
+      - ./deploy/backup/hooks:/hooks:ro
+      # Writable only for `restore`.
+      - files-data:/data/files
+    healthcheck:
+      test: ['CMD', 'backup', 'health']
+      interval: 1m
+      timeout: 10s
+      retries: 1
+
+  # ---- Planned (see docs/MODERNISIERUNG.md, section 5) ----
 
   # worker:   # background jobs: Datanorm import, embeddings
   #   build:
@@ -151,26 +233,9 @@ services:
   #   depends_on:
   #     db: { condition: service_healthy }
 
-  # web:      # static SPA (React/Vite build) served by nginx or caddy
-  #   build:
-  #     context: .
-  #     dockerfile: apps/web/Dockerfile
-
-  # caddy:    # reverse proxy + automatic HTTPS: / -> web, /api -> api
-  #   image: caddy:2
-  #   ports: ['80:80', '443:443']
-  #   volumes:
-  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
-  #     - caddy-data:/data
-  #     - caddy-config:/config
-
-  # backup:   # scheduled pg_dump to external storage
-  #   image: postgres:17
-  #   # entrypoint: cron + pg_dump script, uploads to S3/SFTP
-
 volumes:
   db-data:
-  # Uploaded files and issued PDFs (retention: back up together with the database).
+  # Uploaded files and issued PDFs (backed up together with the database).
   files-data:
-  # caddy-data:
-  # caddy-config:
+  # Certificates.
+  caddy-data:

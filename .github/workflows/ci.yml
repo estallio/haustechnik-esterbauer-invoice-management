@@ -1,20 +1,51 @@
 name: ci
 
-# Nur manuell starten (Actions → ci → Run workflow), solange die Neuentwicklung läuft.
 on:
+  push:
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
+      # The PDF tests need Typst and pdftotext; without them they fail in CI (locally they are skipped).
+      # The version has one source: apps/pdf/Dockerfile.
+      - name: Install Typst and poppler
+        run: |
+          version="$(sed -n 's/^ARG TYPST_VERSION=//p' apps/pdf/Dockerfile | head -n 1)"
+          curl -fsSL "https://github.com/typst/typst/releases/download/v${version}/typst-x86_64-unknown-linux-musl.tar.xz" \
+            | sudo tar -xJ --strip-components=1 -C /usr/local/bin typst-x86_64-unknown-linux-musl/typst
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+          typst --version
+          pdftotext -v
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  images:
+    runs-on: ubuntu-latest
+    env:
+      # Only so that docker-compose.yml can be read; nothing is started.
+      PUBLIC_ORIGIN: http://localhost
+      POSTGRES_PASSWORD: ci
+      BETTER_AUTH_SECRET: ci
+      COMPOSE_PROFILES: assistant
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose build

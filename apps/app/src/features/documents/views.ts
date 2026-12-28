@@ -36,7 +36,16 @@ export function useTodoDocuments(extra: Pick<DocumentListParams, 'q' | 'type'> =
     return all.filter((doc) => documentState(doc).todo).sort((a, b) => a.date.localeCompare(b.date))
   }, [withInvoices, withOffers, invoices.data, offersSent.data, accepted.data])
   const isLoading = (withInvoices && invoices.isLoading) || (withOffers && (offersSent.isLoading || accepted.isLoading))
-  return { items, isLoading }
+  const sources = [...(withInvoices ? [invoices] : []), ...(withOffers ? [offersSent, accepted] : [])]
+  const failed = sources.filter((q) => q.isError && !q.data)
+  return {
+    items,
+    isLoading,
+    isError: failed.length > 0,
+    isFetching: failed.some((q) => q.isFetching),
+    error: failed[0]?.error,
+    refetch: () => Promise.all(failed.map((q) => q.refetch())),
+  }
 }
 
 /** Counts for the left navigation. */
@@ -46,7 +55,7 @@ export function useViewCounts(): Partial<Record<DocumentView, number>> {
   const openInvoices = useQuery(documentPageQuery({ ...VIEW_FILTERS['open-invoices'], limit: 1 }))
   const offersSent = useQuery(documentPageQuery({ ...VIEW_FILTERS['offers-sent'], limit: 1 }))
   return {
-    todo: todo.isLoading ? undefined : todo.items.length,
+    todo: todo.isLoading || todo.isError ? undefined : todo.items.length,
     drafts: drafts.data?.total,
     'open-invoices': openInvoices.data?.total,
     'offers-sent': offersSent.data?.total,

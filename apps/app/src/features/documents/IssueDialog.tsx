@@ -65,7 +65,11 @@ function IssueDialogBody({ id }: { id: string }) {
       setPhase({ kind: 'done', result })
     } catch (error) {
       if (isApiError(error) && error.code === 'issue_blocked') setPhase({ kind: 'ready', checks: error.checks, issuable: false, version })
-      else setPhase({ kind: 'failed', message: errorMessage(error) })
+      else {
+        // A failed issue may leave a newer version (and a number) – without it the next save would be a conflict.
+        await getEditor(id)?.refresh()
+        setPhase({ kind: 'failed', message: errorMessage(error) })
+      }
     }
   }
 

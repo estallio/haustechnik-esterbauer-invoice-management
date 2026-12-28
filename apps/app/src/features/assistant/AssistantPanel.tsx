@@ -3,14 +3,17 @@
 // only issuing and deleting need a card. Chats are stored per user after every turn („Verlauf“); after a reload the
 // latest chat of the last 24 hours opens again.
 import { useChat } from '@ai-sdk/react'
+import { isToolUIPart } from 'ai'
+import type { UIMessage } from 'ai'
 import { History, Plus, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 import { useMe } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { selectActiveTab, useWorkspace } from '@/workspace/store'
 import './assistant.css'
-import { openStoredChat, resetChat, sessionFor } from './chat'
-import type { ChatSession } from './chat'
+import { chatErrorText, openStoredChat, resetChat, sessionFor } from './chat'
+import type { ChatNotice, ChatSession } from './chat'
 import { ChatHistory } from './ChatHistory'
 import { useConversation } from './conversation'
 import { useOpenAIConversation } from './openaiConversation'
@@ -25,6 +28,21 @@ import { useVoiceProvider } from './voiceProvider'
 /** Users whose latest chat was already looked for in this page load (reopen only once, not after „Neuer Chat“). */
 const restoreTried = new Set<string>()
 const RESTORE_WITHIN_MS = 24 * 60 * 60 * 1000
+/** Render at most this often while text streams in. */
+const THROTTLE_MS = 50
+
+/** Text (or the input of a tool) is flowing in; its beginning is on screen already. */
+function isFlowing(message: UIMessage | undefined): boolean {
+  const last = message?.role === 'assistant' ? message.parts.at(-1) : undefined
+  if (!last) return false
+  if (last.type === 'text') return last.state === 'streaming' && last.text !== ''
+  return isToolUIPart(last) && last.state === 'input-streaming'
+}
+
+const NOTICES: Record<ChatNotice, { text: string; button: string }> = {
+  limit: { text: 'Der Assistent hat viele Schritte hintereinander gemacht und hält hier an. Soll er weitermachen?', button: 'Weitermachen' },
+  empty: { text: 'Der Assistent hat aufgehört, ohne zu antworten.', button: 'Erneut versuchen' },
+}
 
 export function AssistantPanel() {
   const me = useMe()
@@ -33,7 +51,10 @@ export function AssistantPanel() {
   const [showHistory, setShowHistory] = useState(false)
   // `version` re-reads the (possibly new) session after „Neuer Chat“ / opening a stored chat.
   const session: ChatSession = (void version, sessionFor(userId))
-  const { messages, status, error, sendMessage, stop, regenerate, clearError } = useChat({ chat: session.chat })
+  // Throttled only once something of the answer is visible: the first words and every new step show immediately.
+  const throttle = isFlowing(session.chat.messages.at(-1)) ? THROTTLE_MS : undefined
+  const { messages, status, error, sendMessage, stop, clearError } = useChat({ chat: session.chat, throttle })
+  const notice = useStore(session.notice, (s) => s.notice)
   const page = useWorkspace((s) => selectActiveTab(s).target.page)
   const bodyRef = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -53,7 +74,7 @@ export function AssistantPanel() {
   // Mistral chain by default; OpenAI Realtime (speaks itself) for comparison when the server has a key.
   const { provider } = useVoiceProvider()
   const mistralConversation = useConversation({ onSend: (text) => send(text), working, speaking })
-  const openaiConversation = useOpenAIConversation({ chat: session.chat, variant: provider === 'openai-mini' ? 'mini' : 'full' })
+  const openaiConversation = useOpenAIConversation({ chat: session.chat, variant: provider === 'openai-mini' ? 'mini' : 'full', onMessages: session.addedByVoice })
   const openaiTalking = openaiConversation.phase !== 'off'
   const conversation = openaiTalking || (provider !== 'mistral' && mistralConversation.phase === 'off') ? openaiConversation : mistralConversation
   const talking = conversation.phase !== 'off'
@@ -130,7 +151,8 @@ export function AssistantPanel() {
     speaker.stop()
     speaker.unlock()
     // An open question or card takes the text as its answer / change request; the run then continues by itself.
-    if (pending.routeText(text)) return
+    // (After a conversation with OpenAI nothing continues here: the text is a normal message as well.)
+    if (pending.routeText(text) && (openaiTalking || !session.isAfterVoice())) return
     void sendMessage({ text })
   }
 
@@ -186,12 +208,15 @@ export function AssistantPanel() {
               messages.map((m, i) => <MessageView key={m.id} message={m} streaming={busy && i === messages.length - 1} />)
             )}
             {working && !awaiting && runStart !== null && <LiveStatus label={activityLabel(lastMessage)} startedAt={runStart} />}
-            {error && (
+            {(error || (notice && !busy)) && (
               <div className="as-err" role="alert">
-                <span className="flex-1">{error.message.length < 200 ? error.message : 'Der Assistent ist gerade nicht erreichbar.'}</span>
-                <Button size="sm" onClick={() => void regenerate()}>
-                  Erneut versuchen
-                </Button>
+                <span className="flex-1">{error ? chatErrorText(error) : NOTICES[notice!].text}</span>
+                {/* While a question or an action is open, its result continues the run. */}
+                {!toolsRunning && (
+                  <Button size="sm" onClick={() => void session.retry()}>
+                    {error ? 'Erneut versuchen' : NOTICES[notice!].button}
+                  </Button>
+                )}
               </div>
             )}
           </>

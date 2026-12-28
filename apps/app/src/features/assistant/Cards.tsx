@@ -124,7 +124,7 @@ function OutcomeLine({ outcome, entry }: { outcome: ActionOutcome; entry?: Pendi
   )
 }
 
-export function ActionCard({ toolCallId, name, output }: CardProps) {
+export function ActionCard({ toolCallId, name, state, output }: CardProps) {
   const entry = usePending((s) => s.entries[toolCallId])
   const label = isAssistantAction(name) ? ASSISTANT_ACTIONS[name].label : name
   const outcome = (entry?.outcome ?? output) as ActionOutcome | undefined
@@ -135,6 +135,17 @@ export function ActionCard({ toolCallId, name, output }: CardProps) {
     return (
       <div className="as-card done" role="group" aria-label={`Aktion: ${label}`}>
         <OutcomeLine outcome={outcome} entry={entry} />
+      </div>
+    )
+  }
+  // The call broke off before it was complete (or the chat was reloaded meanwhile): nothing runs any more.
+  if (!entry && state === 'output-error') {
+    return (
+      <div className="as-card done" role="group" aria-label={`Aktion: ${label}`}>
+        <div className="as-card-res">
+          <X className="size-3.5 shrink-0 text-ink-3" aria-hidden="true" />
+          <span className="flex-1">{label}: abgebrochen</span>
+        </div>
       </div>
     )
   }

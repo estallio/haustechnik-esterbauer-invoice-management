@@ -1,8 +1,10 @@
 // Context pane „Details“ for a document: header, totals, counts, checks, files, history. While the document is open in
 // the editor everything is live (unsaved changes included); checks jump to their field or row.
 import type { Check, DocumentItem } from '@hte/shared'
+import { isApiError } from '@/api/client'
 import { useDocument } from '@/api/queries'
 import type { DocumentSummary, StoredDocument } from '@/api/types'
+import { LoadError } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
 import type { EditorController } from '@/features/editor/editorStore'
 import { useEditorState } from '@/features/editor/editorStore'
@@ -24,7 +26,10 @@ function StoredDetails({ id, showOpen }: { id: string; showOpen: boolean }) {
   const query = useDocument(id)
   const doc = query.data?.document
   if (query.isLoading) return <div className="say">Lädt …</div>
-  if (!doc) return <div className="say">Beleg nicht gefunden.</div>
+  if (!doc) {
+    if (isApiError(query.error) && query.error.status === 404) return <div className="say">Beleg nicht gefunden.</div>
+    return <LoadError title="Der Beleg konnte nicht geladen werden." query={query} />
+  }
   return <Details doc={doc} totals={doc.totals} checks={query.data?.checks ?? []} showOpen={showOpen} />
 }
 

@@ -627,7 +627,8 @@ function plan_(name: EditorActionName, rawInput: unknown, draft: Draft, ctx: Pla
               : pricing.mode === 'visibleDiscount'
                 ? `Liste mit ${formatPercent(pricing.percent ?? 0)} % Rabatt (sichtbar)`
                 : 'eigener Preis'
-      summary.push(`- ${source.supplierName} ${source.articleNo} · Preis: ${how}`)
+      const per = (article.unitQuantity ?? 1) > 1 ? ` je ${article.catalogUnit} (die Menge zählt in dieser Einheit)` : ''
+      summary.push(`- ${source.supplierName} ${source.articleNo} · Preis: ${how}${per}`)
       return done({ ...draft, items: next })
     }
 

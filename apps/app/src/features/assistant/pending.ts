@@ -8,8 +8,8 @@ import type { ActionOutcome, AskUserOutcome, AssistantActionName } from '@hte/sh
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { errorMessage } from '@/lib/errors'
-import { ActionError, failure, prepareAction, requiresConfirmation } from './actions'
-import type { ActionDeps, PreparedAction, Proposal, Undo } from './actions'
+import { ActionError, failure, prepareAction, requiresConfirmation, stillAsCreated } from './actions'
+import type { ActionDeps, ExecResult, PreparedAction, Proposal, Stamp, Undo } from './actions'
 
 export type Phase = 'preparing' | 'ready' | 'running' | 'done'
 
@@ -28,8 +28,12 @@ export interface PendingEntry {
   undo?: { state: 'available' | 'running' | 'done' | 'failed'; message?: string }
 }
 
+/** `byUser`: the user decided (answer, card) – not a result the app produced by itself. */
+export type Respond = (output: unknown, byUser: boolean) => void
+
 interface Internal {
-  respond: (output: unknown) => void
+  respond: Respond
+  byUser?: boolean
   prepared?: PreparedAction
   undo?: Undo
 }
@@ -40,8 +44,24 @@ interface PendingState {
 
 export const pendingStore = createStore<PendingState>()(() => ({ entries: {} }))
 const internals = new Map<string, Internal>()
-/** Records created in this conversation: deleting them again needs no confirmation card. */
-const createdInChat = new Set<string>()
+/**
+ * Which id in the result of an action is a record it created. Explicit, because results also name records that existed
+ * before (`create_site` → customerId, `duplicate_item` → documentId).
+ */
+const CREATED_ID: Partial<Record<AssistantActionName, 'customerId' | 'siteId' | 'documentId'>> = {
+  create_customer: 'customerId',
+  create_site: 'siteId',
+  create_document: 'documentId',
+  duplicate_document: 'documentId',
+  convert_offer_to_invoice: 'documentId',
+}
+const DELETED_ID: Partial<Record<AssistantActionName, 'customerId' | 'siteId' | 'documentId'>> = {
+  delete_customer: 'customerId',
+  delete_site: 'siteId',
+  delete_document: 'documentId',
+}
+/** Records created in this conversation, with their state after its last action on them (see `stillAsCreated`). */
+const createdInChat = new Map<string, Stamp | undefined>()
 /** What the user did with the assistant's actions since the last request (sent along as `activeView.notes`). */
 let notes: string[] = []
 /** Direct actions run one after the other (several edits of one document must not race). */
@@ -58,29 +78,39 @@ const update = (id: string, patch: Partial<PendingEntry>) =>
 
 const entry = (id: string) => pendingStore.getState().entries[id]
 
-function finish(id: string, outcome: ActionOutcome | AskUserOutcome, undo?: Undo): void {
+function finish(id: string, outcome: ActionOutcome | AskUserOutcome, { undo, touched }: Pick<ExecResult, 'undo' | 'touched'> = {}): void {
   const e = entry(id)
   const internal = internals.get(id)
   if (!e || !internal || e.phase === 'done') return
   internal.undo = undo
   if ('status' in outcome && outcome.status === 'executed') {
-    for (const key of ['customerId', 'documentId', 'siteId'] as const) {
-      const value = (outcome as Record<string, unknown>)[key]
-      if (typeof value === 'string' && /^create_|duplicate_|convert_/.test(e.name)) createdInChat.add(value)
-    }
+    const key = CREATED_ID[e.name as AssistantActionName]
+    const created = key && (outcome as Record<string, unknown>)[key]
+    if (typeof created === 'string') createdInChat.set(created, touched?.id === created ? touched.after : undefined)
+    // The chat's own change of its record: only when nobody else changed it in between.
+    else if (touched && createdInChat.has(touched.id) && createdInChat.get(touched.id) === touched.before) createdInChat.set(touched.id, touched.after)
   }
   update(id, { phase: 'done', outcome, ...(undo ? { undo: { state: 'available' } } : {}) })
-  internal.respond(outcome)
+  internal.respond(outcome, internal.byUser === true)
 }
 
-/** Deleting something that was created in this conversation is just taking that step back: no card. */
-function needsConfirmation(name: AssistantActionName, input: unknown): boolean {
-  if (!requiresConfirmation(name)) return false
-  const target = input as { documentId?: string; customerId?: string; siteId?: string }
-  if (name === 'delete_document' && target.documentId && createdInChat.has(target.documentId)) return false
-  if (name === 'delete_customer' && target.customerId && createdInChat.has(target.customerId)) return false
-  if (name === 'delete_site' && target.siteId && createdInChat.has(target.siteId)) return false
-  return true
+/** The record created in this conversation that this action deletes, if any. */
+function createdTarget(name: AssistantActionName, input: unknown): string | undefined {
+  const key = DELETED_ID[name]
+  const target = key && (input as Record<string, unknown> | null | undefined)?.[key]
+  return typeof target === 'string' && createdInChat.has(target) ? target : undefined
+}
+
+/**
+ * Deleting something this conversation created is just taking that step back: no card, as long as nobody else worked on
+ * it. Checked when its turn comes (after the actions before it).
+ */
+async function runDelete(id: string, name: AssistantActionName, input: unknown, target: string): Promise<void> {
+  if (await stillAsCreated(name, input, createdInChat.get(target), depsOverride)) {
+    if (entry(id)?.phase !== 'preparing') return
+    update(id, { mode: 'direct', phase: 'running' })
+  }
+  await runAction(id, name, input)
 }
 
 async function execute(id: string): Promise<void> {
@@ -88,8 +118,8 @@ async function execute(id: string): Promise<void> {
   if (!internal?.prepared || entry(id)?.phase === 'done') return
   update(id, { phase: 'running' })
   try {
-    const { outcome, undo } = await internal.prepared.execute()
-    finish(id, outcome, undo)
+    const { outcome, undo, touched } = await internal.prepared.execute()
+    finish(id, outcome, { undo, touched })
   } catch (error) {
     finish(id, failure(error))
   }
@@ -109,18 +139,25 @@ async function runAction(id: string, name: AssistantActionName, input: unknown):
   else await execute(id)
 }
 
+const decided = (id: string) => {
+  const internal = internals.get(id)
+  if (internal) internal.byUser = true
+}
+
 export const pending = {
   /** A client tool call of the model (question or action). */
-  register(id: string, name: string, input: unknown, respond: (output: unknown) => void): void {
+  register(id: string, name: string, input: unknown, respond: Respond): void {
     if (internals.has(id)) return
     internals.set(id, { respond })
     if (!isAssistantAction(name)) {
       pendingStore.setState((s) => ({ entries: { ...s.entries, [id]: { id, name, kind: 'ask', mode: 'confirm', input, phase: 'ready' } } }))
       return
     }
-    const mode = needsConfirmation(name, input) ? 'confirm' : 'direct'
+    const mode = requiresConfirmation(name) ? 'confirm' : 'direct'
+    const target = mode === 'confirm' ? createdTarget(name, input) : undefined
     pendingStore.setState((s) => ({ entries: { ...s.entries, [id]: { id, name, kind: 'action', mode, input, phase: mode === 'direct' ? 'running' : 'preparing' } } }))
     if (mode === 'direct') queue = queue.then(() => runAction(id, name, input))
+    else if (target) queue = queue.then(() => runDelete(id, name, input, target))
     else void runAction(id, name, input)
   },
 
@@ -128,6 +165,7 @@ export const pending = {
   async accept(id: string): Promise<void> {
     const e = entry(id)
     if (!e || e.phase !== 'ready' || e.kind !== 'action' || e.proposal?.blocked) return
+    decided(id)
     await execute(id)
   },
 
@@ -135,6 +173,7 @@ export const pending = {
   reject(id: string, reason?: string): void {
     const e = entry(id)
     if (!e || e.phase === 'done' || e.phase === 'running') return
+    decided(id)
     if (e.kind === 'ask') finish(id, { status: 'cancelled' })
     else finish(id, { status: 'rejected', summary: reason ?? 'Vom Benutzer abgebrochen.' })
   },
@@ -143,6 +182,7 @@ export const pending = {
   requestChange(id: string, message: string): void {
     const e = entry(id)
     if (!e || e.kind !== 'action' || e.phase === 'done' || e.phase === 'running') return
+    decided(id)
     finish(id, { status: 'change_requested', summary: 'Nicht ausgeführt – der Benutzer hat stattdessen etwas gesagt.', userMessage: message })
   },
 
@@ -150,6 +190,7 @@ export const pending = {
   answer(id: string, answer: string, via: 'choice' | 'text' = 'text'): void {
     const e = entry(id)
     if (!e || e.kind !== 'ask' || e.phase === 'done') return
+    decided(id)
     finish(id, { answer, via })
   },
 
@@ -183,11 +224,14 @@ export const pending = {
     return true
   },
 
-  /** Notes for the next request (and forgets them). */
-  takeNotes(): string[] {
-    const out = notes
-    notes = []
-    return out
+  /** Notes for the next request. They stay until a request with them succeeded (`ackNotes`). */
+  notes(): readonly string[] {
+    return notes
+  },
+
+  /** The oldest `count` notes reached the model. */
+  ackNotes(count: number): void {
+    notes = notes.slice(count)
   },
 
   /** „Neuer Chat“: drops everything open. */

@@ -29,11 +29,14 @@ export interface RouterContext {
   queryClient: QueryClient
 }
 
-/** Server down or not reachable (no answer, proxy error, 5xx) – the usual reason a page can't load. */
-const unreachable = (error: unknown) => !isApiError(error) || error.status === 0 || error.status >= 500
+/**
+ * Server down or not reachable (no answer, proxy error, 5xx) – the usual reason a page can't load. Every failed request is
+ * an `ApiError`; anything else is an error in the app itself and must not send the user looking at the network.
+ */
+const unreachable = (error: unknown) => isApiError(error) && (error.status === 0 || error.status >= 500)
 
 /** Instead of a blank page: what went wrong and „Erneut versuchen“ (runs the route's loading again). */
-function RouteError({ error, reset }: ErrorComponentProps) {
+export function RouteError({ error, reset }: ErrorComponentProps) {
   const router = useRouter()
   const offline = unreachable(error)
   return (

@@ -13,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { LoadError, loadFailed } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -53,7 +54,9 @@ export function SitesPanel({ customerId }: { customerId: string }) {
           </Button>
         </div>
       ))}
-      {!sites.isLoading && items.length === 0 && <div className="say">Noch keine Standorte. Baustellen und Adressen hier anlegen.</div>}
+      {sites.isLoading && <div className="say">Lädt …</div>}
+      {loadFailed(sites) && <LoadError title="Die Standorte konnten nicht geladen werden." query={sites} />}
+      {sites.data && items.length === 0 && <div className="say">Noch keine Standorte. Baustellen und Adressen hier anlegen.</div>}
       <div className="say">Beim Anlegen eines Belegs wird der Standort gewählt; der Beleg speichert eine Kopie der Adresse.</div>
 
       {editing && (

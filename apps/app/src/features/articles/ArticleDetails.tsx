@@ -11,15 +11,23 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
   const comparison = usePriceComparison(ref)
   const a = article.data
   if (!a) return <div className="say">{article.isLoading ? 'Lädt …' : 'Artikel nicht gefunden.'}</div>
-  const price = a.purchasePriceCents ?? a.catalogPriceCents
+  // 0 in the catalog = no price known
+  const price = a.purchasePriceCents ?? (a.catalogPriceCents || null)
   return (
     <div className="flex flex-col gap-3">
       <div className="h text-[16px] leading-[1.3]">{articleText(a)}</div>
       <div className="say">{[a.supplierName, a.articleNo, a.ean ? `EAN ${a.ean}` : null].filter(Boolean).join(' · ')}</div>
       <div className="flex items-baseline gap-2">
-        <span className="h tnum text-2xl">{formatMoney(price)}</span>
+        <span className="h tnum text-2xl">{price !== null ? formatMoney(price) : '–'}</span>
         <span className="say">
-          {a.purchasePriceCents !== null ? 'Einkauf netto' : a.priceKind === 'net' ? 'Nettopreis' : 'Listenpreis'} / {a.catalogUnit}
+          {price === null
+            ? 'Preis unbekannt'
+            : a.purchasePriceCents !== null
+              ? 'Einkauf netto'
+              : a.priceKind === 'net'
+                ? 'Nettopreis'
+                : 'Listenpreis'}{' '}
+          / {a.catalogUnit}
         </span>
       </div>
       <div>
@@ -44,7 +52,7 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
                 : 'nicht hinterlegt'
               : a.netPriceCents !== null
                 ? `${formatPercent(a.discountPercent)} % (Nettopreis gilt)`
-                : `${formatPercent(a.discountPercent)} % → ${formatMoney(a.purchasePriceCents ?? 0)}`}
+                : `${formatPercent(a.discountPercent)} %${a.purchasePriceCents !== null ? ` → ${formatMoney(a.purchasePriceCents)}` : ''}`}
           </span>
         </div>
         <div className="dr">
@@ -81,7 +89,7 @@ export function ArticleDetails({ supplierId, articleNo }: { supplierId: string; 
               <span className="truncate">{offer.supplierName}</span>
               <span className="text-ink-3">{offer.articleNo}</span>
               <span className="tnum ml-auto">
-                {offer.purchasePriceCents !== null ? formatMoney(offer.purchasePriceCents) : 'EK unbekannt'}
+                {offer.purchasePriceCents !== null ? `${formatMoney(offer.purchasePriceCents)} / ${offer.catalogUnit}` : 'EK unbekannt'}
               </span>
             </div>
           ))}

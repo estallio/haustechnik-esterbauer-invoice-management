@@ -3,6 +3,7 @@
 import { DEFAULT_GROUP_TITLE, groupItems, randomId } from '@hte/shared'
 import type {
   Alternative,
+  CatalogArticleForPosition,
   CustomerSnapshot,
   Document,
   DocumentItem,
@@ -414,6 +415,7 @@ export function withPurchase(
     articleNo: source?.articleNo ?? '',
     listPriceCents: source?.listPriceCents ?? null,
     purchasePriceCents: source?.purchasePriceCents ?? null,
+    ...(source?.unitQuantity ? { unitQuantity: source.unitQuantity } : {}),
     markupPercent: source?.markupPercent ?? null,
     origin: source?.origin ?? 'manual',
     date: source?.date ?? today,
@@ -421,9 +423,28 @@ export function withPurchase(
   }
   // Manually changed supplier data is no longer the catalog article.
   if (source && (patch.supplierName !== undefined || patch.articleNo !== undefined)) next.supplierId = null
-  const empty = !next.supplierName.trim() && !next.articleNo.trim() && next.purchasePriceCents === null && next.listPriceCents === null
+  const empty =
+    !next.supplierName.trim() &&
+    !next.articleNo.trim() &&
+    next.purchasePriceCents === null &&
+    next.listPriceCents === null &&
+    next.markupPercent === null
   return empty ? null : next
 }
 
 /** Strips the trailing dot of derived numbers for the editor („2.“ → „2“, „2.1“ stays). */
 export const shortPos = (pos: string | undefined) => (pos ?? '').replace(/\.$/, '')
+
+/** Neither purchase nor list price known (0 in the catalog): the price has to be filled in. */
+export const hasPrice = (article: Pick<CatalogArticleForPosition, 'listPriceCents' | 'purchasePriceCents'>) =>
+  article.purchasePriceCents !== null || article.listPriceCents !== null
+
+/**
+ * Quantity typed before an article was chosen (250 pieces) in the unit the article is offered in (2.5 × „100 Stk“).
+ * The untouched quantity 1 stays: one unit of the article.
+ */
+export function offeredQuantity(article: Pick<CatalogArticleForPosition, 'unitQuantity'>, quantity: number): number {
+  const per = article.unitQuantity ?? 1
+  if (per === 1 || quantity === 1) return quantity
+  return Math.max(0.001, Math.round((quantity / per) * 1000) / 1000)
+}

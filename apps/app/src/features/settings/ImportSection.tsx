@@ -381,7 +381,9 @@ function importSummary(s: NonNullable<CatalogImport['stats']>): string {
     s.articles || s.deleted || !(s.discountGroups || s.netPrices || s.listPrices) ? `${n(s.articles)} Artikel` : null,
     s.deleted ? `${n(s.deleted)} entfallen` : null,
     s.discountGroups ? `${n(s.discountGroups)} Rabattgruppen` : null,
+    s.discountGroupsRemoved ? `${n(s.discountGroupsRemoved)} Rabattgruppen entfernt` : null,
     s.netPrices ? `${n(s.netPrices)} Nettopreise` : null,
+    s.netPricesRemoved ? `${n(s.netPricesRemoved)} Nettopreise entfernt` : null,
     s.listPrices ? `${n(s.listPrices)} Listenpreise` : null,
     s.errors ? `${s.errors} Fehler` : null,
   ]

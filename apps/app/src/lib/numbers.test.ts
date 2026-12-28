@@ -22,7 +22,10 @@ describe('parseDecimal', () => {
   })
 
   it('rejects anything that is not a number instead of cutting it off', () => {
-    for (const text of ['1e3', '12abc', '1,2,3', '1.2.3', '0.12.345', '--1', '', '-', 'abc']) expect(parseDecimal(text)).toBeNull()
+    // „1,234.56“ is the English format – read as 1,23 it would be wrong by a factor of 1000
+    for (const text of ['1e3', '12abc', '1,2,3', '1.2.3', '0.12.345', '--1', '', '-', 'abc', '1,234.56', '12,5.'])
+      expect(parseDecimal(text)).toBeNull()
     expect(parseMoneyCents('1e3')).toBeNull()
+    expect(parseMoneyCents('1,234.56')).toBeNull()
   })
 })

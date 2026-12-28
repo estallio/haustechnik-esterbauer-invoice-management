@@ -13,8 +13,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { LoadError, loadFailed } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
-import { formatBytes, formatDate } from '@/lib/format'
+import { formatBytes, formatDateOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 function Icon({ file }: { file: FileInfo }) {
@@ -76,7 +77,9 @@ export function DocumentFiles({ documentId }: { documentId: string }) {
           {upload.isPending ? 'Lädt hoch …' : 'Hochladen'}
         </Button>
       </div>
-      {items.length === 0 && <div className="say">Keine Dateien. Anhänge hierher ziehen (Pläne, Fotos, Lieferscheine).</div>}
+      {files.isLoading && <div className="say">Lädt …</div>}
+      {loadFailed(files) && <LoadError title="Die Dateien konnten nicht geladen werden." query={files} />}
+      {files.data && items.length === 0 && <div className="say">Keine Dateien. Anhänge hierher ziehen (Pläne, Fotos, Lieferscheine).</div>}
       <ul className="m-0 flex list-none flex-col p-0">
         {items.map((file) => (
           <li key={file.id} className="group flex items-center gap-2 rounded-md px-1 py-1 hover:bg-hover" data-file-id={file.id}>
@@ -92,7 +95,7 @@ export function DocumentFiles({ documentId }: { documentId: string }) {
               <span className="block truncate text-[12.5px]">{file.filename}</span>
               <span className="say block text-[11.5px]">
                 {file.kind === 'issued_pdf' ? 'ausgestellt · ' : ''}
-                {formatDate(file.createdAt.slice(0, 10))} · {formatBytes(file.sizeBytes)}
+                {formatDateOf(file.createdAt)} · {formatBytes(file.sizeBytes)}
               </span>
             </a>
             {file.kind !== 'issued_pdf' && (

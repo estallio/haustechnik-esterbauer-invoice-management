@@ -9,6 +9,7 @@ import {
   duplicateItem,
   findItem,
   hasGroups,
+  hasPrice,
   insertGroup,
   insertPosition,
   moveItem,
@@ -109,9 +110,17 @@ export function setLine(editor: EditorController, id: string, patch: Partial<Lin
   editor.edit((d) => ({ ...d, items: updateLine(d.items, id, patch) }), key ? { key: `${id}:${key}` } : {})
 }
 
-/** Position fields of a catalog article: markup on the purchase price if known, else the list price. */
+/**
+ * Position fields of a catalog article: markup on the purchase price if known, else the list price; without any price
+ * 0 to be filled in.
+ */
 export function articleLine(article: CatalogArticleForPosition, quantity = 1): Partial<LineFields> {
-  const pricing: Pricing = article.purchasePriceCents !== null ? { mode: 'markup', percent: DEFAULT_MARKUP_PERCENT } : { mode: 'list' }
+  const pricing: Pricing =
+    article.purchasePriceCents !== null
+      ? { mode: 'markup', percent: DEFAULT_MARKUP_PERCENT }
+      : hasPrice(article)
+        ? { mode: 'list' }
+        : { mode: 'custom', unitPriceCents: 0 }
   const { title, text, unit, unitPriceCents, discountPercent, priceSource } = catalogPosition(article, {
     pricing,
     quantity,

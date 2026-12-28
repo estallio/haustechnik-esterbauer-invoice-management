@@ -75,6 +75,47 @@ describe('WorkspaceTabs', () => {
     expect(workspaceStore.getState().tabs.map((t) => t.id)).toEqual([HOME_TAB_ID, a])
   })
 
+  it('reaches every tab with the keyboard: arrow keys, Home and End move the focus, Enter shows the tab', async () => {
+    const user = userEvent.setup()
+    const a = workspaceStore.getState().openTab({ page: 'document', id: 'a' }, { title: 'A' })
+    const k = workspaceStore.getState().openTab({ page: 'customer', id: 'k' }, { title: 'K' })
+    renderTabs()
+    const [home, first, second] = screen.getAllByRole('tab')
+    expect([home, first, second].map((t) => t!.tabIndex)).toEqual([-1, -1, 0])
+    second!.focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(first).toHaveFocus()
+    expect(workspaceStore.getState().activeTabId).toBe(k)
+    await user.keyboard('{Enter}')
+    expect(workspaceStore.getState().activeTabId).toBe(a)
+    expect(first!.tabIndex).toBe(0)
+    await user.keyboard('{Home}')
+    expect(home).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
+    expect(second).toHaveFocus()
+    await user.keyboard('{Home}{End}')
+    expect(second).toHaveFocus()
+    await user.keyboard('{ArrowRight}{ }')
+    expect(workspaceStore.getState().activeTabId).toBe(HOME_TAB_ID)
+  })
+
+  it('with two groups the shown tab of each group can be reached', () => {
+    workspace.openTabs(
+      [
+        { page: 'document', id: 'x' },
+        { page: 'document', id: 'y' },
+      ],
+      'split',
+    )
+    renderTabs()
+    for (const list of screen.getAllByRole('tablist'))
+      expect(
+        within(list)
+          .getAllByRole('tab')
+          .filter((t) => t.tabIndex === 0),
+      ).toHaveLength(1)
+  })
+
   it('marks tabs opened by the assistant and offers the split view', async () => {
     const user = userEvent.setup()
     workspace.openTabs(

@@ -1,5 +1,7 @@
 // Context pane „Details“ for a customer.
+import { isApiError } from '@/api/client'
 import { useCustomer, useCustomerOverview } from '@/api/queries'
+import { LoadError, loadFailed } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
 import { documentTabTitle } from '@/features/documents/actions'
 import { DocumentStatus } from '@/features/documents/common'
@@ -12,7 +14,11 @@ export function CustomerSummary({ id }: { id: string }) {
   const overview = useCustomerOverview(id)
   const c = customer.data
   const o = overview.data
-  if (!c) return <div className="say">{customer.isLoading ? 'Lädt …' : 'Kunde nicht gefunden.'}</div>
+  if (customer.isLoading) return <div className="say">Lädt …</div>
+  if (!c) {
+    if (isApiError(customer.error) && customer.error.status === 404) return <div className="say">Kunde nicht gefunden.</div>
+    return <LoadError title="Der Kunde konnte nicht geladen werden." query={customer} />
+  }
   return (
     <div className="flex flex-col gap-3.5">
       <div>
@@ -32,6 +38,7 @@ export function CustomerSummary({ id }: { id: string }) {
           )}
         </div>
       )}
+      {loadFailed(overview) && <LoadError title="Umsätze und Standorte konnten nicht geladen werden." query={overview} />}
       {o && (
         <div className="tot text-[12.5px]">
           <span className="text-ink-3">Verrechnet (brutto)</span>

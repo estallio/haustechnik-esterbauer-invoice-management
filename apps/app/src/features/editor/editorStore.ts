@@ -10,6 +10,7 @@ import { api, isApiError } from '@/api/client'
 import { qk } from '@/api/queries'
 import type { Check, DocumentResult, DocumentUpdateInput, Me, StoredDocument } from '@/api/types'
 import { errorMessage } from '@/lib/errors'
+import { clearFormDraft, customerFormKey, hasUnsavedForms, isFormDirty, resetFormDrafts } from '@/workspace/formDrafts'
 import { HOME_TAB_ID, workspaceStore } from '@/workspace/store'
 import { draftPatch, toDraft } from './model'
 import type { Draft } from './model'
@@ -67,7 +68,10 @@ export interface EditOptions {
   focus?: string | null
 }
 
-const isDirty = (base: StoredDocument, draft: Draft) => Object.keys(draftPatch(toDraft(base), draft)).length > 0
+const differs = (a: Draft, b: Draft) => Object.keys(draftPatch(a, b)).length > 0
+const isDirty = (base: StoredDocument, draft: Draft) => differs(toDraft(base), draft)
+/** A failed save is tried again after the next change – or is settled when the change is taken back. */
+const withoutFailure = (error: SaveError | null) => (error?.kind === 'failed' ? null : error)
 
 export class EditorController {
   readonly id: string
@@ -115,6 +119,12 @@ export class EditorController {
     const s = this.state
     const next = recipe(s.draft)
     if (next === s.draft) return
+    if (!differs(s.draft, next)) {
+      // Nothing changed (e.g. a field left without typing): no undo step, and what was undone can still be redone.
+      if (options.select !== undefined) this.select(options.select)
+      if (options.focus !== undefined) this.set({ focusId: options.focus })
+      return
+    }
     const now = Date.now()
     const coalesce = options.key !== undefined && options.key === this.lastKey && now - this.lastAt < COALESCE_MS
     this.lastKey = options.key ?? null
@@ -124,7 +134,7 @@ export class EditorController {
       dirty: isDirty(s.base, next),
       past: coalesce ? s.past : [...s.past, s.draft].slice(-HISTORY_LIMIT),
       future: [],
-      ...(s.error?.kind === 'failed' ? { error: null } : {}),
+      error: withoutFailure(s.error),
       ...(options.select !== undefined ? { selectedId: options.select } : {}),
       ...(options.focus !== undefined ? { focusId: options.focus } : {}),
     })
@@ -136,7 +146,13 @@ export class EditorController {
     const previous = s.past[s.past.length - 1]
     if (!previous) return
     this.lastKey = null
-    this.set({ draft: previous, past: s.past.slice(0, -1), future: [s.draft, ...s.future], dirty: isDirty(s.base, previous) })
+    this.set({
+      draft: previous,
+      past: s.past.slice(0, -1),
+      future: [s.draft, ...s.future],
+      dirty: isDirty(s.base, previous),
+      error: withoutFailure(s.error),
+    })
     this.scheduleSave()
   }
 
@@ -145,7 +161,13 @@ export class EditorController {
     const next = s.future[0]
     if (!next) return
     this.lastKey = null
-    this.set({ draft: next, past: [...s.past, s.draft], future: s.future.slice(1), dirty: isDirty(s.base, next) })
+    this.set({
+      draft: next,
+      past: [...s.past, s.draft],
+      future: s.future.slice(1),
+      dirty: isDirty(s.base, next),
+      error: withoutFailure(s.error),
+    })
     this.scheduleSave()
   }
 
@@ -194,7 +216,7 @@ export class EditorController {
     const s = this.state
     const patch = draftPatch(toDraft(s.base), s.draft)
     if (Object.keys(patch).length === 0) {
-      if (s.dirty) this.set({ dirty: false })
+      if (s.dirty || s.error?.kind === 'failed') this.set({ dirty: false, error: withoutFailure(s.error) })
       return true
     }
     const sent = s.draft
@@ -258,31 +280,38 @@ export class EditorController {
     this.set({ draft: toDraft(s.base), dirty: false, error: null, past: [], future: [] })
   }
 
-  /** Conflict: discard the local changes and load the latest version (undo brings them back). */
+  /**
+   * Conflict: discard the local changes and load the latest version. Undo brings my changed fields back on top of it;
+   * older undo steps are dropped – they are whole drafts and would silently revert the other change as well.
+   */
   async reload(): Promise<void> {
     this.clearTimer()
     const latest = await this.deps.load(this.id)
     const s = this.state
     const draft = toDraft(latest.document)
+    const mine: Draft = { ...draft, ...(draftPatch(toDraft(s.base), s.draft) as Partial<Draft>) }
+    this.lastKey = null
     this.set({
       base: latest.document,
       draft,
       dirty: false,
       error: null,
       serverChecks: latest.checks,
-      past: s.dirty ? [...s.past, s.draft].slice(-HISTORY_LIMIT) : s.past,
+      past: differs(draft, mine) ? [mine] : [],
       future: [],
     })
   }
 
-  /** Conflict: my changed fields win over the latest version, everything else is taken from it. */
+  /** Conflict: my changed fields win over the latest version, everything else is taken from it (undo: only mine go). */
   async overwrite(): Promise<boolean> {
     this.clearTimer()
     const latest = await this.deps.load(this.id)
     const s = this.state
-    const mine = draftPatch(toDraft(s.base), s.draft)
-    const draft = { ...toDraft(latest.document), ...mine } as Draft
-    this.set({ base: latest.document, draft, dirty: isDirty(latest.document, draft), error: null, serverChecks: latest.checks })
+    const theirs = toDraft(latest.document)
+    const draft: Draft = { ...theirs, ...(draftPatch(toDraft(s.base), s.draft) as Partial<Draft>) }
+    const dirty = differs(theirs, draft)
+    this.lastKey = null
+    this.set({ base: latest.document, draft, dirty, error: null, serverChecks: latest.checks, past: dirty ? [theirs] : [], future: [] })
     return this.save()
   }
 
@@ -303,13 +332,31 @@ export class EditorController {
    * A newer version from elsewhere (issue, status change in the list): taken over only if there are no local changes.
    * With local changes `base` stays where it is – the next save then fails with a version conflict and the conflict
    * dialog lets the user decide. (Moving `base` forward would make the next PATCH silently overwrite the other
-   * change with the stale values of the draft.)
+   * change with the stale values of the draft.) The undo steps are whole drafts of the older version, so they go: undoing
+   * must not revert a status, date or number set elsewhere.
    */
   adopt(result: DocumentResult): void {
     const s = this.state
     if (result.document.version < s.base.version) return
     if (s.dirty || s.saving || s.error !== null) return
-    this.set({ base: result.document, draft: toDraft(result.document), dirty: false, serverChecks: result.checks })
+    const newer = result.document.version > s.base.version
+    if (newer) this.lastKey = null
+    this.set({
+      base: result.document,
+      draft: toDraft(result.document),
+      dirty: false,
+      serverChecks: result.checks,
+      ...(newer ? { past: [], future: [] } : {}),
+    })
+  }
+
+  /**
+   * Loads the latest version and takes it over (see `adopt`), e.g. after a failed issue: the server may have moved the
+   * version on although nobody edited the document. Not reachable: nothing happens, the next save reports it.
+   */
+  async refresh(): Promise<void> {
+    const latest = await this.deps.load(this.id).catch(() => null)
+    if (latest) this.adopt(latest)
   }
 
   dispose(): void {
@@ -389,6 +436,18 @@ export function retryFailedSaves(): void {
   }
 }
 
+/** Saves everything that is not saved yet (before signing out). Returns false if something could not be saved. */
+export async function flushEditors(): Promise<boolean> {
+  const saved = await Promise.all(
+    allEditors().map(async (editor) => {
+      const ok = await editor.flush()
+      forgetIfSaved(editor, ok)
+      return ok
+    }),
+  )
+  return saved.every(Boolean)
+}
+
 /** Called once at startup: query cache for saved documents, tab „dirty“ markers, cleanup of closed tabs. */
 export function configureEditors(client: QueryClient): void {
   queryClient = client
@@ -401,14 +460,16 @@ export function configureEditors(client: QueryClient): void {
     const me = event.query.state.data as Me | null | undefined
     if (me === null) signedOut = true
     if (!me) return
-    if (userId !== null && userId !== me.id) resetEditors()
-    else if (signedOut && userId === me.id) retryFailedSaves()
+    if (userId !== null && userId !== me.id) {
+      resetEditors()
+      resetFormDrafts()
+    } else if (signedOut && userId === me.id) retryFailedSaves()
     signedOut = false
     userId = me.id
   })
   if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', (event) => {
-      if (allEditors().some((e) => e.pending)) event.preventDefault()
+      if (allEditors().some((e) => e.pending) || hasUnsavedForms()) event.preventDefault()
     })
     // Switching to another app/window: save right away instead of waiting for the autosave delay.
     document.addEventListener('visibilitychange', () => {
@@ -491,7 +552,14 @@ const editorOfTab = (tabId: string): EditorController | undefined => {
   return tab?.target.page === 'document' ? editors.get(tab.target.id) : undefined
 }
 
-/** Closes the tab and forgets its editor without saving („Verwerfen“). */
+/** Key of the unsaved form in a tab (master data of a customer). */
+const unsavedFormOfTab = (tabId: string): string | undefined => {
+  const tab = workspaceStore.getState().tabs.find((t) => t.id === tabId)
+  const key = tab?.target.page === 'customer' ? customerFormKey(tab.target.id) : undefined
+  return key && isFormDirty(key) ? key : undefined
+}
+
+/** Closes the tab and forgets its editor (or form input) without saving („Verwerfen“). */
 export function discardAndCloseTab(tabId: string): void {
   const editor = editorOfTab(tabId)
   if (editor) {
@@ -500,13 +568,16 @@ export function discardAndCloseTab(tabId: string): void {
     editor.dispose()
     notify()
   }
+  const form = unsavedFormOfTab(tabId)
+  if (form) clearFormDraft(form)
   workspaceStore.getState().closeTab(tabId)
 }
 
 /**
  * Closes a tab from the tab bar. A document with unsaved changes is saved first (awaited); if that fails (offline,
  * session expired, version conflict) the tab stays open and a toast offers „Erneut versuchen“ / „Verwerfen“ – closing a
- * tab never loses changes silently. Returns true if the tab was closed.
+ * tab never loses changes silently. A form with a „Speichern“ button (master data) is never saved on its own: the tab
+ * stays open and the toast offers „Verwerfen“. Returns true if the tab was closed.
  */
 export async function closeTabSafely(tabId: string): Promise<boolean> {
   if (tabId === HOME_TAB_ID) return false
@@ -538,6 +609,18 @@ export async function closeTabSafely(tabId: string): Promise<boolean> {
       })
       return false
     }
+  }
+  if (unsavedFormOfTab(tabId)) {
+    workspaceStore.getState().focusTab(tabId)
+    const title = workspaceStore.getState().tabs.find((t) => t.id === tabId)?.title ?? ''
+    toast.error('Nicht gespeichert – der Tab bleibt offen', {
+      id: `close-${tabId}`,
+      description: `„${title}“: Die Stammdaten wurden geändert – bitte im Tab speichern.`,
+      duration: Infinity,
+      className: 'toast-wide',
+      cancel: { label: 'Verwerfen', onClick: () => discardAndCloseTab(tabId) },
+    })
+    return false
   }
   toast.dismiss(`close-${tabId}`)
   return workspaceStore.getState().closeTab(tabId)

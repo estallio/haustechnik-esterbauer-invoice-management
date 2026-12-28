@@ -3,7 +3,7 @@
 import { getToolName, isToolUIPart } from 'ai'
 import type { UIMessage } from 'ai'
 import { Check, ChevronRight, Loader2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { ASSISTANT_ACTIONS, isAssistantAction } from '@hte/shared'
 import { previewUrl } from '@/features/documents/common'
 import { WorkspaceLink } from '@/workspace/links'
@@ -153,7 +153,8 @@ export function LiveStatus({ label, startedAt }: { label: string; startedAt: num
   )
 }
 
-export function MessageView({ message, streaming }: { message: UIMessage; streaming: boolean }) {
+/** Memoized: while an answer streams in, the messages before it are not rendered again. */
+export const MessageView = memo(function MessageView({ message }: { message: UIMessage; streaming: boolean }) {
   if (message.role === 'user') {
     const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
     return <div className="as-me">{text}</div>
@@ -213,4 +214,4 @@ export function MessageView({ message, streaming }: { message: UIMessage; stream
       )}
     </div>
   )
-}
+})

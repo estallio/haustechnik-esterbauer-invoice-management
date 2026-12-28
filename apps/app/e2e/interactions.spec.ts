@@ -40,6 +40,27 @@ test('middle click opens a document in a background tab, like a browser', async 
   await expect(tabs.first()).toHaveText(/Kunden/)
 })
 
+test('narrow window: every section of the settings can be reached, typed text survives leaving the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await signIn(page)
+  const nav = page.getByRole('navigation', { name: 'Bereiche' })
+  await nav.getByRole('button', { name: 'Einstellungen' }).click()
+  const sections = page.getByRole('navigation', { name: 'Einstellungsbereiche' })
+  for (const name of ['Nummernkreise', 'Import', 'Lieferanten', 'Firma & Bank']) {
+    await sections.getByRole('button', { name }).click()
+    await expect(sections.getByRole('button', { name })).toHaveAttribute('aria-current', 'true')
+  }
+  const website = page.getByLabel('Website')
+  await website.fill('ungespeichert.example')
+  await nav.getByRole('button', { name: 'Kunden', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Kunden' })).toBeVisible()
+  await nav.getByRole('button', { name: 'Einstellungen' }).click()
+  await expect(website).toHaveValue('ungespeichert.example')
+  await expect(page.getByRole('tab', { selected: true }).getByLabel('ungespeichert')).toBeVisible()
+  await page.getByRole('button', { name: 'Verwerfen' }).click()
+  await expect(website).not.toHaveValue('ungespeichert.example')
+})
+
 test('dragging a position: a steady drop line, nothing moves until the drop', async ({ page }) => {
   await signIn(page)
   const id = await page.evaluate(async () => {

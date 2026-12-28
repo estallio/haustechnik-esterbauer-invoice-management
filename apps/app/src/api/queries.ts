@@ -123,13 +123,16 @@ export function useSignIn() {
   })
 }
 
+/** Ends the session and forgets the loaded data – only once the server confirmed it (else the session is still valid). */
 export async function signOut(client: QueryClient): Promise<void> {
   try {
     await api.post('/api/auth/sign-out', {})
-  } finally {
-    client.clear()
-    client.setQueryData(qk.me, null)
+  } catch (error) {
+    // Session already gone: signed out as well.
+    if (!(error instanceof ApiError && error.status === 401)) throw error
   }
+  client.clear()
+  client.setQueryData(qk.me, null)
 }
 
 // ---------- Documents ----------
@@ -231,6 +234,8 @@ export function useIssueDocument() {
       client.setQueryData(qk.documents.detail(result.document.id), { document: result.document, checks: result.checks })
       return invalidate()
     },
+    // Failed: the document may still have a newer version (see `IssueDialog`).
+    onError: () => void invalidate(),
     // 422 `issue_blocked` / 409 are shown in the dialog.
     meta: { silent: true },
   })
@@ -253,6 +258,16 @@ export const useCustomers = (q: string) =>
   useQuery({
     queryKey: qk.customers.list(q),
     queryFn: ({ signal }) => api.get<Paged<Customer>>('/api/customers', { q, limit: 200 }, signal),
+    placeholderData: keepPreviousData,
+  })
+
+/** The customer list with all pages („Weitere laden“). */
+export const useCustomerList = (q: string) =>
+  useInfiniteQuery({
+    queryKey: [...qk.customers.list(q), 'pages'],
+    queryFn: ({ pageParam, signal }) => api.get<Paged<Customer>>('/api/customers', { q, limit: PAGE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined),
     placeholderData: keepPreviousData,
   })
 
@@ -298,8 +313,12 @@ export function useDeleteCustomer() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => api.delete<Customer>(`/api/customers/${encodeURIComponent(id)}`),
-    onSuccess: () =>
-      Promise.all([client.invalidateQueries({ queryKey: qk.customers.all }), client.invalidateQueries({ queryKey: qk.documents.all })]),
+    onSuccess: (_result, id) =>
+      Promise.all([
+        // The deleted customer is not refetched (it is gone; its tab is being closed).
+        client.invalidateQueries({ queryKey: qk.customers.all, predicate: (q) => !(q.queryKey[1] !== 'list' && q.queryKey[2] === id) }),
+        client.invalidateQueries({ queryKey: qk.documents.all }),
+      ]),
   })
 }
 

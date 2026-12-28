@@ -30,6 +30,7 @@ import { useUi } from '@/workspace/ui'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { DocumentStatus, TypeTag, docTitle, previewUrl } from './common'
 import { VIEW_FILTERS, useTodoDocuments } from './views'
+import { LoadError, loadFailed } from '@/components/LoadError'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 import { Choice } from '@/components/ui/choice'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -99,12 +100,20 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
     }
     return items
   }, [view, todoForView.items, list.data, filter.ids])
-  const total = view === 'todo' ? todoForView.items.length : (list.data?.pages[0]?.total ?? 0)
-  const loading = view === 'todo' ? todoForView.isLoading : list.isLoading
+  // Certain documents only: the API has no filter for ids, so further pages are loaded until all of them are found.
+  const { hasNextPage, isFetching, isError, fetchNextPage } = list
+  const searching = view !== 'todo' && filter.ids !== undefined && docs.length < filter.ids.length && hasNextPage && !isError
+  useEffect(() => {
+    if (searching && !isFetching) void fetchNextPage()
+  }, [searching, isFetching, fetchNextPage])
+  const total = view === 'todo' || filter.ids ? docs.length : (list.data?.pages[0]?.total ?? 0)
+  const loading = view === 'todo' ? todoForView.isLoading : list.isLoading || searching
+  const failed = view === 'todo' ? todoForView.isError : loadFailed(list)
 
   const rows: Row[] = useMemo(() => {
     const out: Row[] = []
     if (view === 'todo') {
+      if (failed && docs.length === 0) return out
       out.push({ kind: 'group', key: 'todo', label: `Zu erledigen · ${docs.length}`, tone: 'danger' })
       for (const doc of docs) out.push({ kind: 'doc', doc })
       return out
@@ -125,12 +134,19 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
       out.push({ kind: 'doc', doc })
     }
     return out
-  }, [docs, todoIds, view])
+  }, [docs, todoIds, view, failed])
 
   const visibleDocs = useMemo(() => rows.flatMap((r) => (r.kind === 'doc' ? [r.doc] : [])), [rows])
   const current = selection?.kind === 'documents' ? selection.currentId : null
   const checked = useMemo(() => (selection?.kind === 'documents' ? selection.ids : []), [selection])
   const checkedDocs = visibleDocs.filter((d) => checked.includes(d.id))
+  // The context pane shows sums of the selection: keep its documents as fresh as the list (saved, changed elsewhere).
+  useEffect(() => {
+    if (selection?.kind !== 'documents' || !selection.docs) return
+    const { docs: shown } = selection
+    if (shown.length === checkedDocs.length && shown.every((d, i) => d === checkedDocs[i])) return
+    select(tabId, { ...selection, docs: checkedDocs })
+  })
   const targetDocs = checkedDocs.length > 0 ? checkedDocs : visibleDocs.filter((d) => d.id === current)
   const single = targetDocs.length === 1 ? targetDocs[0]! : null
   const sumCents = checkedDocs.reduce((sum, d) => sum + d.totals.netCents, 0)
@@ -169,6 +185,8 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // Only for the list itself: checkboxes and the context menu (its events bubble through React) have their own keys.
+    if (event.target !== event.currentTarget) return
     const index = visibleDocs.findIndex((d) => d.id === current)
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -235,7 +253,9 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
               {checkedDocs.length} ausgewählt · {formatMoney(sumCents)}
             </span>
           ) : (
-            <span className="ctx idle">{loading ? 'Lädt …' : `${total} ${total === 1 ? 'Beleg' : 'Belege'}`}</span>
+            <span className="ctx idle">
+              {loading ? 'Lädt …' : failed && total === 0 ? 'Nicht geladen' : `${total} ${total === 1 ? 'Beleg' : 'Belege'}`}
+            </span>
           )}
           {view && (
             <span className="pill on mr-2 h-[26px]">
@@ -428,17 +448,24 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
             )}
           </tbody>
         </table>
-        {!loading && visibleDocs.length === 0 && (
+        {failed && (
+          <LoadError
+            className="items-center px-5 py-10 text-center"
+            title={visibleDocs.length > 0 ? 'Ein Teil der Belege konnte nicht geladen werden.' : 'Die Belege konnten nicht geladen werden.'}
+            query={view === 'todo' ? todoForView : list}
+          />
+        )}
+        {!loading && !failed && visibleDocs.length === 0 && (
           <div className="px-5 py-10 text-center text-ink-3">
-            {filter.q || filter.view || filter.type || filterCount
+            {filter.q || filter.view || filter.type || filter.ids || filterCount
               ? 'Keine Belege für diesen Filter.'
               : 'Noch keine Belege. Legen Sie ein Angebot an.'}
           </div>
         )}
-        {view !== 'todo' && list.hasNextPage && (
+        {view !== 'todo' && hasNextPage && !searching && (!filter.ids || isError) && (
           <div className="flex justify-center p-3">
             <Button variant="ghost" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
-              Weitere laden ({visibleDocs.length} von {total})
+              {filter.ids ? 'Weitere laden' : `Weitere laden (${visibleDocs.length} von ${total})`}
             </Button>
           </div>
         )}

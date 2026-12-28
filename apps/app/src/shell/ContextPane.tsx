@@ -78,7 +78,7 @@ function Hint({ children }: { children: ReactNode }) {
 function Details({ tab, selection, documentId }: { tab: WorkspaceTab; selection: Selection | undefined; documentId: string | null }) {
   switch (tab.target.page) {
     case 'documents': {
-      if (selection?.kind === 'documents' && selection.ids.length > 1 && selection.docs) return <SelectionSummary docs={selection.docs} />
+      if (selection?.kind === 'documents' && selection.docs && selection.docs.length > 1) return <SelectionSummary docs={selection.docs} />
       return documentId ? (
         <DocumentDetails id={documentId} showOpen />
       ) : (

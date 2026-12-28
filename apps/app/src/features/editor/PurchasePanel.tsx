@@ -1,6 +1,6 @@
 // UA-Preise: purchase price, supplier/article no. and markup of the selected line → suggested sales price
 // (`suggestSalesPrice`). Internal, never printed.
-import { calculateLineTotal, formatPercent, positionMargin, suggestSalesPrice } from '@hte/shared'
+import { calculateLineTotal, convertUnitPrice, formatPercent, positionMargin, suggestSalesPrice } from '@hte/shared'
 import type { Alternative } from '@hte/shared'
 import { EyeOff } from 'lucide-react'
 import { usePriceComparison } from '@/api/queries'
@@ -132,29 +132,44 @@ export function PurchasePanel({ line }: { line: Alternative }) {
       {comparison.data && comparison.data.offers.length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="say">Andere Großhändler:</span>
-          {comparison.data.offers.map((offer, index) => (
-            <button
-              key={`${offer.supplierId}:${offer.articleNo}`}
-              type="button"
-              className={cn('cmpc', index === comparison.data.cheapestIndex && 'best')}
-              title="Als Einkauf übernehmen"
-              onClick={() =>
-                setLine(editor, line.id, {
-                  priceSource: {
-                    ...source!,
-                    supplierId: offer.supplierId,
-                    supplierName: offer.supplierName,
-                    articleNo: offer.articleNo,
-                    listPriceCents: offer.listPriceCents,
-                    purchasePriceCents: offer.purchasePriceCents,
-                    date: offer.priceDate ?? today(),
-                  },
-                })
-              }
-            >
-              {offer.supplierName} {offer.purchasePriceCents !== null ? formatMoney(offer.purchasePriceCents, { currency: false }) : '–'}
-            </button>
-          ))}
+          {comparison.data.offers.map((offer, index) => {
+            // One supplier may price per piece, another per 100: take over the price for the unit of this line.
+            const per = source?.unitQuantity ?? 1
+            const convert = (cents: number | null) => (cents === null ? null : convertUnitPrice(cents, offer.unitQuantity, per))
+            const purchasePriceCents = convert(offer.purchasePriceCents)
+            const notConvertible = offer.purchasePriceCents !== null && purchasePriceCents === null
+            return (
+              <button
+                key={`${offer.supplierId}:${offer.articleNo}`}
+                type="button"
+                className={cn('cmpc', index === comparison.data.cheapestIndex && 'best')}
+                title={
+                  notConvertible
+                    ? `Preis gilt je ${offer.catalogUnit} und passt nicht zur Einheit dieser Position – den Artikel neu einfügen`
+                    : 'Als Einkauf übernehmen'
+                }
+                disabled={notConvertible}
+                onClick={() =>
+                  setLine(editor, line.id, {
+                    priceSource: {
+                      ...source!,
+                      supplierId: offer.supplierId,
+                      supplierName: offer.supplierName,
+                      articleNo: offer.articleNo,
+                      listPriceCents: convert(offer.listPriceCents),
+                      purchasePriceCents,
+                      date: offer.priceDate ?? today(),
+                    },
+                  })
+                }
+              >
+                {offer.supplierName}{' '}
+                {offer.purchasePriceCents !== null
+                  ? `${formatMoney(offer.purchasePriceCents, { currency: false })}${offer.unitQuantity > 1 || per > 1 ? ` / ${offer.catalogUnit}` : ''}`
+                  : '–'}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

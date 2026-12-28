@@ -5,10 +5,12 @@ import { formatMoney, formatPercent, formatQuantity, roundHalfUp } from '@hte/sh
  * German decimal input → number, `null` if it isn't a number (also trailing garbage like `1e3` – never cut off).
  * Accepts `1.234,56`, `1234,56`, `1234.56`, `€`/`%`/spaces, `−` or `-` as minus. Dots followed by groups of exactly
  * three digits are thousands separators (`1.234`, `12.345.678`) – unless the number starts with 0 (`0.125` = 0,125).
+ * A dot after the comma (English `1,234.56`) is rejected instead of being read as 1,23456.
  */
 export function parseDecimal(text: string): number | null {
   let s = text.replace(/[\s\u00a0€%]/g, '').replace(/[−–]/g, '-')
   if (s === '' || s === '-') return null
+  if (/,.*\./.test(s)) return null
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
   else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(s)) return null

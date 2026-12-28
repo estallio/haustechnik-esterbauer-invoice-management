@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatDate, formatDateTime, formatMoney } from '@/lib/format'
+import { formatDate, formatDateOf, formatDateTime, formatMoney } from '@/lib/format'
 import { useTab } from '@/workspace/TabContext'
 import { WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
@@ -66,7 +66,7 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
             {doc.issuedAt && (
               <span className="tag">
                 <Lock className="mr-1 size-3" aria-hidden="true" />
-                ausgestellt {formatDate(doc.issuedAt.slice(0, 10))}
+                ausgestellt {formatDateOf(doc.issuedAt)}
               </span>
             )}
           </div>

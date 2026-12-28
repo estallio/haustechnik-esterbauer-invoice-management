@@ -62,6 +62,12 @@ describe('progress', () => {
     expect(screen.getByText('(6×)')).toBeTruthy()
   })
 
+  it('an action whose call broke off is not shown as running', () => {
+    render(<MessageView streaming={false} message={message([{ type: 'tool-create_customer', toolCallId: 'x1', state: 'output-error', errorText: 'Abgebrochen.' }])} />)
+    expect(screen.getByRole('group', { name: 'Aktion: Neuer Kunde' })).not.toHaveAttribute('aria-busy')
+    expect(screen.getByText('Neuer Kunde: abgebrochen')).toBeTruthy()
+  })
+
   it('names what is happening right now', () => {
     expect(activityLabel(undefined)).toBe('Antwort wird vorbereitet …')
     expect(activityLabel(message([{ type: 'tool-search_items', toolCallId: 't', state: 'input-available', input: {} }]))).toBe('Suche Positionen …')

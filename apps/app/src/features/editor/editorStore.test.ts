@@ -152,6 +152,21 @@ describe('EditorController: newer versions from elsewhere', () => {
     expect(editor.state).toMatchObject({ dirty: false, base: { version: 2, status: 'SENT' }, draft: { status: 'SENT' } })
   })
 
+  it('refresh takes over the version of a failed issue, so the next save is no conflict', async () => {
+    const { editor, load, changeOnServer, server } = setup()
+    changeOnServer({}) // number reserved
+    changeOnServer({}) // … and released again
+    await editor.refresh()
+    expect(editor.state.base.version).toBe(3)
+    editor.edit((d) => ({ ...d, subject: 'Bad' }))
+    expect(await editor.save()).toBe(true)
+    expect(server()).toMatchObject({ subject: 'Bad', version: 4 })
+    // Server not reachable: nothing changes, nothing is thrown.
+    load.mockRejectedValueOnce(new ApiError(0, { error: 'network_error', message: 'offline' }))
+    await editor.refresh()
+    expect(editor.state).toMatchObject({ base: { version: 4 }, error: null })
+  })
+
   it('ignores a newer version while a save is running or failed', async () => {
     const { editor, patch, changeOnServer, server } = setup()
     patch.mockRejectedValueOnce(new ApiError(0, { error: 'network_error', message: 'offline' }))
@@ -161,5 +176,86 @@ describe('EditorController: newer versions from elsewhere', () => {
     changeOnServer({ projectName: 'anderswo' })
     editor.adopt(result(server()))
     expect(editor.state.base.version).toBe(1)
+  })
+})
+
+describe('EditorController: undo after a newer version from elsewhere', () => {
+  it('a taken over version ends the undo history – undo never reverts a status or number set elsewhere', async () => {
+    const { editor, patch, changeOnServer, server } = setup()
+    editor.edit((d) => ({ ...d, subject: 'Bad' }))
+    await editor.save()
+    editor.edit((d) => ({ ...d, subject: 'Badsanierung' }))
+    editor.undo()
+    changeOnServer({ status: 'SENT', number: '2026-077', date: '2026-12-05' })
+    editor.adopt(result(server()))
+    expect(editor.state).toMatchObject({ past: [], future: [] })
+    patch.mockClear()
+    editor.undo()
+    editor.redo()
+    await editor.save()
+    expect(patch).not.toHaveBeenCalled()
+    expect(server()).toMatchObject({ status: 'SENT', number: '2026-077', date: '2026-12-05' })
+  })
+
+  it('the own saved version coming back from the query cache keeps the history', async () => {
+    const { editor, server } = setup()
+    editor.edit((d) => ({ ...d, subject: 'Bad' }))
+    await editor.save()
+    editor.adopt(result(server()))
+    editor.undo()
+    expect(editor.state.draft.subject).toBe('')
+  })
+
+  it('undo after „Überschreiben“ takes back only my fields', async () => {
+    const { editor, changeOnServer, server } = setup()
+    editor.edit((d) => ({ ...d, headline: 'Früher' }))
+    editor.edit((d) => ({ ...d, subject: 'Mein Betreff' }))
+    changeOnServer({ status: 'SENT', projectName: 'von woanders' })
+    await editor.save()
+    await editor.overwrite()
+    editor.undo()
+    await editor.save()
+    expect(server()).toMatchObject({ status: 'SENT', projectName: 'von woanders', subject: '' })
+    expect(editor.state.past).toHaveLength(0)
+  })
+
+  it('undo after „Neu laden“ brings back only my fields', async () => {
+    const { editor, changeOnServer, server } = setup()
+    editor.edit((d) => ({ ...d, subject: 'Mein Betreff' }))
+    changeOnServer({ status: 'SENT', projectName: 'von woanders' })
+    await editor.save()
+    await editor.reload()
+    editor.undo()
+    await editor.save()
+    expect(server()).toMatchObject({ status: 'SENT', projectName: 'von woanders', subject: 'Mein Betreff' })
+  })
+})
+
+describe('EditorController: undo, failed saves and edits without a change', () => {
+  it('undo back to the saved state settles a failed save', async () => {
+    const { editor, patch } = setup()
+    patch.mockRejectedValueOnce(new ApiError(0, { error: 'network_error', message: 'offline' }))
+    editor.edit((d) => ({ ...d, subject: 'X' }))
+    await editor.save()
+    expect(editor.state.error?.kind).toBe('failed')
+    editor.undo()
+    expect(editor.state).toMatchObject({ dirty: false, error: null })
+    expect(editor.pending).toBe(false)
+    // Redo: unsaved again, saved by the autosave.
+    editor.redo()
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(editor.state).toMatchObject({ dirty: false, error: null, base: { subject: 'X' } })
+  })
+
+  it('an edit that changes nothing keeps redo and adds no undo step', () => {
+    const { editor } = setup()
+    editor.edit((d) => ({ ...d, subject: 'neu' }))
+    editor.undo()
+    editor.edit((d) => ({ ...d, discountPercent: d.discountPercent, items: [...d.items] }), { select: 'x' })
+    expect(editor.state.past).toHaveLength(0)
+    expect(editor.state.future).toHaveLength(1)
+    expect(editor.state.selectedId).toBe('x')
+    editor.redo()
+    expect(editor.state.draft.subject).toBe('neu')
   })
 })

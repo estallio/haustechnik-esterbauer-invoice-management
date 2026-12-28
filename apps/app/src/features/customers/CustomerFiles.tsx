@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { formatBytes, formatDate } from '@/lib/format'
+import { formatBytes, formatDateOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 function FileIcon({ file }: { file: FileInfo }) {
@@ -110,7 +110,7 @@ export function CustomerFiles({ customerId }: { customerId: string }) {
                   </span>
                 )}
                 <span className="truncate">
-                  {formatDate(file.createdAt.slice(0, 10))} · {formatBytes(file.sizeBytes)}
+                  {formatDateOf(file.createdAt)} · {formatBytes(file.sizeBytes)}
                 </span>
               </div>
               <div className="flex gap-1">

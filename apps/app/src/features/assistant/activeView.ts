@@ -15,6 +15,6 @@ export function buildActiveView(): ActiveView {
   else if (selection?.kind === 'article') sel = { kind: 'article', ids: [`${selection.supplierId}:${selection.articleNo}`] }
   const active = view.tabs.find((t) => t.id === view.activeTabId)
   const editor = active?.target.page === 'document' ? editorContextFor(active.target.id) : undefined
-  const notes = pending.takeNotes()
+  const notes = pending.notes()
   return { ...view, ...(sel ? { selection: sel } : {}), ...(editor ? { editor } : {}), ...(notes.length ? { notes: notes.slice(-20) } : {}) }
 }

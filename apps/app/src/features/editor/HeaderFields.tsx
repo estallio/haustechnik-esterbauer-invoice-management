@@ -169,6 +169,9 @@ export function HeaderFields({ readOnly }: { readOnly: boolean }) {
   )
 }
 
+/** List entry „Neuen Kunden anlegen“ (the others have the customer's id). */
+const NEW_CUSTOMER = '__new'
+
 function CustomerPicker({
   draft,
   readOnly,
@@ -185,6 +188,9 @@ function CustomerPicker({
   const customers = useCustomers(q)
   const create = useCreateCustomer()
   const [creating, setCreating] = useState<string | null>(null)
+  const [marked, setMarked] = useState('')
+  // The list still shows the result of an earlier text.
+  const stale = text.trim() !== q || customers.isPlaceholderData
 
   const choose = (customer: Customer) => {
     editor.edit((d) => ({
@@ -223,7 +229,15 @@ function CustomerPicker({
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-[380px] p-0">
-          <Command shouldFilter={false}>
+          <Command
+            shouldFilter={false}
+            value={marked}
+            onValueChange={setMarked}
+            onKeyDown={(e) => {
+              // Enter must not take a customer who doesn't match what was typed.
+              if (e.key === 'Enter' && stale && marked !== NEW_CUSTOMER) e.preventDefault()
+            }}
+          >
             <CommandInput placeholder="Name, Ort oder Kundennummer" value={text} onValueChange={setText} aria-label="Kunden suchen" />
             <CommandList>
               <CommandEmpty>{customers.isFetching ? 'Sucht …' : 'Kein Kunde gefunden.'}</CommandEmpty>
@@ -240,7 +254,7 @@ function CustomerPicker({
               </CommandGroup>
               <CommandGroup>
                 <CommandItem
-                  value="__new"
+                  value={NEW_CUSTOMER}
                   onSelect={() => {
                     setOpen(false)
                     setCreating(text.trim())

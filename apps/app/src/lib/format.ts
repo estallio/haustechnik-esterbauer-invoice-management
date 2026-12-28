@@ -33,6 +33,9 @@ export function monthLabel(isoDate: string): string {
   return `${MONTHS[Number(isoDate.slice(5, 7)) - 1]} ${isoDate.slice(0, 4)}`
 }
 
+/** Calendar date of a timestamp in Vienna: `2026-12-01T23:30:00Z` → `02.12.2026`. */
+export const formatDateOf = (iso: string): string => formatDate(isoDateInTimeZone(iso))
+
 /** `2026-12-02T09:42:00Z` → `02.12.2026, 10:42` (Vienna). */
 export function formatDateTime(iso: string): string {
   return new Intl.DateTimeFormat('de-AT', {

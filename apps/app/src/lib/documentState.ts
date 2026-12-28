@@ -1,4 +1,5 @@
 // Status shown in lists: the stored status plus due dates (overdue invoices, offers waiting at the customer).
+import { isoDateInTimeZone } from '@hte/shared'
 import type { DocumentSummary } from '@/api/types'
 import { addDays, daysBetween, today } from './format'
 
@@ -24,7 +25,7 @@ export function documentState(doc: Summary, now = today()): DocumentState {
       case 'DRAFT':
         return { label: doc.statusLabel, tone: 'draft', todo: false }
       case 'SENT': {
-        const from = doc.issuedAt ? doc.issuedAt.slice(0, 10) : doc.date
+        const from = doc.issuedAt ? isoDateInTimeZone(doc.issuedAt) : doc.date
         const overdue = daysBetween(addDays(from, PAYMENT_TERM_DAYS), now)
         if (overdue > 0) return { label: `${overdue} ${overdue === 1 ? 'Tag' : 'Tage'} überfällig`, tone: 'late', todo: true }
         return { label: 'Offen', tone: 'open', todo: false }

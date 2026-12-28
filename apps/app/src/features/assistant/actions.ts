@@ -42,9 +42,17 @@ export interface Undo {
   run(): Promise<string>
 }
 
+/** State of a record: `version` (documents) or `updatedAt` (customers, sites). */
+export type Stamp = string | number
+
 export interface ExecResult {
   outcome: ActionOutcome
   undo?: Undo
+  /**
+   * The record this action created or changed, with its stamp before and after. Left out when somebody else's change
+   * may have been saved along: the record then no longer counts as „only touched by this chat“ (see `stillAsCreated`).
+   */
+  touched?: { id: string; before?: Stamp; after: Stamp }
 }
 
 export interface PreparedAction {
@@ -194,6 +202,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
                 email: customer.email,
                 phone: customer.phone,
               },
+              touched: { id: customer.id, after: customer.updatedAt },
               undo: {
                 async run() {
                   const [now, overview] = await Promise.all([
@@ -227,6 +236,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
             deps.flash([flashKey(`customer:${customer.id}`)])
             return {
               outcome: { status: 'executed', summary: `Kunde „${firstLine(customer.name)}“ geändert (${changed.join(', ')}).`, customerId: customer.id },
+              touched: { id: customer.id, before: before.updatedAt, after: customer.updatedAt },
               undo: {
                 async run() {
                   const now = await deps.api.get<Customer>(`/api/customers/${enc(customer.id)}`)
@@ -274,6 +284,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
             deps.flash([flashKey(`site:${site.id}`)])
             return {
               outcome: { status: 'executed', summary: `Standort „${site.name}“ angelegt.`, siteId: site.id, customerId: input.customerId },
+              touched: { id: site.id, after: site.updatedAt },
               undo: {
                 async run() {
                   await deps.api.delete(`${base}/${enc(site.id)}`)
@@ -301,6 +312,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
             deps.flash([flashKey(`site:${site.id}`)])
             return {
               outcome: { status: 'executed', summary: `Standort „${site.name}“ geändert.`, siteId: site.id, customerId: input.customerId },
+              touched: { id: site.id, before: before.updatedAt, after: site.updatedAt },
               undo: {
                 async run() {
                   const previous = Object.fromEntries(Object.keys(body).map((k) => [k, before[k as keyof Site]]))
@@ -353,6 +365,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
                 tabId,
                 checks: checkMessages(checks),
               },
+              touched: { id: document.id, after: document.version },
               undo: deleteCreatedDocument(deps, document),
             }
           },
@@ -370,6 +383,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
             deps.flash([`[data-editor="${document.id}"] .ph`])
             return {
               outcome: { status: 'executed', summary: `Kopie angelegt und geöffnet: ${docName(document)}.`, documentId: document.id, number: document.number, tabId },
+              touched: { id: document.id, after: document.version },
               undo: deleteCreatedDocument(deps, document),
             }
           },
@@ -410,6 +424,7 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
                 tabId,
                 checks: checkMessages(result.checks ?? []),
               },
+              touched: { id: result.invoice.id, after: result.invoice.version },
               // Undo: delete the invoice and give the offer its status back.
               undo: deleteCreatedDocument(deps, result.invoice, async () => {
                 const { document: now } = await deps.api.get<DocumentResult>(`/api/documents/${enc(input.offerId)}`)
@@ -468,7 +483,14 @@ export async function prepareAction(name: AssistantActionName, raw: unknown, dep
           }),
           async execute() {
             await flushIfOpen(deps, input.documentId)
-            const result = await deps.api.post<IssueResult>(`/api/documents/${enc(input.documentId)}/issue`, { version: document.version })
+            let result: IssueResult
+            try {
+              result = await deps.api.post<IssueResult>(`/api/documents/${enc(input.documentId)}/issue`, { version: document.version })
+            } catch (error) {
+              // A failed issue may still have moved the version on: the open editor takes it over, or its next save conflicts.
+              await deps.getEditor(input.documentId)?.refresh()
+              throw error
+            }
             deps.getEditor(input.documentId)?.adopt({ document: result.document, checks: result.checks })
             deps.invalidate('documents')
             deps.flash([`[data-editor="${document.id}"] .ph`])
@@ -523,6 +545,8 @@ function prepareEditorAction(name: EditorActionName, raw: unknown, deps: ActionD
     async execute() {
       const editor = await deps.ensureEditor(documentId)
       const doc = editor.state.base
+      // Edits of the user that are saved along make the document more than this chat's own work.
+      const untouched = !editor.pending
       const changes = name === 'update_document' ? (input.changes as Record<string, unknown>) : {}
       const statusOnly = name === 'update_document' && Object.keys(changes).every((k) => k === 'status' || changes[k] === undefined)
       if (doc.issuedAt && !statusOnly && !editor.state.unlocked)
@@ -562,7 +586,8 @@ function prepareEditorAction(name: EditorActionName, raw: unknown, deps: ActionD
           .map((k) => headerSelector(documentId, k)),
       ])
       const saved = await editor.flush()
-      const { draft } = editor.state
+      const { draft, base } = editor.state
+      const onlyThisAction = untouched && saved && base.version === doc.version + 1 && editor.state.past.at(-1) === prior
       const totals = calculateDocumentTotals({ items: draft.items, vatRate: draft.vatRate, discountPercent: draft.discountPercent, reverseCharge: draft.reverseCharge })
       return {
         outcome: {
@@ -577,6 +602,7 @@ function prepareEditorAction(name: EditorActionName, raw: unknown, deps: ActionD
           ...(plan.warnings.length ? { warnings: plan.warnings } : {}),
           checks: checkMessages(editor.state.serverChecks),
         },
+        ...(onlyThisAction ? { touched: { id: documentId, before: doc.version, after: base.version } } : {}),
         undo: {
           async run() {
             const current = deps.getEditor(documentId)
@@ -593,6 +619,42 @@ function prepareEditorAction(name: EditorActionName, raw: unknown, deps: ActionD
         },
       }
     },
+  }
+}
+
+/**
+ * Whether a record created in this chat is still only this chat's work, so deleting it again just takes that step back
+ * (no card). `stamp`: its state after the chat's last action on it. Anything else – issued, changed by someone, a
+ * customer that meanwhile has documents, sites or files, not loadable – is false: the card is shown.
+ */
+export async function stillAsCreated(name: AssistantActionName, raw: unknown, stamp: Stamp | undefined, deps: ActionDeps = defaultActionDeps()): Promise<boolean> {
+  if (stamp === undefined) return false
+  try {
+    switch (name) {
+      case 'delete_document': {
+        const { documentId } = parseActionInput(name, raw)
+        if (deps.getEditor(documentId)?.pending) return false
+        const [{ document }, files] = await Promise.all([
+          deps.api.get<DocumentResult>(`/api/documents/${enc(documentId)}`),
+          deps.api.get<{ items: unknown[] }>(`/api/documents/${enc(documentId)}/files`),
+        ])
+        return document.issuedAt === null && document.version === stamp && files.items.length === 0
+      }
+      case 'delete_customer': {
+        const { customerId } = parseActionInput(name, raw)
+        const now = await deps.api.get<CustomerOverview>(`/api/customers/${enc(customerId)}/overview`)
+        return now.customer.updatedAt === stamp && now.offers.count === 0 && now.invoices.count === 0 && now.sites.length === 0 && now.fileCount === 0
+      }
+      case 'delete_site': {
+        const { customerId, siteId } = parseActionInput(name, raw)
+        const { items } = await deps.api.get<{ items: Site[] }>(`/api/customers/${enc(customerId)}/sites`)
+        return items.find((s) => s.id === siteId)?.updatedAt === stamp
+      }
+      default:
+        return false
+    }
+  } catch {
+    return false
   }
 }
 

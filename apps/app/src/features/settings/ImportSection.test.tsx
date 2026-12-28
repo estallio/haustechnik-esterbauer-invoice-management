@@ -102,4 +102,29 @@ describe('settings → import', () => {
     expect((form.get('file') as File).name).toBe('holter.zip')
     expect(form.get('mode')).toBe('auto')
   })
+
+  it('the log says how many net prices a new list removed', async () => {
+    setup((call) => {
+      if (!call.url.startsWith('/api/catalog/imports')) return json(200, { items: [] })
+      const stats = { articles: 0, deleted: 0, texts: 0, promos: 0, groups: 0, discountGroups: 0, listPrices: 0, errors: 0 }
+      return json(200, {
+        items: [
+          {
+            id: 'imp-1',
+            supplierId: 'sup-1',
+            fileName: 'Datpreis.001',
+            mode: 'full',
+            status: 'done',
+            catalogDate: null,
+            info: '',
+            stats: { ...stats, netPrices: 1200, netPricesRemoved: 300, discountGroupsRemoved: 0 },
+            errors: [],
+            startedAt: '2026-12-11T10:00:00Z',
+            finishedAt: '2026-12-11T10:01:00Z',
+          },
+        ],
+      })
+    })
+    expect(await screen.findByText(/Nettopreise, 300 Nettopreise entfernt/)).toBeInTheDocument()
+  })
 })

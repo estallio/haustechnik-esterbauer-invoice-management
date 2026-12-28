@@ -7,12 +7,13 @@ import { toast } from 'sonner'
 import type { KeyboardEvent } from 'react'
 import { useArticleSearch, useSuppliers } from '@/api/queries'
 import type { Article } from '@/api/types'
-import { formatMoney } from '@/lib/format'
+import { formatDateOf, formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
 import { useTab } from '@/workspace/TabContext'
 import { articleLine, insertLine } from '@/features/editor/commands'
 import { ensureEditor } from '@/features/editor/editorStore'
+import { hasPrice } from '@/features/editor/model'
 import { errorMessage } from '@/lib/errors'
 import { useWorkspace, workspaceStore } from '@/workspace/store'
 import type { WorkspaceTab } from '@/workspace/store'
@@ -72,6 +73,7 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
         description: articleText(article),
         action: { label: 'Zum Beleg', onClick: () => workspaceStore.getState().focusTab(tab.id) },
       })
+      if (!hasPrice(article)) toast.warning('Für diesen Artikel ist kein Preis bekannt – bitte eintragen.')
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -112,11 +114,7 @@ export function CatalogPage({ target }: { target: Extract<AppTarget, { page: 'ca
           .map((s) => {
             const latest = s.dataStatus.changes ?? s.dataStatus.catalog
             return (
-              <div
-                key={s.id}
-                className="say px-2.5"
-                title={latest ? `eingelesen ${formatDate(latest.importedAt.slice(0, 10))}` : undefined}
-              >
+              <div key={s.id} className="say px-2.5" title={latest ? `eingelesen ${formatDateOf(latest.importedAt)}` : undefined}>
                 {s.name}: Stand {latest?.catalogDate ? formatDate(latest.catalogDate) : '—'}
                 {s.lastImport?.status === 'running' ? ' · Import läuft' : ''}
               </div>

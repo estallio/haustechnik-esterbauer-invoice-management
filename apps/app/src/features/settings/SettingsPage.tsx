@@ -2,12 +2,14 @@
 import { formatDocumentNumber, validateNumberPattern } from '@hte/shared'
 import type { Company, NumberRanges } from '@hte/shared'
 import { Building2, Hash, Search, Truck, Upload } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useCompanySettings, useMe, useNumberRanges, useSettingsMutations } from '@/api/queries'
+import { LoadError } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { COMPANY_FORM_KEY, NUMBERS_FORM_KEY, useFormDraft } from '@/workspace/formDrafts'
 import { useTab } from '@/workspace/TabContext'
 import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
@@ -40,13 +42,14 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
   const visible = SECTIONS.filter((s) => !filter || `${s.label} ${s.keywords}`.toLowerCase().includes(filter.toLowerCase()))
 
   return (
-    <div className="flex min-h-0 flex-1">
+    // Narrow windows: the sections are a row above the content instead of a column next to it.
+    <div className="flex min-h-0 flex-1 max-[1100px]:flex-col">
       <nav
-        className="sn flex w-[230px] flex-none flex-col gap-0.5 border-r border-line px-2.5 py-4 max-[1100px]:hidden"
+        className="sn flex w-[230px] flex-none flex-col gap-0.5 border-r border-line px-2.5 py-4 max-[1100px]:w-full max-[1100px]:flex-row max-[1100px]:items-center max-[1100px]:overflow-x-auto max-[1100px]:border-r-0 max-[1100px]:border-b max-[1100px]:px-5 max-[1100px]:py-2.5"
         aria-label="Einstellungsbereiche"
       >
-        <div className="h px-2.5 pb-2.5 text-[19px]">Einstellungen</div>
-        <label className="srch mb-2.5 h-8">
+        <div className="h px-2.5 pb-2.5 text-[19px] max-[1100px]:hidden">Einstellungen</div>
+        <label className="srch mb-2.5 h-8 flex-none max-[1100px]:order-last max-[1100px]:mb-0 max-[1100px]:ml-auto max-[1100px]:w-[190px]">
           <Search className="size-4 flex-none" aria-hidden="true" />
           <input
             type="search"
@@ -60,6 +63,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
           <button
             key={s.id}
             type="button"
+            className="max-[1100px]:w-auto! max-[1100px]:flex-none max-[1100px]:whitespace-nowrap"
             aria-current={section === s.id ? 'true' : undefined}
             onClick={() => workspaceStore.getState().updateTarget(tabId, { page: 'settings', section: s.id })}
           >
@@ -109,19 +113,39 @@ const emptyCompany: Company = { name: '', address: '', place: '', tel: '', email
 function CompanySection({ readOnly }: { readOnly: boolean }) {
   const company = useCompanySettings()
   const { company: save } = useSettingsMutations()
-  const [values, setValues] = useState<Company>(emptyCompany)
-  useEffect(() => {
-    if (company.data !== undefined) setValues(company.data ?? emptyCompany)
-  }, [company.data])
-  const dirty = JSON.stringify(values) !== JSON.stringify(company.data ?? emptyCompany)
+  const { values, dirty, setValues, discard, sending } = useFormDraft<Company>(
+    COMPANY_FORM_KEY,
+    company.data === undefined ? null : (company.data ?? emptyCompany),
+  )
+  const title = <h1 className="h m-0 text-[21px]">Firma &amp; Bank</h1>
+  // Never an empty form before the data is there: saving it would overwrite the real company data with blanks.
+  if (!values)
+    return (
+      <>
+        {title}
+        {company.isError ? (
+          <LoadError title="Die Firmendaten konnten nicht geladen werden." query={company} />
+        ) : (
+          <div className="say">Lädt …</div>
+        )}
+      </>
+    )
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate(values, { onSuccess: () => toast.success('Firmendaten gespeichert') })
+    const done = sending()
+    // The promise also settles when the tab was switched meanwhile; errors: toast by the mutation cache.
+    save.mutateAsync(values).then(
+      () => {
+        done()
+        toast.success('Firmendaten gespeichert')
+      },
+      () => undefined,
+    )
   }
   return (
     <>
-      <h1 className="h m-0 text-[21px]">Firma &amp; Bank</h1>
+      {title}
       <form className="sx" aria-label="Firmendaten" onSubmit={submit}>
         <h2>Firmendaten</h2>
         {company.data === null && <div className="say text-warn">Noch keine Firmendaten – ohne sie kann kein PDF erstellt werden.</div>}
@@ -144,7 +168,7 @@ function CompanySection({ readOnly }: { readOnly: boolean }) {
         <div className="say">Erscheinen im Kopf und in der Fußzeile jedes PDFs. Die UID des Absenders ist auf Rechnungen Pflicht.</div>
         {!readOnly && (
           <div className="flex justify-end gap-2">
-            <Button type="button" disabled={!dirty} onClick={() => setValues(company.data ?? emptyCompany)}>
+            <Button type="button" disabled={!dirty} onClick={discard}>
               Verwerfen
             </Button>
             <Button type="submit" variant="primary" disabled={!dirty || save.isPending}>
@@ -181,17 +205,19 @@ function example(pattern: string): string {
 function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
   const ranges = useNumberRanges()
   const { numberRanges: save } = useSettingsMutations()
-  const [values, setValues] = useState<RangeValues | null>(null)
-  useEffect(() => {
-    if (ranges.data) setValues(rangeValues(ranges.data))
-  }, [ranges.data])
-  if (!values || !ranges.data) return <div className="say">Lädt …</div>
+  const { values, dirty, setValues, discard, sending } = useFormDraft<RangeValues>(
+    NUMBERS_FORM_KEY,
+    ranges.data ? rangeValues(ranges.data) : null,
+  )
+  if (!values) {
+    if (ranges.isError) return <LoadError title="Die Nummernkreise konnten nicht geladen werden." query={ranges} />
+    return <div className="say">Lädt …</div>
+  }
   const errors = {
     OFFER: validateNumberPattern(values.OFFER),
     INVOICE: validateNumberPattern(values.INVOICE),
     CUSTOMER: validateNumberPattern(values.CUSTOMER),
   }
-  const dirty = JSON.stringify(values) !== JSON.stringify(rangeValues(ranges.data))
   const valid = !errors.OFFER && !errors.INVOICE && !errors.CUSTOMER
 
   const field = (key: 'OFFER' | 'INVOICE' | 'CUSTOMER', label: string, assign?: 'offerAssign' | 'invoiceAssign') => (
@@ -234,13 +260,18 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
         aria-label="Nummernkreise"
         onSubmit={(e) => {
           e.preventDefault()
-          save.mutate(
-            {
-              OFFER: { pattern: values.OFFER, assignOn: values.offerAssign },
-              INVOICE: { pattern: values.INVOICE, assignOn: values.invoiceAssign },
-              CUSTOMER: { pattern: values.CUSTOMER },
+          const done = sending()
+          const input = {
+            OFFER: { pattern: values.OFFER, assignOn: values.offerAssign },
+            INVOICE: { pattern: values.INVOICE, assignOn: values.invoiceAssign },
+            CUSTOMER: { pattern: values.CUSTOMER },
+          }
+          save.mutateAsync(input).then(
+            () => {
+              done()
+              toast.success('Nummernkreise gespeichert')
             },
-            { onSuccess: () => toast.success('Nummernkreise gespeichert') },
+            () => undefined,
           )
         }}
       >
@@ -257,7 +288,7 @@ function NumberRangesSection({ readOnly }: { readOnly: boolean }) {
         </div>
         {!readOnly && (
           <div className="flex justify-end gap-2">
-            <Button type="button" disabled={!dirty} onClick={() => setValues(rangeValues(ranges.data))}>
+            <Button type="button" disabled={!dirty} onClick={discard}>
               Verwerfen
             </Button>
             <Button type="submit" variant="primary" disabled={!dirty || !valid || save.isPending}>

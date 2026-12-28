@@ -21,7 +21,7 @@ const ACTION_LABELS: Record<MailboxMessage['action'], string> = {
   failed: 'fehlgeschlagen',
 }
 
-const empty = { host: '', port: '', secure: true, username: '', password: '', folder: 'INBOX' }
+const empty = { host: '', port: '', secure: true, username: '', password: '', folder: 'INBOX', forwarders: '' }
 
 export function MailboxSection({ readOnly }: { readOnly: boolean }) {
   const mailbox = useMailbox(!readOnly)
@@ -49,8 +49,16 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
     secure: values.secure,
     username: values.username.trim(),
     folder: values.folder.trim() || 'INBOX',
+    forwarders: values.forwarders.trim(),
     ...(values.password ? { password: values.password } : {}),
   })
+  // The stored password only goes to the server and user it was entered for.
+  const loginChanged =
+    stored !== null &&
+    (values.host.trim() !== stored.host ||
+      Number(values.port.trim() || (values.secure ? 993 : 143)) !== stored.port ||
+      values.username.trim() !== stored.username)
+  const incomplete = !values.host.trim() || !values.username.trim() || ((!stored || loginChanged) && !values.password)
   const open = () => {
     setValues(
       stored
@@ -61,6 +69,7 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
             username: stored.username,
             password: '',
             folder: stored.folder,
+            forwarders: stored.forwarders,
           }
         : empty,
     )
@@ -90,7 +99,11 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
       {tested.result === 'ok' ? 'Verbindung erfolgreich' : 'Verbindung fehlgeschlagen'}: {tested.message}
     </div>
   )
-  const field = (key: 'host' | 'port' | 'username' | 'folder', label: string, extra: { placeholder?: string; wide?: boolean } = {}) => (
+  const field = (
+    key: 'host' | 'port' | 'username' | 'folder' | 'forwarders',
+    label: string,
+    extra: { placeholder?: string; wide?: boolean; help?: string } = {},
+  ) => (
     <div className={extra.wide ? 'fld col-span-2 max-[700px]:col-span-1' : 'fld'}>
       <label className="lbl" htmlFor={`mailbox-${key}`}>
         {label}
@@ -100,8 +113,14 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
         value={values[key]}
         placeholder={extra.placeholder}
         autoComplete="off"
+        aria-describedby={extra.help ? `mailbox-${key}-help` : undefined}
         onChange={(e) => setValues({ ...values, [key]: e.target.value })}
       />
+      {extra.help && (
+        <div id={`mailbox-${key}-help`} className="say">
+          {extra.help}
+        </div>
+      )}
     </div>
   )
 
@@ -129,7 +148,7 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
                 type="password"
                 autoComplete="new-password"
                 value={values.password}
-                placeholder={stored ? 'leer lassen = unverändert' : ''}
+                placeholder={loginChanged ? 'neu eingeben (Zugang geändert)' : stored ? 'leer lassen = unverändert' : ''}
                 onChange={(e) => setValues({ ...values, password: e.target.value })}
               />
             </div>
@@ -138,25 +157,21 @@ export function MailboxSection({ readOnly }: { readOnly: boolean }) {
               <Checkbox checked={values.secure} onCheckedChange={(v) => setValues({ ...values, secure: v === true })} />
               Verschlüsselt (SSL/TLS)
             </label>
+            {field('forwarders', 'Weitergeleitet von', {
+              placeholder: 'chef@firma.at, firma.at',
+              wide: true,
+              help: 'Adressen oder Domains, die Lieferanten-Mails hierher weiterleiten – nur bei ihnen zählt der ursprüngliche Absender.',
+            })}
           </div>
           {testResult}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              className="mr-auto"
-              disabled={test.isPending || !values.host.trim() || !values.username.trim() || (!stored && !values.password)}
-              onClick={() => runTest(form())}
-            >
+            <Button type="button" className="mr-auto" disabled={test.isPending || incomplete} onClick={() => runTest(form())}>
               {test.isPending ? 'Teste …' : 'Verbindung testen'}
             </Button>
             <Button type="button" onClick={close}>
               Abbrechen
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={save.isPending || !values.host.trim() || !values.username.trim() || (!stored && !values.password)}
-            >
+            <Button type="submit" variant="primary" disabled={save.isPending || incomplete}>
               Speichern
             </Button>
           </div>

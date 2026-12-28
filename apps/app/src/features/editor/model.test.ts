@@ -175,6 +175,13 @@ describe('lines, pricing, patch', () => {
     expect(withPurchase(source, { purchasePriceCents: null }, '2026-12-02')).toBeNull()
   })
 
+  it('keeps a markup typed before the purchase price', () => {
+    const source = withPurchase(null, { markupPercent: 25 }, '2026-12-02')
+    expect(source).toMatchObject({ markupPercent: 25, purchasePriceCents: null })
+    expect(withPurchase(source, { purchasePriceCents: 1000 }, '2026-12-02')).toMatchObject({ markupPercent: 25, purchasePriceCents: 1000 })
+    expect(withPurchase(source, { markupPercent: null }, '2026-12-02')).toBeNull()
+  })
+
   it('sends only changed fields', () => {
     const base = {
       type: 'OFFER',

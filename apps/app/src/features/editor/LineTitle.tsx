@@ -1,7 +1,7 @@
 // Title of a position/alternative. In a new line (no price yet) typing searches the supplier catalogs and the own
 // documents at the same time (U-Suche): ↑↓ choose, ↵ take over, Alt ↵ as alternative to the position above, Esc/Tab
 // keeps the typed text as free text.
-import { formatPercent, unitText } from '@hte/shared'
+import { formatPercent, formatQuantity, unitText } from '@hte/shared'
 import type { Alternative } from '@hte/shared'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
@@ -19,7 +19,7 @@ import { DEFAULT_MARKUP_PERCENT, articleLine, insertLine, setLine } from './comm
 import { useEditor } from './context'
 import { useEditorState } from './editorStore'
 import { peekLive } from './live'
-import { findItem, shortPos } from './model'
+import { findItem, hasPrice, offeredQuantity, shortPos } from './model'
 import type { LineFields } from './model'
 
 type Article = ArticleSearchResult['items'][number]
@@ -72,6 +72,9 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
     ...(catalog.data?.items ?? []).map((article): Option => ({ kind: 'article', article })),
   ]
   const open = enabled && options.length > 0
+  /** Found for the text as it is now, not for an earlier one that is still shown while the new search runs. */
+  const isCurrent = (option: Option) =>
+    line.title.trim() === q && !(option.kind === 'own' ? own.isPlaceholderData : catalog.isPlaceholderData)
 
   useEffect(() => setActive(0), [q])
   useEffect(() => {
@@ -84,11 +87,18 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
   const pick = async (option: Option, asAlternative: boolean) => {
     setDismissed(true)
     try {
-      const fields = option.kind === 'article' ? articleLine(option.article, line.quantity) : await ownLine(option.hit)
+      const quantity = option.kind === 'article' ? offeredQuantity(option.article, line.quantity) : line.quantity
+      const fields = option.kind === 'article' ? articleLine(option.article, quantity) : await ownLine(option.hit)
       const items = editor.state.draft.items
       const above = asAlternative ? previousPositionId(items, line.id) : null
       if (asAlternative && !above) toast.info('Keine Position darüber – als Position übernommen.')
       insertLine(editor, fields, above ? { replaceId: line.id, alternativeOf: above } : { replaceId: line.id })
+      if (option.kind === 'article' && quantity !== line.quantity) {
+        toast.info(`Menge umgerechnet: ${formatQuantity(line.quantity)} = ${formatQuantity(quantity)} × ${option.article.catalogUnit}`)
+      }
+      if (option.kind === 'article' && !hasPrice(option.article)) {
+        toast.warning('Für diesen Artikel ist kein Preis bekannt – bitte eintragen.')
+      }
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -103,7 +113,7 @@ export function LineTitle({ line, kind, readOnly }: { line: Alternative; kind: '
       e.preventDefault()
       e.stopPropagation()
       const option = options[active]
-      if (option) void pick(option, e.altKey)
+      if (option && isCurrent(option)) void pick(option, e.altKey)
     } else if (e.key === 'Escape' || e.key === 'Tab') {
       if (e.key === 'Escape') e.preventDefault()
       setDismissed(true)
@@ -213,7 +223,9 @@ function ArticleHit({ article }: { article: Article }) {
         <div className="say truncate">
           {article.purchasePriceCents !== null
             ? `EK ${formatMoney(article.purchasePriceCents)} · Aufschlag ${formatPercent(DEFAULT_MARKUP_PERCENT)} %`
-            : 'Listenpreis (Einkauf unbekannt)'}
+            : article.listPriceCents !== null
+              ? 'Listenpreis (Einkauf unbekannt)'
+              : 'Preis unbekannt'}
           {article.promo?.active ? ' · Aktion' : ''}
         </div>
       </div>
@@ -223,7 +235,7 @@ function ArticleHit({ article }: { article: Article }) {
         {article.articleNo}
       </span>
       <span className="say">{article.catalogUnit}</span>
-      <span className="r tnum font-semibold">{formatMoney(fields.unitPriceCents ?? 0)}</span>
+      <span className="r tnum font-semibold">{hasPrice(article) ? formatMoney(fields.unitPriceCents ?? 0) : '–'}</span>
     </>
   )
 }

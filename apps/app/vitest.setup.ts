@@ -7,7 +7,8 @@ import { setChatStore } from './src/features/assistant/history'
 setChatStore(null)
 
 // jsdom has no scrolling (TanStack Router calls it on navigation).
-window.scrollTo = () => {}
+// (No window in tests that run in Node, e.g. the chat against the agent server.)
+if (typeof window !== 'undefined') window.scrollTo = () => {}
 // jsdom has no ResizeObserver (Radix tooltips/popovers measure their size with it).
 globalThis.ResizeObserver ??= class {
   observe() {}

@@ -7,7 +7,7 @@ import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable 
 import { CSS } from '@dnd-kit/utilities'
 import { Columns2, FileText, Package, PanelRightOpen, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react'
 import { createContext, useContext, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -230,9 +230,23 @@ interface TabProps {
   sortable?: ReturnType<typeof useSortable>
 }
 
+/** Arrow keys, Home and End move the focus within the tab bar; Enter or Space shows the focused tab. */
+function moveTabFocus(event: KeyboardEvent<HTMLElement>): void {
+  const tabs = [...(event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+  const index = tabs.indexOf(event.currentTarget)
+  let next: number
+  if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
+  else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = tabs.length - 1
+  else return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  event.preventDefault()
+  tabs[next]?.focus()
+}
+
 function Tab({ tab, group, sortable }: TabProps) {
   const groups = useWorkspace((s) => s.groups)
-  const activeTabId = useWorkspace((s) => s.activeTabId)
   const { focusTab, closeOtherTabs, moveTabToGroup, setSplit } = workspaceStore.getState()
   // Unsaved changes are saved first; the tab stays open if that fails.
   const closeTab = (id: string) => void closeTabSafely(id)
@@ -247,14 +261,18 @@ function Tab({ tab, group, sortable }: TabProps) {
       style={style}
       role="tab"
       aria-selected={selected}
-      tabIndex={tab.id === activeTabId ? 0 : -1}
+      tabIndex={selected ? 0 : -1}
       data-tab-id={tab.id}
       className={cn('wtab', home && 'home', tab.openedBy === 'assistant' && 'ai', sortable?.isDragging && 'dragging')}
       title={tab.openedBy === 'assistant' ? `${tab.title} – vom Assistenten geöffnet` : tab.title}
-      {...(sortable ? { ...sortable.attributes, ...sortable.listeners, role: 'tab', tabIndex: tab.id === activeTabId ? 0 : -1 } : {})}
+      {...(sortable ? { ...sortable.attributes, ...sortable.listeners, role: 'tab', tabIndex: selected ? 0 : -1 } : {})}
       onClick={() => focusTab(tab.id)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') focusTab(tab.id)
+        if (e.target !== e.currentTarget) return // the × has its own keys
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          focusTab(tab.id)
+        } else moveTabFocus(e)
       }}
       onAuxClick={(e) => {
         if (e.button === 1 && !home) closeTab(tab.id)

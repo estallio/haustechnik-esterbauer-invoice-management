@@ -28,6 +28,7 @@ import {
   User,
 } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useMe } from '@/api/queries'
 import {
   AlertDialog,
@@ -53,6 +54,7 @@ import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from '@/f
 import { openConvertDialog } from '@/features/documents/convert'
 import { previewUrl } from '@/features/documents/common'
 import { openIssueDialog } from '@/features/documents/IssueDialog'
+import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
 import { useTab } from '@/workspace/TabContext'
@@ -61,6 +63,7 @@ import { workspaceStore } from '@/workspace/store'
 import { addAlternativeTo, addGroup, addPosition, duplicate, move, remove, toGroups } from './commands'
 import { useEditor, useEditorView } from './context'
 import { useEditorState } from './editorStore'
+import type { EditorController } from './editorStore'
 import { HeaderFields } from './HeaderFields'
 import { fieldId } from './live'
 import { ItemsEditor } from './ItemsEditor'
@@ -227,6 +230,28 @@ function SaveState() {
   )
 }
 
+/**
+ * Preview, download and copy work on the saved document: saves first and does nothing (but says so) if that fails –
+ * otherwise they would silently show the state without the last changes.
+ */
+async function whenSaved(editor: EditorController, action: () => unknown): Promise<void> {
+  if (await editor.flush()) {
+    await action()
+    return
+  }
+  const error = editor.state.error
+  // Conflict and confirmation open their own dialog.
+  if (error?.kind === 'conflict' || error?.kind === 'confirm') return
+  toast.error('Nicht ausgeführt – die letzten Änderungen sind nicht gespeichert', { id: 'not-saved', description: error?.message })
+}
+
+function download(url: string): void {
+  const link = document.createElement('a')
+  link.href = url
+  link.download = ''
+  link.click()
+}
+
 function EditorHeader() {
   const editor = useEditor()
   const draft = useEditorState(editor, (s) => s.draft)
@@ -306,13 +331,11 @@ function EditorHeader() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuItem onSelect={() => void editor.flush().then(() => window.open(previewUrl(editor.id), '_blank', 'noopener'))}>
+            <DropdownMenuItem onSelect={() => void whenSaved(editor, () => window.open(previewUrl(editor.id), '_blank', 'noopener'))}>
               <Eye /> PDF-Vorschau öffnen
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <a href={`${previewUrl(editor.id)}?download=true`} download>
-                <Download /> Vorschau-PDF herunterladen
-              </a>
+            <DropdownMenuItem onSelect={() => void whenSaved(editor, () => download(`${previewUrl(editor.id)}?download=true`))}>
+              <Download /> Vorschau-PDF herunterladen
             </DropdownMenuItem>
             {base.issuedAt && (
               <DropdownMenuItem asChild>
@@ -322,7 +345,7 @@ function EditorHeader() {
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={actions.busy} onSelect={() => void editor.flush().then(() => actions.duplicate(editor.id))}>
+            <DropdownMenuItem disabled={actions.busy} onSelect={() => void whenSaved(editor, () => actions.duplicate(editor.id))}>
               <Copy /> Duplizieren
             </DropdownMenuItem>
             {draft.customerId && (
@@ -472,16 +495,21 @@ function CommandBar() {
 }
 
 /** Version conflict and renumbering confirmation. */
-function SaveDialogs() {
+export function SaveDialogs() {
   const editor = useEditor()
   const error = useEditorState(editor, (s) => s.error)
   const number = useEditorState(editor, (s) => s.draft.number)
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true)
+    setFailure(null)
     try {
       await fn()
+    } catch (e) {
+      // The latest version could not be loaded: the dialog stays open and says why.
+      setFailure(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -502,6 +530,11 @@ function SaveDialogs() {
                   „Neu laden“ übernimmt die neuere Fassung (Ihre Änderungen lassen sich mit Rückgängig zurückholen). „Überschreiben“
                   speichert Ihre geänderten Felder über die neuere Fassung.
                 </span>
+                {failure && (
+                  <span role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
+                    Das hat nicht geklappt: {failure}
+                  </span>
+                )}
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>

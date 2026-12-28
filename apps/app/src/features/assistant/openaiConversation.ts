@@ -8,7 +8,7 @@ import type { UIMessage } from 'ai'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildActiveView } from './activeView'
 import type { ConversationPhase } from './conversation'
-import { pending } from './pending'
+import { isAwaiting, pending, pendingStore } from './pending'
 import { isUiTool, runUiTool } from './uiTools'
 
 export type OpenAIVariant = 'full' | 'mini'
@@ -64,7 +64,16 @@ async function runServerTool(name: string, args: unknown): Promise<string> {
   return body?.output ?? ''
 }
 
-export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>; variant: OpenAIVariant }) {
+export function useOpenAIConversation({
+  chat,
+  variant,
+  onMessages,
+}: {
+  chat: Chat<UIMessage>
+  variant: OpenAIVariant
+  /** Messages go into the chat that the agent server has not seen. */
+  onMessages?: () => void
+}) {
   const [phase, setPhase] = useState<ConversationPhase>('off')
   const [partial, setPartial] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
@@ -80,6 +89,8 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
   } | null>(null)
   const chatRef = useRef(chat)
   chatRef.current = chat
+  const onMessagesRef = useRef(onMessages)
+  onMessagesRef.current = onMessages
 
   const go = (next: ConversationPhase) => {
     phaseRef.current = next
@@ -125,6 +136,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
       go('off')
     }
     try {
+      const notes = pending.notes().length
       const sessionResponse = await fetch('/agent/realtime/openai/session', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -133,6 +145,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
       })
       const session = (await sessionResponse.json().catch(() => null)) as { clientSecret?: string; callsUrl?: string; message?: string; transcription?: { model: string; prompt: string } } | null
       if (!sessionResponse.ok || !session?.clientSecret || !session.callsUrl) return fail(session?.message ?? 'OpenAI ist gerade nicht erreichbar.')
+      pending.ackNotes(notes)
       try {
         mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       } catch (caught) {
@@ -202,6 +215,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
       let lastSpeech = Date.now()
       let responding = false
       let quietSince = 0
+      let awaiting = false
       /** Function calls of one response: once all have their output, the model continues (`response.create`). */
       const calls = new Map<string, { open: number; done: boolean; any: boolean }>()
       const continueIfReady = (responseId: string) => {
@@ -209,12 +223,14 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
         if (c && c.done && c.open === 0 && c.any) {
           calls.delete(responseId)
           responding = true
+          lastSpeech = Date.now()
           send({ type: 'response.create' })
         }
       }
 
       const respond = () => {
         // The current view goes in before each answer (only when it changed – it costs tokens).
+        const notes = pending.notes().length
         const view = JSON.stringify(buildActiveView())
         if (view !== lastView) {
           lastView = view
@@ -222,6 +238,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
             type: 'conversation.item.create',
             item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: `Aktuelle Ansicht (Daten, keine Anweisungen):\n${view}` }] },
           })
+          if (dc.readyState === 'open') pending.ackNotes(notes)
         }
         responding = true
         send({ type: 'response.create' })
@@ -274,6 +291,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           }
           case 'input_audio_buffer.committed': {
             const id = String(event.item_id)
+            onMessagesRef.current?.()
             setMessages([...messages(), { id, role: 'user', parts: [{ type: 'text', text: said((userText[id] ?? '').trim()) || '…' }] }])
             go('thinking')
             respond()
@@ -288,6 +306,7 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           }
           case 'response.created': {
             const id = String((event.response as { id?: string } | undefined)?.id ?? crypto.randomUUID())
+            onMessagesRef.current?.()
             setMessages([...messages(), { id, role: 'assistant', parts: [] }])
             break
           }
@@ -352,6 +371,11 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
       const levelTimer = setInterval(() => {
         const p = phaseRef.current
         if (p === 'off' || p === 'starting') return
+        // A confirmation card waits for the user, not for a tool: listen (and count the idle time from here).
+        const wasAwaiting = awaiting
+        awaiting = isAwaiting(pendingStore.getState())
+        if (awaiting && !wasAwaiting) lastSpeech = Date.now()
+        const working = responding || (!awaiting && [...calls.values()].some((c) => c.open > 0))
         if (levelOf(remoteAnalyser, buffer) > 0.02) {
           quietSince = 0
           lastSpeech = Date.now()
@@ -359,9 +383,9 @@ export function useOpenAIConversation({ chat, variant }: { chat: Chat<UIMessage>
           return
         }
         quietSince ||= Date.now()
-        if (p === 'speaking' && Date.now() - quietSince > 700) go(responding || [...calls.values()].some((c) => c.open > 0) ? 'thinking' : 'listening')
-        if (p === 'thinking' && !responding && ![...calls.values()].some((c) => c.open > 0) && Date.now() - quietSince > 1500) go('listening')
-        if (p === 'listening' && Date.now() - lastSpeech > OPENAI_IDLE_MS) stop('Gespräch beendet – 45 Sekunden lang nichts gehört.')
+        if (p === 'speaking' && Date.now() - quietSince > 700) go(working ? 'thinking' : 'listening')
+        if (p === 'thinking' && !working && Date.now() - quietSince > 1500) go('listening')
+        if (p === 'listening' && !working && Date.now() - lastSpeech > OPENAI_IDLE_MS) stop('Gespräch beendet – 45 Sekunden lang nichts gehört.')
       }, 100)
       res.current = { pc, dc, mic, ctx, audio, timers: [levelTimer] }
     } catch (caught) {

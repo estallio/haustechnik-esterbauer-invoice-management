@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { LogOut, Search, Sparkles } from 'lucide-react'
-import { signOut, useMe } from '@/api/queries'
+import { useMe } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { signOutSafely } from '@/features/auth/signOut'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/workspace/ui'
 
@@ -33,10 +34,7 @@ export function TopBar() {
   const setContextOpen = useUi((s) => s.setContextOpen)
   const assistantOn = contextOpen && contextTab === 'assistant'
 
-  const logout = async () => {
-    await signOut(queryClient).catch(() => undefined)
-    await navigate({ to: '/login' })
-  }
+  const logout = () => signOutSafely(queryClient, () => navigate({ to: '/login' }))
 
   return (
     <header className="flex h-12 flex-none items-center gap-3 border-b border-line bg-white pr-3.5 pl-4">

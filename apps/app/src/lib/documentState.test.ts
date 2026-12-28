@@ -20,6 +20,13 @@ describe('documentState', () => {
     ).toBe('open')
   })
 
+  it('counts the payment term from the day of issue in Vienna', () => {
+    // 00:30 on 2 November in Vienna, still 1 November in UTC
+    const doc = { ...base, type: 'INVOICE', status: 'SENT', date: '2026-10-01', issuedAt: '2026-11-01T23:30:00Z' } as const
+    expect(documentState(doc, '2026-11-16').tone).toBe('open')
+    expect(documentState(doc, '2026-11-17').label).toBe('1 Tag überfällig')
+  })
+
   it('needs a follow-up for offers waiting long or accepted', () => {
     expect(documentState({ ...base, type: 'OFFER', status: 'SENT', date: '2026-11-15' }, '2026-11-20')).toMatchObject({
       label: 'X',

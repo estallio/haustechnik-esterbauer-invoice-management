@@ -96,7 +96,7 @@ describe('customer actions', () => {
     expect(api.delete).toHaveBeenCalledWith('/api/customers/c-new')
     expect(pending.get('t1')?.undo).toMatchObject({ state: 'done', message: 'Kunde „Hans Maier“ wieder gelöscht.' })
     // The model learns about it with the next request.
-    expect(pending.takeNotes()[0]).toContain('Rückgängig gemacht')
+    expect(pending.notes()[0]).toContain('Rückgängig gemacht')
   })
 
   it('undo of a new customer is refused once it has documents', async () => {
@@ -174,6 +174,18 @@ describe('document actions', () => {
     expect(outputs[0]!.output).toMatchObject({ status: 'executed', number: '2026-041' })
   })
 
+  it('a failed issue refreshes the open editor, so the next edit has the current version', async () => {
+    const { api, call, outputs, editor, server } = setup()
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/checks') ? { checks: [], issuable: true } : result(server())))
+    await call('t1', 'issue_document', { documentId: 'doc-1' })
+    const refresh = vi.spyOn(editor, 'refresh').mockImplementation(async () => editor.adopt(result({ ...server(), version: 3 })))
+    api.post.mockRejectedValueOnce(new ApiError(500, { error: 'internal_error', message: 'Das PDF konnte nicht erzeugt werden.' }))
+    await pending.accept('t1')
+    expect(outputs[0]!.output).toEqual({ status: 'failed', error: 'Das PDF konnte nicht erzeugt werden.' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(editor.state.base.version).toBe(3)
+  })
+
   it('issue_document is blocked when the checks have errors; cancelling reports rejected', async () => {
     const { api, call, outputs } = setup()
     const doc = storedDocument({ id: 'doc-1', type: 'INVOICE' } as Partial<StoredDocument>, ITEMS)
@@ -195,7 +207,7 @@ describe('document actions', () => {
 
     api.post.mockResolvedValueOnce(result(storedDocument({ id: 'd-new' })))
     await call('t2', 'create_document', { type: 'OFFER' })
-    api.get.mockResolvedValue(result(storedDocument({ id: 'd-new' })))
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/files') ? { items: [] } : result(storedDocument({ id: 'd-new' }))))
     const out = await call('t3', 'delete_document', { documentId: 'd-new' })
     expect(pending.get('t3')?.mode).toBe('direct')
     expect(api.delete).toHaveBeenCalledWith('/api/documents/d-new', undefined)
@@ -218,6 +230,100 @@ describe('document actions', () => {
     const out = await call('t2', 'convert_offer_to_invoice', { offerId: 'o1', selection: [{ positionRef: '1', alternativeRef: '1A' }] })
     expect(api.post).toHaveBeenCalledWith('/api/documents/o1/convert', { selection: { p1: 'a1' } })
     expect(out).toMatchObject({ status: 'executed', documentId: 'i1' })
+  })
+})
+
+describe('deleting without a card: only what this chat created and nobody else touched', () => {
+  const site = (fields: Record<string, unknown> = {}) => ({ id: 's-new', customerId: 'c-old', name: 'Baustelle', address: '', notes: '', createdAt: 'x', updatedAt: 'x', ...fields })
+  const overview = (fields: Record<string, unknown> = {}) => ({ customer: customer(), sites: [], offers: { count: 0 }, invoices: { count: 0 }, fileCount: 0, ...fields })
+
+  it('create_site does not make its existing customer deletable', async () => {
+    const { api, call } = setup()
+    api.post.mockResolvedValueOnce(site())
+    expect(await call('t1', 'create_site', { customerId: 'c-old', name: 'Baustelle' })).toMatchObject({ status: 'executed', customerId: 'c-old' })
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/overview') ? overview({ customer: customer({ id: 'c-old' }) }) : customer({ id: 'c-old' })))
+    await call('t2', 'delete_customer', { customerId: 'c-old' })
+    expect(pending.get('t2')).toMatchObject({ mode: 'confirm', phase: 'ready' })
+    expect(api.delete).not.toHaveBeenCalled()
+    // The site itself is new: deleted directly – unless somebody changed it.
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/sites') ? { items: [site({ updatedAt: 'later' })] } : customer({ id: 'c-old' })))
+    await call('t3', 'delete_site', { customerId: 'c-old', siteId: 's-new' })
+    expect(pending.get('t3')).toMatchObject({ mode: 'confirm', phase: 'ready' })
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/sites') ? { items: [site()] } : customer({ id: 'c-old' })))
+    expect(await call('t4', 'delete_site', { customerId: 'c-old', siteId: 's-new' })).toMatchObject({ status: 'executed', deleted: true })
+  })
+
+  it.each([
+    ['duplicate_item', { documentId: 'doc-1', ref: '1' }],
+    ['convert_to_groups', { documentId: 'doc-1' }],
+  ])('%s does not make the existing document deletable', async (name, input) => {
+    const { api, call, server } = setup()
+    expect(await call('t1', name, input)).toMatchObject({ status: 'executed', documentId: 'doc-1' })
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/files') ? { items: [] } : result(server())))
+    await call('t2', 'delete_document', { documentId: 'doc-1' })
+    expect(pending.get('t2')).toMatchObject({ mode: 'confirm', phase: 'ready' })
+    expect(api.delete).not.toHaveBeenCalled()
+  })
+
+  /** A document created in the chat (open in the editor), and what the server has when it is to be deleted. */
+  async function created() {
+    const s = setup()
+    s.api.post.mockResolvedValueOnce(result(s.server()))
+    await s.call('new', 'create_document', { type: 'INVOICE' })
+    const remove = async (now: Partial<StoredDocument> = {}, files: unknown[] = []) => {
+      s.api.get.mockImplementation(async (path: string) => (path.endsWith('/files') ? { items: files } : result({ ...s.server(), ...now } as StoredDocument)))
+      await s.call('del', 'delete_document', { documentId: 'doc-1' })
+      return pending.get('del')
+    }
+    return { ...s, remove }
+  }
+
+  it('a new document changed only by the assistant is deleted directly', async () => {
+    const { call, remove, api } = await created()
+    await call('t1', 'update_item', { documentId: 'doc-1', ref: '1', changes: { quantity: 4 } })
+    expect(await remove()).toMatchObject({ mode: 'direct', phase: 'done' })
+    expect(api.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it('a new document gets the card once it is issued, changed by someone, has files or cannot be loaded', async () => {
+    const card = { mode: 'confirm', phase: 'ready' }
+    expect(await (await created()).remove({ issuedAt: '2026-12-03T12:00:00.000Z' })).toMatchObject(card)
+    pending.clear()
+    expect(await (await created()).remove({ version: 7 })).toMatchObject(card)
+    pending.clear()
+    expect(await (await created()).remove({}, [{ id: 'f1' }])).toMatchObject(card)
+    pending.clear()
+    const broken = await created()
+    broken.api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/files')) throw new ApiError(500, { error: 'internal_error', message: 'kaputt' })
+      return result(broken.server())
+    })
+    await broken.call('del', 'delete_document', { documentId: 'doc-1' })
+    expect(pending.get('del')).toMatchObject(card)
+    expect(broken.api.delete).not.toHaveBeenCalled()
+  })
+
+  it('edits of the user saved along with an assistant action count as changes of someone else', async () => {
+    const { call, editor, remove } = await created()
+    editor.edit((d) => ({ ...d, subject: 'Vom Benutzer' }), { key: 'subject' })
+    await call('t1', 'update_item', { documentId: 'doc-1', ref: '1', changes: { quantity: 4 } })
+    expect(await remove()).toMatchObject({ mode: 'confirm', phase: 'ready' })
+  })
+
+  it('a new customer: directly while untouched, with the card once it has documents, sites or files', async () => {
+    const { api, call } = setup()
+    api.post.mockResolvedValueOnce(customer())
+    await call('t1', 'create_customer', { name: 'Hans Maier' })
+    const tries = [{ invoices: { count: 1 } }, { offers: { count: 1 } }, { sites: [site()] }, { fileCount: 1 }, { customer: customer({ updatedAt: 'later' }) }]
+    for (const [i, fields] of tries.entries()) {
+      api.get.mockImplementation(async (path: string) => (path.endsWith('/overview') ? overview(fields) : customer()))
+      await call(`d${i}`, 'delete_customer', { customerId: 'c-new' })
+      expect(pending.get(`d${i}`), JSON.stringify(fields)).toMatchObject({ mode: 'confirm', phase: 'ready' })
+      pending.reject(`d${i}`)
+    }
+    expect(api.delete).not.toHaveBeenCalled()
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/overview') ? overview() : customer()))
+    expect(await call('ok', 'delete_customer', { customerId: 'c-new' })).toMatchObject({ status: 'executed', deleted: true })
   })
 })
 

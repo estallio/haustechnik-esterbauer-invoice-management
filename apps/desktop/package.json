@@ -1,0 +1,15 @@
+{
+  "name": "@hte/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Desktop-App (Tauri 2): schlanke Hülle um die Web-Oberfläche des Servers",
+  "scripts": {
+    "tauri": "tauri",
+    "desktop:build": "tauri build",
+    "desktop:build:debug": "tauri build --debug"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.5"
+  }
+}

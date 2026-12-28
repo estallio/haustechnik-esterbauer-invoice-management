@@ -1,0 +1,5 @@
+# Newest Tauri line that supports this toolchain: 2.11 (Tauri 2.12 needs Rust 1.90, 2.13 needs 1.92).
+[toolchain]
+channel = "1.88.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

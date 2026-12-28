@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "setup",
+  "description": "Only the bundled setup page. No `remote` entry and no capability for the main window: the server's web app gets no IPC access.",
+  "windows": ["setup"],
+  "permissions": ["allow-setup-state", "allow-connect", "allow-retry", "allow-cancel-setup"]
+}

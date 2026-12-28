@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Haustechnik Esterbauer</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="setup.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.svg" alt="" width="40" height="40" />
+        <h1>Haustechnik Esterbauer</h1>
+      </header>
+
+      <form id="address-view" hidden novalidate>
+        <h2 id="address-title">Mit dem Server verbinden</h2>
+        <p>Unter welcher Adresse öffnen Sie die Rechnungsverwaltung im Browser?</p>
+        <label for="address">Adresse des Servers</label>
+        <input
+          id="address"
+          type="text"
+          inputmode="url"
+          placeholder="https://rechnung.beispiel.at"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="address-message"
+        />
+        <p id="address-message" class="message" role="alert"></p>
+        <div class="buttons">
+          <button type="button" id="cancel" hidden>Abbrechen</button>
+          <button type="submit" id="connect" class="primary">Verbinden</button>
+        </div>
+      </form>
+
+      <section id="offline-view" hidden>
+        <h2 id="offline-title">Server nicht erreichbar</h2>
+        <p class="server" id="offline-address"></p>
+        <p id="offline-message" class="message" role="alert"></p>
+        <div class="buttons">
+          <button type="button" id="change">Server ändern</button>
+          <button type="button" id="retry" class="primary">Erneut versuchen</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

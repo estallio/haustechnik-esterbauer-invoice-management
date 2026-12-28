@@ -100,8 +100,8 @@ Design-Entwürfe (privat, claude.ai):
   Export als JSON Lines (`pnpm --filter @hte/api chats:export`), um daraus zu lernen (Testfälle, Beispiele, Kontext).
   Chats enthalten Kundendaten; sie bleiben im eigenen System und werden mit dem Benutzer gelöscht.
 - **Alles, was die UI kann, auch per API und MCP** (eine Service-Schicht). Agents arbeiten mit eigenen API-Schlüsseln
-  und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern, Ausstellen nur wenn
-  erlaubt).
+  und eingeschränkten Rechten (nur nie ausgestellte Entwürfe ändern/löschen, keine Nummern; ausstellen dürfen
+  sie).
 
 ## 6. Oberfläche
 

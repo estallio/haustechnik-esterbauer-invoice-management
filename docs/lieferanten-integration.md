@@ -111,6 +111,17 @@ nutzen dieselbe Schicht.
   neue, gelöschte und teurer gewordene Artikel.
 - **Konditionen:** Die Rabattgruppen pro Händler ergeben den Einkaufspreis, berechnet als
   Listenpreis × (1 − Rabatt). Das Format wird festgelegt, sobald die Rabattdateien des Users vorliegen.
+- **Preise je 100/1000:** Rabatte werden vom Preis der Datei abgezogen, erst dann wird auf eine Einheit umgerechnet;
+  verglichen wird ungerundet. Ist der Preis eines Stücks in Cent nicht darstellbar (Rundungsfehler über 0,5 %, z. B.
+  4,50 €/1000), wird der Artikel überall in der Preiseinheit angeboten: Einheit „1000 Stk“, Preis 4,50 €, in der
+  Position mit der Textzeile „Einheit: 1000 Stk“ (`catalogUnit`, `unitQuantity`, `priceSource.unitQuantity`).
+- Ein Listenpreis von **0** heißt „unbekannt“: Er gilt nicht als günstigster, der Preis ist selbst einzutragen.
+- **Grenzen:** Eine ZIP darf entpackt höchstens 1 GB groß sein (Holters Artikelstamm: 165 MB), Zeilen über 64 KB werden
+  übersprungen und als Fehler gezählt.
+- Je Lieferant läuft höchstens ein Import und ein Abruf (Unique-Index, Migration `0015`). Was beim Start des Servers noch
+  als laufend eingetragen ist, wurde vom Neustart abgebrochen und gilt als fehlgeschlagen.
+- Ein neuer Vollstand, eine Nettopreis- oder Rabattliste ersetzt die alte; wie viele Einträge dabei **weggefallen** sind,
+  steht im Import-Ergebnis.
 
 ### 5.3 Automatische Updates
 
@@ -144,7 +155,13 @@ Migration `0013`):
   Änderungsdateien den Katalog aktuell. Änderungsdateien desselben Laufs gelten als „im Artikelstamm enthalten“.
 - Holter: `ONLINE/…/DATANORM.001` (erstmalig), dann `W{JJMM01}/…/DATANORM.001` + `DATPREIS.002` (diesen und letzten
   Monat). IMPEX: Links „Artikelstamm-/Aenderungen-per-TT.MM.JJJJ.zip“ der Download-Seite. Hargassner:
-  `VK-DATANORM_{Jahr}.zip` als Artikelstamm, `ET-DATANORM_{Jahr}.zip` als Ergänzung.
+  `VK-DATANORM_{Jahr}.zip` als Artikelstamm, `ET-DATANORM_{Jahr}.zip` als Ergänzung. Weil der Artikelstamm die
+  Ersatzteile als entfallen markiert, werden sie nach jedem Import der VK-Datei wieder eingelesen.
+- **Reihenfolge:** Die Dateien bauen aufeinander auf. Nur 404 heißt „gibt es (noch) nicht“; jeder andere Fehler beendet
+  den Lauf bei dieser Datei, der nächste macht dort weiter. Eine Änderungsdatei, die älter ist als der neueste
+  eingelesene Stand (auch von Hand hochgeladen), wird übersprungen und im Lauf vermerkt. Reine Rabatt- und
+  Nettopreislisten zählen nicht als Stand der Artikel.
+- Ein vom Neustart abgebrochener täglicher Abruf wird am selben Tag wiederholt (höchstens drei Läufe je Tag).
 - **Login testen** (Einstellungen → Lieferanten): prüft die Werte aus dem Formular oder die gespeicherten, ohne zu
   speichern. Funktioniert mit den Portal-Adaptern (Schritt 5); bis dahin sagt die App, dass es noch nichts zu testen
   gibt.
@@ -156,13 +173,25 @@ Migration `0013`):
   bearbeiteten Mails (Absender, Betreff, was getan wurde – keine Mail-Inhalte).
 - Je Lieferant **„Absender im Postfach“**: Domains (`impex.at`, gilt auch für Subdomains) oder genaue Adressen
   (`datanorm@sanitaer-heinze.com`, wenn von derselben Domain auch Werbung kommt).
-- Weitergeleitete Mails werden erkannt: Absender aus From, Resent-From, Reply-To, zitiertem „Von:“/„From:“ und
-  angehängten Mails (`message/rfc822`, samt deren Anhängen).
+- Es zählt der Absender der Mail selbst (From). Der Absender **weitergeleiteter** Mails (Resent-From, Reply-To,
+  zitiertes „Von:“/„From:“, angehängte Mails samt deren Anhängen) gilt nur, wenn die Mail von einer Adresse oder Domain
+  unter **„Weitergeleitet von“** kommt – sonst könnte sich jeder als Lieferant ausgeben. Solche Mails erscheinen als
+  „nicht erkannt“ mit Hinweis auf dieses Feld.
+- **Prüfung des Absenders:** Meldet der empfangende Mailserver im obersten `Authentication-Results`, dass SPF, DKIM oder
+  DMARC für die Domain des Absenders fehlgeschlagen ist (auch „softfail“), wird nichts eingelesen (fehlgeschlagen, mit
+  Grund). Fehlt die Prüfung, wird eingelesen und „Absender nicht geprüft“ vermerkt. Automatisch umgeleitete Mails
+  scheitern oft an SPF: besser weiterleiten und den Weiterleiter eintragen.
+- Ohne SSL/TLS ist STARTTLS Pflicht; das Passwort geht nie unverschlüsselt hinaus. Ändern sich Server, Port oder
+  Benutzer, ist das Passwort neu einzugeben.
+- Eine fehlerhafte Mail wird als fehlgeschlagen vermerkt und hält die anderen nicht auf. Läuft für den Lieferanten gerade
+  ein Import oder Abruf, kommt die Mail bei der nächsten Prüfung wieder dran. Ein Verbindungsabbruch beendet die Prüfung
+  als fehlgeschlagen.
 - **Anhänge** (`.rab`, `DATPREIS.*`, `DATANORM.*`, `*.001`, `.wrg`, ZIP) werden eingelesen, Artikel vor Preisen vor
   Rabatten. **Hinweis-Mails** ohne Anhang (Betreff mit Datanorm, Artikelstamm, Preisliste, Update, …) starten den Abruf
   des Lieferanten, wenn er eine Abruf-Quelle hat. Mails eines bekannten Lieferanten, auf die keine Regel passt (z. B.
   Anhang in neuem Format), werden als **„nicht erkannt“** gewarnt (Einstellungen und Server-Log) – Zeichen, dass ein
-  Lieferant den Weg geändert hat. Mails unbekannter Absender werden nur vermerkt.
+  Lieferant den Weg geändert hat. Mails unbekannter Absender werden nur vermerkt und noch
+  einmal angesehen, wenn sich „Absender im Postfach“ oder „Weitergeleitet von“ ändert.
 - Bewusst **kein Sprachmodell**: Die Mails sind wenige und gleichförmig; feste Regeln sind nachvollziehbar und nicht per
   Mail-Inhalt beeinflussbar (Prompt-Injection). Änderungen zeigen sich als Warnung und werden in der Regel nachgezogen.
 - Geprüft werden Mails der letzten 30 Tage, höchstens 50 je Lauf; jede Mail nur einmal (`mailbox_messages`).

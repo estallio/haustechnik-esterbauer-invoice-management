@@ -6,3 +6,7 @@ packages:
 allowBuilds:
   esbuild: true
   '@parcel/watcher': false
+
+# Alte esbuild-Version in einer Entwicklungs-Abhängigkeit von drizzle-kit (GHSA-67mh-4wv8-2f99)
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.28.2

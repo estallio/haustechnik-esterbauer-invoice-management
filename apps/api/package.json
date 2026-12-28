@@ -21,27 +21,26 @@
     "chats:export": "node --env-file-if-exists=../../.env --import tsx src/cli/chats-export.ts"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.29",
-    "@hono/node-server": "^2.1.11",
-    "@hono/zod-openapi": "^1.6.3",
+    "@better-auth/api-key": "1.7.32",
+    "@hono/node-server": "^2.2.0",
+    "@hono/zod-openapi": "^1.7.1",
     "@hte/shared": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "better-auth": "^1.7.29",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.4",
-    "fflate": "0.8.3",
-    "hono": "^4.13.23",
-    "imapflow": "^2.12.2",
-    "mailparser": "^3.15.4",
-    "postgres": "^4.2.0",
+    "fflate": "0.8.4",
+    "hono": "^5.0.6",
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.15",
+    "postgres": "^4.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.1",
-    "@types/mailparser": "^3.10.0",
-    "@types/node": "^26.6.11",
+    "@electric-sql/pglite": "^0.6.4",
+    "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

@@ -12,26 +12,26 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/mistral": "^4.0.93",
-    "@ai-sdk/provider": "^4.0.40",
-    "@hono/node-server": "^2.1.11",
+    "@ai-sdk/mistral": "^4.0.107",
+    "@ai-sdk/provider": "^4.0.43",
+    "@hono/node-server": "^2.2.0",
     "@hte/shared": "workspace:*",
-    "@mastra/ai-sdk": "^1.12.1",
-    "@mastra/core": "^1.86.0",
-    "@mastra/mcp": "^2.11.0",
-    "@mastra/memory": "^1.41.3",
-    "@mastra/pg": "^1.38.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "ai": "^7.0.187",
-    "hono": "^4.13.23",
-    "ws": "^8.23.1",
+    "@mastra/ai-sdk": "^1.12.4",
+    "@mastra/core": "^1.91.0",
+    "@mastra/mcp": "^2.13.2",
+    "@mastra/memory": "^1.45.0",
+    "@mastra/pg": "^1.41.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ai": "^7.1.21",
+    "hono": "^5.0.6",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

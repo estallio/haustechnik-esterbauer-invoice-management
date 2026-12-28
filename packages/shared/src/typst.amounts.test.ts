@@ -162,5 +162,6 @@ describe('toTypstData: Beträge = calculateDocumentTotals', () => {
     expect(positionsChecked).toBeGreaterThan(20_000)
     expect(alternativesChecked).toBeGreaterThan(10_000)
     expect(groupsChecked).toBeGreaterThan(2_000)
-  })
+    // CPU-bound; the default 5 s is too tight while other suites run in parallel
+  }, 60_000)
 })

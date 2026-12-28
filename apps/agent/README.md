@@ -6,10 +6,9 @@ Belege, Positionen, Katalog – im Dialog, Schritt für Schritt. Lesen über MCP
 Browser als angemeldeter Benutzer ausführt (sichtbar hervorgehoben, mit Rückgängig; Ausstellen/Löschen nach Bestätigung). Die
 Oberfläche liegt in `apps/app/src/features/assistant/`.
 
-**Modell (feste Vorgabe):** DeepSeek V4.1 Flash, gehostet von Mistral (La Plateforme), Reasoning-Aufwand **low**, über
-`@ai-sdk/mistral`. Nie OpenAI oder Anthropic. Modell-ID laut [Mistral-Doku](https://docs.mistral.ai/models/deepseek-v4-flash-1017.md)
-`deepseek-v4-1-flash-1017` (die Doku-Seite nennt auch den Kurznamen `v4.1-flash-1017`), Status Public Preview. Der Aufwand geht als
-Provider-Option `mistral.reasoningEffort` mit (`none | low | high`; welche Stufen die API annimmt, hängt vom Modell ab).
+**Modell (Standard):** DeepSeek V4.1 Flash, gehostet von Mistral in der EU (La Plateforme, `deepseek-v4-1-flash-1017`), ohne
+Reasoning, über `@ai-sdk/mistral`. Nie OpenAI oder Anthropic im normalen Chat. Umschalten geht mit `AGENT_MODEL=mistral-5-flash`
+(dieses Modell kennt kein `none`, der Server nimmt dann `low`). Vergleich und Begründung: `docs/AGENT-KONZEPT.md`, Abschnitt 8.
 
 ## Starten
 
@@ -38,7 +37,7 @@ pnpm --filter @hte/agent eval   # 25 Sätze + 17 Dialog-Szenarien gegen das echt
 ```
 
 Weitere Umgebung: `AGENT_PORT` (3302), `API_INTERNAL_URL` (`http://localhost:3300`, in Compose `http://api:3000`),
-`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-mini-transcribe-3-0`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-0`), `MISTRAL_TTS_VOICE` (`voice_481`), `OPENAI_API_KEY` (optional, nur Vergleich Gesprächsmodus), `OPENAI_REALTIME_MODEL` (`gpt-realtime-2.1`), `OPENAI_REALTIME_MINI_MODEL` (`gpt-realtime-2.1-mini`), `OPENAI_VOICE` (`marin`), `OPENAI_TRANSCRIBE_MODEL` (`gpt-4o-transcribe`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
+`AGENT_MAX_STEPS` (10), `AGENT_REQUEST_TIMEOUT_MS` (120000, Obergrenze einer Chat-Anfrage; ein hängender Modellaufruf bricht ab), `MISTRAL_TRANSCRIBE_MODEL` (`voxtral-small-transcribe-3-1`), `MISTRAL_REALTIME_MODEL` (`voxtral-mini-transcribe-realtime-3-1`), `MISTRAL_TTS_MODEL` (`voxtral-mini-tts-3-1`), `MISTRAL_TTS_VOICE` (`voice_481`), `OPENAI_API_KEY` (optional, nur Vergleich Gesprächsmodus), `OPENAI_REALTIME_MODEL` (`gpt-realtime-2.1`), `OPENAI_REALTIME_MINI_MODEL` (`gpt-realtime-2.1-mini`), `OPENAI_VOICE` (`marin`), `OPENAI_TRANSCRIBE_MODEL` (`gpt-4o-transcribe`), `AGENT_ALLOWED_ORIGINS` (nur nötig ohne gemeinsame Origin), `AGENT_DATABASE_URL`, `AGENT_TRACE=1` (nur Entwicklung: je Anfrage eine Zeitleiste der Stream-Ereignisse mit Tool-Namen, ohne Inhalte, im Log).
 
 Kosten: Jeder Modellaufruf schreibt `[agent] tokens in … (cache …) out …` ins Log (nur Zahlen). Die Tool-Schemas gehen ohne Grenzen (Längen, Bereiche, Anzahl) an das Modell, im Chat wie im Gesprächsmodus mit OpenAI – geprüft wird weiter mit den vollen Schemas (`src/tool-schema.ts`).
 
@@ -48,7 +47,7 @@ Multipart mit dem Feld `audio` (WebM/Ogg/MP4/AAC/MP3/WAV) und optional `duration
 wie bei `/agent/chat`. Antwort `{ "text": "…" }`; Fehler `{ error, message }` mit deutscher Meldung: 400 leer/fehlt, 413 über 25 MB
 oder über ~2 Minuten, 415 Format, 401 nicht angemeldet, 502 Spracherkennung nicht erreichbar (Text des Anbieters wird weder
 weitergegeben noch geloggt). Weitergabe an `MISTRAL_BASE_URL/audio/transcriptions` (EU-Endpunkt), Modell
-`MISTRAL_TRANSCRIBE_MODEL` (Standard `voxtral-mini-transcribe-3-0`, wie in der S4E-Plattform), `language=de`, ohne
+`MISTRAL_TRANSCRIBE_MODEL` (Standard `voxtral-small-transcribe-3-1`), `language=de`, ohne
 `context_bias` (laut Mistral für Englisch optimiert; mit deutschen Fachwörtern kamen teils fremdsprachige Fantasiesätze). **Ohne `MISTRAL_API_KEY`** (Mock) liefert der Endpunkt den
 festen Satz „Zeig mir die offenen Rechnungen von Huber“ mit `mock: true`. **Datenschutz:** Die Aufnahme bleibt im Arbeitsspeicher
 der Anfrage, wird nicht auf die Platte geschrieben und nicht geloggt. Die Oberfläche beschreibt `apps/app/README.md`.
@@ -97,6 +96,7 @@ parallelen Transkription (`OPENAI_TRANSCRIBE_MODEL`) mit Hinweis auf Gewerk, Mar
 | `src/app.ts` | Hono: `POST /agent/chat` (UI-Message-Stream, `handleChatStream` v7), `POST /agent/transcribe`, `GET /agent/info`, `GET /health` |
 | `src/transcribe.ts` | Spracheingabe: Prüfung (Format, 25 MB, ~2 min), Aufruf von Mistral Voxtral, Mock-Text ohne Schlüssel |
 | `src/auth.ts` | Prüft die Sitzung per `GET /api/me` mit den **weitergereichten** Anmeldedaten (`cookie`, `authorization`, `x-api-key`, sonst nichts) |
+| `src/server-tools.ts` | Lese-Tools der API: Tool-Liste einmal je Prozess, Aufrufe mit den Anmeldedaten des Benutzers |
 | `src/allowlist.ts` | Erlaubte Server-Tools (nur lesen); gleichnamige MCP-Tools der Client-Aktionen werden verworfen |
 | `src/ui-tools.ts`, `packages/shared/src/targets.ts`, `packages/shared/src/assistantActions.ts` | Client-Tools als Schema ohne `execute`: Ansicht (`AppTarget`, nie URLs), `ask_user`, Aktionen (`ASSISTANT_ACTIONS` mit `requiresConfirmation`) und die Parität-Liste `UI_CAPABILITIES` – ein Register für Agent und App |
 | `src/assistant.ts` | Mastra-Agent, Speicher, „Aktuelle Ansicht“ im System-Prompt |
@@ -105,7 +105,7 @@ parallelen Transkription (`OPENAI_TRANSCRIBE_MODEL`) mit Hinweis auf Gewerk, Mar
 | `test/` | Tool-Schleife, Auth-Weiterleitung, Allowlist/Parität, UI-Tools, Dev-Skript, `scenario.test.ts` (Mehrschritt-Dialog mit Mock-Modell: neuer Kunde → Rechnung → Positionen → Menge → Katalog → Rabatt → Ausstellen abgebrochen); `assistant.eval.ts` + `eval-cases.ts` = 25 Sätze + 17 Dialog-Szenarien gegen das echte Modell (Browser simuliert; übersprungen ohne Schlüssel) |
 
 **Ablauf einer Anfrage.** Der Browser schickt `{ threadId, messages: [neue Nachricht], activeView }` mit dem Session-Cookie. Der Server
-prüft die Sitzung bei der API, öffnet pro Anfrage einen `MCPClient` auf `API_INTERNAL_URL/mcp` mit denselben Anmeldedaten (die API
+prüft die Sitzung bei der API, ruft Lese-Tools über `API_INTERNAL_URL/mcp` mit denselben Anmeldedaten auf (die Tool-Liste wird einmal je Prozess geladen und im Hintergrund aufgefrischt, `src/server-tools.ts`; die API
 behandelt MCP immer als Agent: nur Entwürfe, keine Nummern, kein Ausstellen), filtert die Tools durch die Allowlist und streamt die
 Antwort. Die Allowlist: `search_documents`, `get_document`, `customer_overview`, `find_number_gaps`, `search_items`, `search_articles`,
 `get_article`, `search_customers`, `get_customer`, `calculate_totals`, `check_document`, `list_suppliers`, `compare_prices`,
@@ -125,4 +125,4 @@ Vereinigung der `AppTarget`-Formen.
 
 **Speicher.** Pro Nutzer und Chat ein Mastra-Thread (`<userId>:<threadId>`, Ressource = Nutzer; die Thread-ID wird serverseitig aus der
 geprüften Sitzung gebildet, ein Fremder kann sie nicht erraten). Standard: im Speicher (nach Neustart weg). Mit `AGENT_DATABASE_URL`
-(PostgreSQL) legt `@mastra/pg` die Threads im Schema `mastra` ab. Es gibt noch keinen Endpunkt, der alte Chats wieder lädt.
+(PostgreSQL) legt `@mastra/pg` die Threads im Schema `mastra` ab. Threads, die 90 Tage nicht benutzt wurden, löscht der Server täglich. Es gibt noch keinen Endpunkt, der alte Chats wieder lädt.

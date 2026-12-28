@@ -2,6 +2,7 @@
 // base64 appends after a German session.update, deltas/done back to the browser, provider errors never forwarded.
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
+import { connect } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_REALTIME_BYTES, REALTIME_PATH, attachRealtime, realtimeUrl } from '../src/realtime.ts'
@@ -146,6 +147,27 @@ describe('realtime transcription', () => {
     const result = await run(a.url, [Buffer.alloc(3200)])
     expect(result.messages.at(-1)).toEqual({ type: 'done', text: MOCK_TRANSCRIPT })
     expect(result.messages.filter((m) => m.type === 'delta').map((m) => m.text).join('')).toBe(MOCK_TRANSCRIPT)
+    await a.close()
+  })
+
+  it('survives a connection reset during the sign-in check and an oversized frame', async () => {
+    const a = await agent()
+    const { port } = new URL(a.url.replace('ws:', 'http:'))
+    for (let i = 0; i < 5; i++) {
+      await new Promise<void>((resolve) => {
+        const socket = connect(Number(port), '127.0.0.1', () => {
+          socket.write(`GET ${REALTIME_PATH} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: ${auth.cookie}\r\n\r\n`, () => {
+            socket.resetAndDestroy()
+            resolve()
+          })
+        })
+        socket.on('error', () => undefined)
+      })
+    }
+    await run(a.url, [Buffer.alloc(80 * 1024)])
+    // Still serving: a normal recording works afterwards (an uncaught error would fail the test run).
+    const { messages } = await run(a.url, [Buffer.alloc(3200)])
+    expect(messages.at(-1)).toEqual({ type: 'done', text: 'Zwei Stück Viega' })
     await a.close()
   })
 })

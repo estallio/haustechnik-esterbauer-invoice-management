@@ -4,15 +4,15 @@
 // - runs the read-only server tools (the API's MCP, with the user's own credentials and the same allowlist).
 // Client tools (view tools, actions) run in the browser as in the text chat. `ask_user` is left out: by voice the model
 // asks directly.
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import type { ActiveView } from '@hte/shared'
 import { SERVER_TOOL_ALLOWLIST, filterTools } from './allowlist.ts'
-import { activeViewBlock } from './assistant.ts'
+import { activeViewBlock, todayText } from './assistant.ts'
 import { DOMAIN_TERMS } from './realtime.ts'
 import type { AgentConfig } from './config.ts'
+import { connectMcp, resultText } from './server-tools.ts'
 import { compactSchema } from './tool-schema.ts'
 import { clientToolDefs } from './ui-tools.ts'
 
@@ -44,9 +44,7 @@ export function clientRealtimeTools(): RealtimeTool[] {
 }
 
 async function withMcp<T>(config: AgentConfig, forward: Record<string, string>, run: (client: Client) => Promise<T>): Promise<T> {
-  const client = new Client({ name: 'hte-agent-realtime', version: '1' })
-  const transport = new StreamableHTTPClientTransport(new URL(`${config.apiUrl}/mcp`), { requestInit: { headers: forward } })
-  await client.connect(transport)
+  const client = await connectMcp(config, forward)
   try {
     return await run(client)
   } finally {
@@ -68,12 +66,7 @@ export const isRealtimeServerTool = (name: string) => allowed.has(name)
 export async function callServerTool(config: AgentConfig, forward: Record<string, string>, name: string, args: unknown): Promise<string> {
   if (!allowed.has(name)) throw new Error(`Unbekanntes Werkzeug: ${name}`)
   const result = await withMcp(config, forward, (client) => client.callTool({ name, arguments: (args ?? {}) as Record<string, unknown> }))
-  const content = (result.content ?? []) as { type: string; text?: string }[]
-  const text = content
-    .filter((c) => c.type === 'text')
-    .map((c) => c.text ?? '')
-    .join('\n')
-  return result.isError ? `Fehler: ${text || 'Werkzeug fehlgeschlagen.'}` : text
+  return resultText(result)
 }
 
 /** Customer names of the user's company, for the transcription hint (best effort: none when the API is not reachable). */
@@ -104,8 +97,7 @@ export function transcriptionPrompt(names: string[]): string {
 }
 
 export function realtimeInstructions(view: ActiveView | undefined, userName: string): string {
-  const today = new Date().toLocaleDateString('de-AT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Vienna' })
-  return `${BASE_INSTRUCTIONS}${VOICE_INSTRUCTIONS}\n\nHeute ist ${today}. Du sprichst mit ${userName || 'dem Benutzer'}.${activeViewBlock(view)}`
+  return `${BASE_INSTRUCTIONS}${VOICE_INSTRUCTIONS}\n\nHeute ist ${todayText()}. Du sprichst mit ${userName || 'dem Benutzer'}.${activeViewBlock(view)}`
 }
 
 export class RealtimeSetupError extends Error {

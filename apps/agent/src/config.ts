@@ -8,12 +8,12 @@ export interface AgentConfig {
   /** Mistral La Plateforme key; without it the server runs with the scripted mock model. */
   mistralApiKey: string | undefined
   mistralBaseUrl: string
-  /** Model id on La Plateforme: DeepSeek V4.1 Flash hosted by Mistral. */
+  /** Model id on La Plateforme: DeepSeek V4.1 Flash hosted by Mistral (alternative: `mistral-5-flash`). */
   model: string
   reasoningEffort: ReasoningEffort
-  /** Speech-to-text model on La Plateforme (Voxtral); Voxtral Mini Transcribe 3 (same as the S4E platform). */
+  /** Speech-to-text model on La Plateforme (Voxtral Small Transcribe 3.1: twice as fast as 3.0 and hears „Viega“ without a word list). */
   transcribeModel: string
-  /** Live speech-to-text while speaking (WebSocket): Voxtral Mini Transcribe Realtime. */
+  /** Live speech-to-text while speaking (WebSocket): Voxtral Mini Transcribe Realtime 3.1. */
   realtimeModel: string
   /** Spoken answers: Voxtral TTS model and preset voice (`voice_481` „Heidi“, the German preset). */
   ttsModel: string
@@ -35,14 +35,18 @@ export interface AgentConfig {
   requestTimeoutMs: number
 }
 
-/** DeepSeek V4.1 Flash on La Plateforme (docs.mistral.ai/models/deepseek-v4-flash-1017: API id `deepseek-v4-1-flash-1017`). */
+/**
+ * DeepSeek V4.1 Flash, hosted by Mistral in the EU. Compared with Mistral 5 Flash on 28.12.2026 (assistant eval, 42 cases,
+ * same load): 41 vs. 39 passed, 123 s vs. 211 s for the whole run – Mistral 5 always reasons and asks back more often.
+ * (docs.mistral.ai/models/deepseek-v4-flash-1017: API id `deepseek-v4-1-flash-1017`)
+ */
 export const DEFAULT_MODEL = 'deepseek-v4-1-flash-1017'
 // EU endpoint (data stays in the EU, the model is EU-hosted). Override with MISTRAL_BASE_URL.
 export const DEFAULT_MISTRAL_BASE_URL = 'https://api.eu.mistral.ai/v1'
 
-export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-mini-transcribe-3-0'
-export const DEFAULT_REALTIME_MODEL = 'voxtral-mini-transcribe-realtime-3'
-export const DEFAULT_TTS_MODEL = 'voxtral-mini-tts-3-0'
+export const DEFAULT_TRANSCRIBE_MODEL = 'voxtral-small-transcribe-3-1'
+export const DEFAULT_REALTIME_MODEL = 'voxtral-mini-transcribe-realtime-3-1'
+export const DEFAULT_TTS_MODEL = 'voxtral-mini-tts-3-1'
 export const DEFAULT_TTS_VOICE = 'voice_481'
 export const DEFAULT_OPENAI_REALTIME_MODEL = 'gpt-realtime-2.1'
 export const DEFAULT_OPENAI_REALTIME_MINI_MODEL = 'gpt-realtime-2.1-mini'

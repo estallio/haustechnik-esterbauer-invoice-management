@@ -106,6 +106,8 @@ export function attachRealtime(server: Server, deps: RealtimeDeps): WebSocketSer
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES })
   server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const path = (request.url ?? '').split('?')[0]
+    // A reset while the sign-in is checked would otherwise be an uncaught error and end the process.
+    socket.on('error', () => socket.destroy())
     if (path !== REALTIME_PATH) return socket.destroy()
     if (!originAllowed(request, deps.config.allowedOrigins)) return reject(socket, 403, 'Forbidden')
     authenticate(deps.config.apiUrl, headersOf(request), deps.fetchImpl).then(
@@ -120,6 +122,8 @@ export function attachRealtime(server: Server, deps: RealtimeDeps): WebSocketSer
 }
 
 function session(client: WebSocket, deps: RealtimeDeps, turns: boolean) {
+  // Protocol errors of the browser side (e.g. a frame over the limit): `ws` closes the socket, `close` cleans up.
+  client.on('error', () => client.terminate())
   const send = (message: ToClient) => {
     if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message))
   }

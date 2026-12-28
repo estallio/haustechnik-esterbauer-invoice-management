@@ -11,9 +11,14 @@ export function createModel(config: AgentConfig): LanguageModelV4 {
   return createMistral({ apiKey: config.mistralApiKey, baseURL: config.mistralBaseUrl })(config.model) as LanguageModelV4
 }
 
-/** Provider options of every call: Mistral's `reasoningEffort` (DeepSeek V4.1 Flash accepts none | low | high). */
+/**
+ * Provider options of every call: Mistral's `reasoningEffort`. DeepSeek V4.1 Flash accepts none | low | high; Mistral 5
+ * rejects `none` (400), so its lowest level is used.
+ */
 export function providerOptions(config: AgentConfig): { mistral: { reasoningEffort: string } } | undefined {
-  return config.mistralApiKey ? { mistral: { reasoningEffort: config.reasoningEffort } } : undefined
+  if (!config.mistralApiKey) return undefined
+  const reasoningEffort = config.reasoningEffort === 'none' && config.model.startsWith('mistral-5') ? 'low' : config.reasoningEffort
+  return { mistral: { reasoningEffort } }
 }
 
 export const usesMockModel = (config: AgentConfig) => !config.mistralApiKey

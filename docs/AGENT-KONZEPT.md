@@ -348,6 +348,20 @@ nach Bestätigung.
     gegen die aktuelle Mistral-Doku prüfen; Tool-Calling mit dem 25-Sätze-Testset verifizieren.
   - Ausweichmodell bei Problemen (Preview, Tool-Calling): ein Mistral-eigenes Modell (z. B. Mistral Medium) – gleicher
     Anbieter, nur Konfiguration.
+- **Überprüfung am 28.12.2026: DeepSeek V4.1 Flash bleibt Standard, Mistral 5 Flash ist die Alternative**
+  - Beide laufen am EU-Endpunkt von Mistral. Testset mit 42 Fällen, gleichzeitig gelaufen: siehe Tabelle.
+  - Mistral 5 Flash denkt immer mit (kleinste Stufe `low`) und fragt öfter nach. Umschalten: `AGENT_MODEL=mistral-5-flash`.
+
+  | | DeepSeek V4.1 Flash (ohne Reasoning) | Mistral 5 Flash (`low`) |
+  |---|---|---|
+  | Testset, 1. Lauf | 41 von 42 in 123 s | 39 von 42 in 211 s |
+  | Testset, 2. Lauf | 42 von 42 in 136 s | 40 von 42 in 184 s |
+  | Erster Tool-Aufruf (Median) | ≈ 0,8 s | ≈ 0,65 s |
+  | Erstes sichtbares Wort (Median) | ≈ 1,0 s | ≈ 1,2 s |
+
+  - Sprache: Voxtral 3.1 (Aufnahme `voxtral-small-transcribe-3-1`, live `voxtral-mini-transcribe-realtime-3-1`, Vorlesen
+    `voxtral-mini-tts-3-1`). Fünf deutsche Testsätze: Aufnahme ≈ 0,7 s statt 1,1 s, „Viega“ richtig statt „Wega“.
+  - Prompt-Cache: spart Kosten, aber praktisch keine Zeit; er greift nur, wenn eine Anfrage die vorige genau fortsetzt.
 - **Datenschutz**
   - Kundendaten (Namen, Adressen, Preise) sind personenbezogen.
   - Mistral ist ein EU-Anbieter (Frankreich); AV-Vertrag (DPA) mit Mistral abschließen, Bedingungen zu Training und

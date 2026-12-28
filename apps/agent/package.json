@@ -18,7 +18,6 @@
     "@hte/shared": "workspace:*",
     "@mastra/ai-sdk": "^1.12.4",
     "@mastra/core": "^1.91.0",
-    "@mastra/mcp": "^2.13.2",
     "@mastra/memory": "^1.45.0",
     "@mastra/pg": "^1.41.1",
     "@modelcontextprotocol/sdk": "^1.32.3",

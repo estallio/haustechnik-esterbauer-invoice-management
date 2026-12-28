@@ -16,6 +16,13 @@ import { z } from 'zod'
 import { formatDate, yearOf } from './dates.ts'
 import type { DocumentType } from './schemas.ts'
 
+/**
+ * Höchstens so viele Stellen hat eine laufende Nummer. Längere (vertippte) Nummern passen nicht zum Muster und zählen
+ * nicht mit – sonst ließe sich die nächste Nummer nicht mehr exakt berechnen.
+ */
+const MAX_SEQ_DIGITS = 9
+const MAX_SEQ = 10 ** MAX_SEQ_DIGITS - 1
+
 type Token = { kind: 'literal'; text: string } | { kind: 'year'; digits: 2 | 4 } | { kind: 'seq'; minDigits: number }
 
 const TOKEN = /\{([^{}]*)\}/g
@@ -133,7 +140,7 @@ export function formatDocumentNumber(pattern: string, parts: { year: number; seq
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Nummer in Jahr und laufende Nummer zerlegen; `null`, wenn sie nicht zum Muster passt. */
+/** Nummer in Jahr und laufende Nummer zerlegen; `null`, wenn sie nicht zum Muster passt (auch: mehr als 9 Stellen). */
 export function parseDocumentNumber(pattern: string, number: string): ParsedDocumentNumber | null {
   const tokens = tokenize(pattern)
   const groups: ('year2' | 'year4' | 'seq')[] = []
@@ -145,7 +152,7 @@ export function parseDocumentNumber(pattern: string, number: string): ParsedDocu
         return token.digits === 4 ? '(\\d{4})' : '(\\d{2})'
       }
       groups.push('seq')
-      return `(\\d{${token.minDigits},})`
+      return `(\\d{${token.minDigits},${MAX_SEQ_DIGITS}})`
     })
     .join('')
   const match = new RegExp(`^${source}$`).exec(number.trim())
@@ -193,14 +200,19 @@ function parseUsed(pattern: string, used: UsedNumber[], year: number | null): Pa
 /**
  * Nächste freie Nummer: höchste vergebene laufende Nummer (im Jahr des Belegdatums) + 1.
  * Nummern, die nicht zum Muster passen, werden ignoriert. Manuell vergebene höhere Nummern
- * zählen mit (die Folge setzt dahinter fort).
+ * zählen mit (die Folge setzt dahinter fort). Ist die höchstmögliche Nummer schon vergeben (vertippt), geht es nach der
+ * höchsten Nummer weiter, hinter der noch eine frei ist.
  */
 export function nextDocumentNumber(pattern: string, usedNumbers: Iterable<UsedNumberInput>, date: string): string {
   const year = yearOf(date)
   const scopeYear = patternHasYear(pattern) ? year : null
   const parsed = parseUsed(pattern, normalizeUsed(usedNumbers), scopeYear)
-  const max = parsed.reduce((highest, item) => Math.max(highest, item.seq), 0)
-  return formatDocumentNumber(pattern, { year, seq: max + 1 })
+  let last = parsed.reduce((highest, item) => Math.max(highest, item.seq), 0)
+  if (last >= MAX_SEQ) {
+    const seqs = new Set(parsed.map((item) => item.seq))
+    last = Math.max(0, ...[...seqs].filter((seq) => seq < MAX_SEQ && !seqs.has(seq + 1)))
+  }
+  return formatDocumentNumber(pattern, { year, seq: last + 1 })
 }
 
 /**

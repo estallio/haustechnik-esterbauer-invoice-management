@@ -16,6 +16,11 @@ export interface RemoteFile {
    * afterwards the change files keep the catalog current. Other files of the same run are then contained in it.
    */
   initial?: boolean
+  /**
+   * Complements the full file of the same source (Hargassner spare parts). Importing the full file marks its articles as
+   * deleted, so it is imported again after each full file; it has its own date and is never „older“ than the full file.
+   */
+  supplement?: boolean
   /** Version known from the portal's list (then no HEAD request); otherwise taken from the server's headers. */
   version?: string
 }
@@ -49,9 +54,12 @@ function lastTwoMonths(now: Date): Date[] {
   return [new Date(Date.UTC(y, m - 2, 1)), new Date(Date.UTC(y, m - 1, 1))]
 }
 
+/** Only 404 means „not there (yet)“; anything else is a problem – guessing would leave out a month of changes. */
 async function exists(env: SourceEnv, url: string): Promise<boolean> {
   const res = await env.fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) })
-  return res.ok
+  if (res.status === 404) return false
+  if (!res.ok) throw new Error(`${url.slice(url.lastIndexOf('/') + 1)}: Server antwortet mit ${res.status}.`)
+  return true
 }
 
 const HOLTER = 'https://online.holter.at/HO/PREIWA'
@@ -81,6 +89,7 @@ const holter: SourceAdapter = {
         url: `${dir}/DATANORM.001`,
         mode: 'changes',
       })
+      if (!(await exists(env, `${dir}/DATPREIS.002`))) continue
       files.push({
         key: `${dir}/DATPREIS.002`,
         name: `Holter Wartung W${yymm01(month)} DATPREIS.002`,
@@ -144,6 +153,7 @@ const hargassner: SourceAdapter = {
           name: `Hargassner ET-DATANORM_${y}.zip`,
           url: `${base}/ET-DATANORM_${y}.zip`,
           mode: 'changes',
+          supplement: true,
         })
       }
       return files
@@ -169,12 +179,18 @@ interface WsDatanormFile {
 }
 
 async function wsGraphql<T>(env: SourceEnv, query: string, variables: Record<string, unknown> = {}, token?: string): Promise<T> {
-  const res = await env.fetch(`${WS}/api/graphql`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
-  })
+  const res = await env
+    .fetch(`${WS}/api/graphql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ query, variables }),
+      // The login must not be passed on to another address.
+      redirect: 'error',
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    })
+    .catch((cause: unknown) => {
+      throw new PortalError('Weinmann & Schanz ist nicht erreichbar oder leitet auf eine andere Adresse um.', { cause })
+    })
   if (!res.ok) throw new PortalError(`Weinmann & Schanz antwortet mit ${res.status}.`)
   const body = (await res.json()) as { data?: T; errors?: { message: string; extensions?: { category?: string } }[] }
   const error = body.errors?.[0]

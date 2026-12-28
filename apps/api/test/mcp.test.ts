@@ -153,6 +153,8 @@ describe('tools', () => {
     expect(found.structuredContent!.total).toBe(1)
     expect((await call(client, 'get_customer', { id: customerId })).structuredContent!.customer.customerNumber).toBe('K-0001')
 
+    expect(textOf(await call(client, 'get_customer', { id: customerId }))).toMatch(/K-0001 · Bau GmbH/)
+
     // create offer (draft, automatic number, customer snapshot with customerNumber)
     const { type: _t, ...offerFields } = sampleOfferInput()
     const created = await call(client, 'create_document', { type: 'OFFER', ...offerFields, customer: undefined, customerId, date: '2027-03-12' })
@@ -171,6 +173,12 @@ describe('tools', () => {
     const got = await call(client, 'get_document', { id: offer.id })
     expect(got.structuredContent!.document.id).toBe(offer.id)
     expect(got.structuredContent!.checks).toEqual([])
+    // Clients that pass only the text to the model still get customer, positions with ids and amounts.
+    const detail = textOf(got)
+    expect(detail).toContain(`[customerId: ${customerId}]`)
+    for (const item of got.structuredContent!.document.items as { id: string }[]) expect(detail).toContain(`[id: ${item.id}]`)
+    expect(detail).toMatch(/Alternative A \(zählt nicht zur Summe\)/)
+    expect(detail).toMatch(/netto .* brutto 27\.769,26/)
 
     // update: needs version; agents may only edit drafts, keep status DRAFT and never change numbers
     const updated = await call(client, 'update_document', { id: offer.id, version: 1, subject: 'Heizungstausch', status: 'DRAFT' })
@@ -316,6 +324,8 @@ describe('tools', () => {
     expect(textOf(missing2)).toContain('not_found')
     const noPdf = await call(client, 'preview_document_pdf', { id: 'gibt-es-nicht' })
     expect(noPdf.isError).toBe(true)
+    const nul = await call(client, 'create_customer', { name: 'a\u0000b' })
+    expect(textOf(nul)).toMatch(/validation_error.*ungültige Zeichen/)
     await client.close()
   })
 

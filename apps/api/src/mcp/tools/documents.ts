@@ -40,7 +40,7 @@ import {
 import type { DocumentCreateInput, DocumentListResult, DocumentResult, DocumentUpdateInput } from '../../services/schemas.ts'
 import { defineTool } from '../tool.ts'
 import type { ToolModule, ToolOutput } from '../tool.ts'
-import { checksText, documentLine, documentText } from './format.ts'
+import { checksText, documentDetailText, documentLine, documentText } from './format.ts'
 
 const idField = z.string().min(1).describe('ID des Belegs (aus search_documents)')
 
@@ -125,7 +125,7 @@ export const documentTools: ToolModule = (server, ctx) => {
     },
     async ({ id }) => {
       const result = await getDocumentResult(ctx, id)
-      return { data: result, text: resultText('', result) }
+      return { data: result, text: `${documentDetailText(result.document)}${checksText(result.checks)}` }
     },
   )
 
@@ -176,7 +176,7 @@ export const documentTools: ToolModule = (server, ctx) => {
       title: 'Beleg duplizieren',
       description:
         'Kopiert einen Beleg als neuen Entwurf (Datum: heute, sofern nicht angegeben). Angebote bekommen eine neue Nummer, ' +
-        'Rechnungen erst beim Ausstellen.',
+        'Rechnungen erst beim Ausstellen. Leistungszeitraum und „Gültig bis“ werden nicht übernommen – bei Bedarf neu setzen.',
       input: DuplicateInputSchema.extend({ id: idField }),
       output: DocumentResultSchema,
     },

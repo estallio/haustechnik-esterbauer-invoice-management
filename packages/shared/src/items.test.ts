@@ -76,6 +76,22 @@ describe('copyItems', () => {
     expect(result[4]).toEqual({ ...alternative, id: 'n6', type: 'POSITION', alternatives: [] })
   })
 
+  it('behält die Preisherkunft von Positionen und Alternativen', () => {
+    const priceSource = {
+      supplierId: 's1',
+      supplierName: 'Holter',
+      articleNo: '4711',
+      listPriceCents: 500,
+      purchasePriceCents: 400,
+      origin: 'catalog' as const,
+      date: '2026-12-01',
+    }
+    const items = [position('a', { priceSource, alternatives: [{ ...alternative, priceSource }] })]
+    expect(copyItems(items)[0]).toMatchObject({ priceSource, alternatives: [{ priceSource }] })
+    expect(copyItems(items, { itemIds: ['b1'] })[0]).toMatchObject({ type: 'POSITION', title: 'Alternative', priceSource })
+    expect(copyItems([position('a')])[0]).not.toHaveProperty('priceSource')
+  })
+
   it('lehnt unbekannte IDs ab', () => {
     expect(() => copyItems(source, { itemIds: ['nope'] })).toThrow('Element nope')
   })

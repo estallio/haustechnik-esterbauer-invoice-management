@@ -25,6 +25,7 @@ const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.geheim.signatur'
 /** Fake W&S shop: GraphQL login + file list, downloads only with the session token. */
 function fakePortal(month: string, { password = 'richtig', withChanges = true } = {}) {
   const downloads: string[] = []
+  const logins: RequestInit[] = []
   const id = (path: string) => `${WS}/de/de/datanorm/download/index/id/${Buffer.from(path).toString('base64').replace(/=/g, '~')}/`
   const files = [
     {
@@ -67,6 +68,7 @@ function fakePortal(month: string, { password = 'richtig', withChanges = true } 
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     if (url.href === `${WS}/api/graphql`) {
+      logins.push(init!)
       const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, string> }
       if (query.includes('generateCustomerToken')) {
         if (variables.email === 'kunde@example.at' && variables.password === password) {
@@ -92,7 +94,7 @@ function fakePortal(month: string, { password = 'richtig', withChanges = true } 
     downloads.push(file.name)
     return new Response(new Blob([file.body as Uint8Array<ArrayBuffer>]), { status: 200 })
   }) as typeof fetch
-  return { fetcher, downloads }
+  return { fetcher, downloads, logins }
 }
 
 describe('Portal-Adapter Weinmann & Schanz', () => {
@@ -118,6 +120,15 @@ describe('Portal-Adapter Weinmann & Schanz', () => {
       message: 'Anmeldung abgelehnt: Zugangsdaten nicht bekannt.',
     })
     expect(portal.downloads).toEqual([])
+    // Never follow a redirect with the login
+    expect(portal.logins.length).toBeGreaterThan(0)
+    expect(portal.logins.every((init) => init.redirect === 'error')).toBe(true)
+    const redirected = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    expect(await testSupplierLogin(ctx, ws.id, { username: 'kunde@example.at', password: 'richtig' }, { fetch: redirected })).toMatchObject(
+      { result: 'failed', message: expect.stringContaining('leitet auf eine andere Adresse um') },
+    )
   })
 
   it('holt erst die Grundversion, danach nur neue Aktualisierungen – ohne das Token zu speichern', async () => {

@@ -22,8 +22,10 @@ const roleOf = (value: unknown): UserRole => (value === 'admin' ? 'admin' : 'use
 /**
  * Rejects with 401 unless the request carries a valid Better Auth session (cookie or bearer session token) or a valid
  * API key. Sessions act as `user`, API keys as `agent` (agent restrictions on REST, see `services/permissions.ts`).
+ * Checks once per request (routes with large bodies already run it before the body limit, see `app.ts`).
  */
 export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
+  if (c.get('authMethod')) return next()
   const auth = c.get('auth')
   const key = apiKeyOf(c.req.raw.headers)
   if (key) {

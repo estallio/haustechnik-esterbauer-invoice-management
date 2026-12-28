@@ -5,17 +5,18 @@ import { isoDateInTimeZone, randomId } from '@hte/shared'
 import { and, desc, eq, lt } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
 import { catalogImports, supplierFetchRuns, supplierFetchedFiles, suppliers } from '../db/schema/index.ts'
-import { startCatalogImport } from './catalog.ts'
+import { OutdatedCatalogError, failInterruptedImports, startCatalogImport } from './catalog.ts'
 import type { SupplierFetchRun } from './catalogSchemas.ts'
 import { SYSTEM_ACTOR, nowOf } from './context.ts'
 import type { ServiceContext } from './context.ts'
-import { ServiceError, notFound } from './errors.ts'
+import { ServiceError, isUniqueViolation, notFound } from './errors.ts'
 import { requireAdmin } from './permissions.ts'
 import { supplierCredentials } from './supplierAccounts.ts'
 import { sourceAdapter } from './supplierSources.ts'
 import { checkMailbox, mailboxDue } from './datanormMailbox.ts'
 import type { MailboxConnector } from './datanormMailbox.ts'
 import type { RemoteFile, SourceAdapter } from './supplierSources.ts'
+import { storable } from './text.ts'
 
 type RunRow = typeof supplierFetchRuns.$inferSelect
 
@@ -30,6 +31,8 @@ export interface FetchOptions {
 const DOWNLOAD_TIMEOUT_MS = 20 * 60_000
 /** A run older than this that never finished counts as cut off (server restart). */
 const STALE_RUN_MS = 3 * 60 * 60_000
+/** Daily runs per supplier and day at most, when restarts keep cutting them off (the fetch itself may be the reason). */
+const MAX_DAILY_ATTEMPTS = 3
 
 export function toFetchRun(row: RunRow): SupplierFetchRun {
   return {
@@ -55,6 +58,15 @@ export async function listFetchRuns(ctx: ServiceContext, supplierId: string, lim
   return { items: rows.map(toFetchRun) }
 }
 
+/** At server start: imports and fetches still marked as running were cut off by the restart. */
+export async function failInterrupted(ctx: ServiceContext): Promise<void> {
+  await failInterruptedImports(ctx)
+  await ctx.db
+    .update(supplierFetchRuns)
+    .set({ status: 'failed', finishedAt: nowOf(ctx), message: 'Abgebrochen (Server neu gestartet).', interrupted: true })
+    .where(eq(supplierFetchRuns.status, 'running'))
+}
+
 /**
  * Starts a fetch for one supplier. Answers at once with the running entry unless `wait` is set; the outcome is stored
  * in the run (and the import log).
@@ -73,7 +85,7 @@ export async function startSupplierFetch(
   const now = nowOf(ctx)
   await ctx.db
     .update(supplierFetchRuns)
-    .set({ status: 'failed', finishedAt: now, message: 'Abgebrochen (Server neu gestartet?).' })
+    .set({ status: 'failed', finishedAt: now, message: 'Abgebrochen (Server neu gestartet?).', interrupted: true })
     .where(
       and(
         eq(supplierFetchRuns.status, 'running'),
@@ -85,11 +97,16 @@ export async function startSupplierFetch(
     .select({ id: supplierFetchRuns.id })
     .from(supplierFetchRuns)
     .where(and(eq(supplierFetchRuns.supplierId, supplierId), eq(supplierFetchRuns.status, 'running')))
-  if (running.length) throw new ServiceError('conflict', `Für ${supplier.name} läuft bereits ein Abruf.`)
+  const conflict = () => new ServiceError('conflict', `Für ${supplier.name} läuft bereits ein Abruf.`)
+  if (running.length) throw conflict()
+  // Two at the same moment both get here: the unique index lets only one in.
   const [row] = await ctx.db
     .insert(supplierFetchRuns)
     .values({ id: randomId(), supplierId, source: adapter.id, trigger: options.trigger, startedAt: now })
     .returning()
+    .catch((error: unknown) => {
+      throw isUniqueViolation(error) ? conflict() : error
+    })
   // The imports run as the system (the person only started the fetch).
   const system: ServiceContext = { ...ctx, actor: SYSTEM_ACTOR }
   const job = runFetch(system, row!, adapter, options)
@@ -104,7 +121,7 @@ async function runFetch(ctx: ServiceContext, run: RunRow, adapter: SourceAdapter
   const finish = async (status: 'done' | 'failed', message: string) => {
     const [row] = await ctx.db
       .update(supplierFetchRuns)
-      .set({ status, message, files, finishedAt: nowOf(ctx) })
+      .set({ status, message: storable(message), files, finishedAt: nowOf(ctx) })
       .where(eq(supplierFetchRuns.id, run.id))
       .returning()
     return toFetchRun(row!)
@@ -117,56 +134,81 @@ async function runFetch(ctx: ServiceContext, run: RunRow, adapter: SourceAdapter
       .select({ key: supplierFetchedFiles.fileKey, version: supplierFetchedFiles.version })
       .from(supplierFetchedFiles)
       .where(eq(supplierFetchedFiles.supplierId, run.supplierId))
-    const seen = new Set(taken.map((t) => `${t.key}\n${t.version}`))
+    const seen = new Set(taken.map((t) => seenKey(t, t.version)))
     const hasCatalog = await hasArticleFile(ctx, run.supplierId)
     let initialTaken = false
-    const errors: string[] = []
+    let skipped = 0
+    let failure: string | null = null
 
     for (const file of offered) {
       if (file.initial && hasCatalog) continue
-      let version = file.version ?? null
-      if (!version) {
-        const head = await fetcher(file.url, { method: 'HEAD', signal: AbortSignal.timeout(60_000) })
-        if (!head.ok) {
-          errors.push(`${file.name}: Server antwortet mit ${head.status}.`)
+      try {
+        let version = file.version ?? null
+        if (!version) {
+          const head = await fetcher(file.url, { method: 'HEAD', signal: AbortSignal.timeout(60_000) })
+          if (!head.ok) throw new Error(`Server antwortet mit ${head.status}.`)
+          version = versionOf(head)
+        }
+        if (version && seen.has(seenKey(file, version))) continue
+        if (initialTaken && !file.initial) {
+          // Same run as a full file: its state is contained there; remember it so it is not imported later.
+          await remember(ctx, run.supplierId, file, version ?? 'ohne-version', null, null, 'im Artikelstamm enthalten')
+          files.push({ name: file.name, importId: null, note: 'im Artikelstamm enthalten' })
           continue
         }
-        version = versionOf(head)
+        const { chunks, sha256 } = await download(fetcher, file, options.maxBytes ?? 2 * 1024 ** 3)
+        const finalVersion = version ?? `sha256:${sha256}`
+        if (seen.has(seenKey(file, finalVersion))) continue
+        if (file.mode === 'full') {
+          // Forgotten before the import, so they also come back when this run is cut off in between.
+          for (const other of offered.filter((o) => o.supplement)) {
+            await forget(ctx, run.supplierId, other)
+            for (const key of seen) if (key.startsWith(seenKey(other, ''))) seen.delete(key)
+          }
+        }
+        const imported = await startCatalogImport(
+          ctx,
+          { supplierId: run.supplierId, fileName: file.name, data: iterate(chunks), mode: file.mode, skipOutdated: !file.supplement },
+          { wait: true },
+        ).catch((error: unknown) => {
+          if (error instanceof OutdatedCatalogError) return error
+          throw error
+        })
+        if (imported instanceof OutdatedCatalogError) {
+          const note = `übersprungen: ${imported.message}`
+          await remember(ctx, run.supplierId, file, finalVersion, sha256, null, note)
+          files.push({ name: file.name, importId: null, note })
+          skipped++
+          continue
+        }
+        if (imported.status !== 'done') {
+          files.push({ name: file.name, importId: imported.id, note: 'fehlgeschlagen' })
+          throw new Error(imported.errors[0] ?? 'Import fehlgeschlagen.')
+        }
+        await remember(ctx, run.supplierId, file, finalVersion, sha256, imported.id, null)
+        seen.add(seenKey(file, finalVersion))
+        files.push({ name: file.name, importId: imported.id })
+        if (file.initial) initialTaken = true
+      } catch (error) {
+        // The files build on each other: the later ones wait until this one is in.
+        failure = `${file.name}: ${error instanceof Error ? error.message : String(error)}`
+        break
       }
-      if (version && seen.has(`${file.key}\n${version}`)) continue
-      if (initialTaken && !file.initial) {
-        // Same run as a full file: its state is contained there; remember it so it is not imported later.
-        await remember(ctx, run.supplierId, file, version ?? 'ohne-version', null, null, 'im Artikelstamm enthalten')
-        files.push({ name: file.name, importId: null, note: 'im Artikelstamm enthalten' })
-        continue
-      }
-      const result = await download(fetcher, file, options.maxBytes ?? 2 * 1024 ** 3)
-      const finalVersion = version ?? `sha256:${result.sha256}`
-      if (seen.has(`${file.key}\n${finalVersion}`)) continue
-      const imported = await startCatalogImport(
-        ctx,
-        { supplierId: run.supplierId, fileName: file.name, data: result.data, mode: file.mode },
-        { wait: true },
-      )
-      if (imported.status !== 'done') {
-        errors.push(`${file.name}: ${imported.errors[0] ?? 'Import fehlgeschlagen.'}`)
-        files.push({ name: file.name, importId: imported.id, note: 'fehlgeschlagen' })
-        continue
-      }
-      await remember(ctx, run.supplierId, file, finalVersion, result.sha256, imported.id, null)
-      seen.add(`${file.key}\n${finalVersion}`)
-      files.push({ name: file.name, importId: imported.id })
-      if (file.initial) initialTaken = true
     }
 
     const imported = files.filter((f) => f.importId && !f.note).length
-    if (errors.length)
-      return await finish('failed', [imported ? `${imported} Datei(en) eingelesen` : null, ...errors].filter(Boolean).join(' · '))
-    return await finish('done', imported === 0 ? 'nichts Neues' : imported === 1 ? '1 Datei eingelesen' : `${imported} Dateien eingelesen`)
+    const parts = [
+      imported ? `${imported} ${imported === 1 ? 'Datei' : 'Dateien'} eingelesen` : failure ? null : 'nichts Neues',
+      skipped ? `${skipped} ${skipped === 1 ? 'Datei' : 'Dateien'} übersprungen (älter als der Katalog)` : null,
+      failure,
+    ]
+    return await finish(failure ? 'failed' : 'done', parts.filter(Boolean).join(' · '))
   } catch (error) {
     return finish('failed', error instanceof Error ? error.message : String(error))
   }
 }
+
+const seenKey = (file: { key: string }, version: string) => `${file.key}\n${version}`
 
 async function hasArticleFile(ctx: ServiceContext, supplierId: string): Promise<boolean> {
   const rows = await ctx.db
@@ -185,27 +227,32 @@ function versionOf(res: Response): string | null {
   return modified ? `modified:${modified}|${length ?? ''}` : null
 }
 
-async function download(fetcher: typeof fetch, file: RemoteFile, maxBytes: number): Promise<{ data: Uint8Array; sha256: string }> {
+async function download(fetcher: typeof fetch, file: RemoteFile, maxBytes: number): Promise<{ chunks: Uint8Array[]; sha256: string }> {
   const res = await fetcher(file.url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
-  if (!res.ok || !res.body) throw new Error(`${file.name}: Download fehlgeschlagen (${res.status}).`)
+  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}).`)
   const length = Number(res.headers.get('content-length') ?? 0)
-  if (length > maxBytes) throw new Error(`${file.name}: Datei ist zu groß (${Math.round(length / 1024 ** 2)} MB).`)
+  if (length > maxBytes) throw new Error(`Datei ist zu groß (${Math.round(length / 1024 ** 2)} MB).`)
   const hash = createHash('sha256')
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
     size += chunk.length
-    if (size > maxBytes) throw new Error(`${file.name}: Datei ist zu groß.`)
+    if (size > maxBytes) throw new Error('Datei ist zu groß.')
     hash.update(chunk)
     chunks.push(chunk)
   }
-  const data = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    data.set(chunk, offset)
-    offset += chunk.length
-  }
-  return { data, sha256: hash.digest('hex') }
+  return { chunks, sha256: hash.digest('hex') }
+}
+
+/** The downloaded pieces for the import – not joined, so a large file is in memory only once. */
+async function* iterate(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
+  yield* chunks
+}
+
+async function forget(ctx: ServiceContext, supplierId: string, file: RemoteFile) {
+  await ctx.db
+    .delete(supplierFetchedFiles)
+    .where(and(eq(supplierFetchedFiles.supplierId, supplierId), eq(supplierFetchedFiles.fileKey, file.key)))
 }
 
 async function remember(
@@ -266,13 +313,15 @@ export function startFetchSchedule(
       const due = await ctx.db.select().from(suppliers).where(eq(suppliers.autoFetch, true))
       for (const supplier of due) {
         if (!sourceAdapter(supplier.source)) continue
-        const [last] = await ctx.db
-          .select({ startedAt: supplierFetchRuns.startedAt })
+        const latest = await ctx.db
+          .select({ startedAt: supplierFetchRuns.startedAt, interrupted: supplierFetchRuns.interrupted })
           .from(supplierFetchRuns)
           .where(and(eq(supplierFetchRuns.supplierId, supplier.id), eq(supplierFetchRuns.trigger, 'schedule')))
           .orderBy(desc(supplierFetchRuns.startedAt))
-          .limit(1)
-        if (last && isoDateInTimeZone(last.startedAt, 'Europe/Vienna') === today) continue
+          .limit(MAX_DAILY_ATTEMPTS)
+        // Once a day; a run cut off by a restart is tried again.
+        const runsToday = latest.filter((r) => isoDateInTimeZone(r.startedAt, 'Europe/Vienna') === today)
+        if (runsToday[0] && (!runsToday[0].interrupted || runsToday.length >= MAX_DAILY_ATTEMPTS)) continue
         const run = await startSupplierFetch(
           ctx,
           supplier.id,

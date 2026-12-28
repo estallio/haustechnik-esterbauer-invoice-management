@@ -74,25 +74,54 @@ describe('number gaps', () => {
     const gaps = await findNumberGaps(t.ctx)
     expect(gaps).toMatchObject({ type: 'INVOICE', pattern: '{YYYY}-{SEQ:3}', unmatched: ['Sonder-1'] })
     expect(gaps.years).toEqual([
-      { year: 2028, lastNumber: '2028-001', inUse: 1, missing: [], deleted: [], retired: [] },
+      { year: 2028, lastNumber: '2028-001', inUse: 1, missing: [], missingCount: 0, missingTruncated: false, deleted: [], retired: [] },
       {
         year: 2027,
         lastNumber: '2027-010',
         inUse: 4,
         missing: ['2027-005', '2027-006', '2027-008', '2027-009'],
+        missingCount: 4,
+        missingTruncated: false,
         deleted: [{ number: '2027-002', deletedAt: expect.any(String), reason: 'Doppelt erfasst', documentId: issued[1] }],
         retired: [{ number: '2027-003', documentId: issued[2], currentNumber: '2027-010' }],
       },
     ])
     expect((await findNumberGaps(t.ctx, { year: 2028 })).years.map((year) => year.year)).toEqual([2028])
     expect((await findNumberGaps(t.ctx, { type: 'OFFER' })).years).toEqual([
-      { year: 2027, lastNumber: '2027-001', inUse: 1, missing: [], deleted: [], retired: [] },
+      { year: 2027, lastNumber: '2027-001', inUse: 1, missing: [], missingCount: 0, missingTruncated: false, deleted: [], retired: [] },
     ])
 
     // REST
     const res = await api(t.app, await signIn(t))('GET', '/api/number-gaps?type=INVOICE&year=2027')
     expect(res.status).toBe(200)
     expect(((await res.json()) as { years: { missing: string[] }[] }).years[0]?.missing).toHaveLength(4)
+  })
+
+  it('survives mistyped numbers: long gap lists are truncated, absurdly long numbers are ignored', async () => {
+    const t2 = await createTestApp()
+    try {
+      await updateCompanySettings(t2.ctx, company)
+      await createDocument(t2.ctx, invoice({ number: '2027-1234567890123456789012' }))
+      expect((await issueDocument(t2.ctx, (await createDocument(t2.ctx, invoice())).document.id)).document.number).toBe('2027-001')
+      await createDocument(t2.ctx, invoice({ number: '2027-5000000' }))
+      const gaps = await findNumberGaps(t2.ctx)
+      expect(gaps.unmatched).toEqual(['2027-1234567890123456789012'])
+      expect(gaps.years).toMatchObject([
+        { year: 2027, lastNumber: '2027-5000000', inUse: 2, missingCount: 4_999_998, missingTruncated: true },
+      ])
+      expect(gaps.years[0]!.missing).toHaveLength(500)
+      expect(gaps.years[0]!.missing[0]).toBe('2027-002')
+
+      // The MCP tool says so.
+      await signIn(t2)
+      const session = await t2.app.request('/api/auth/sign-in/email', json({ email: 'test@example.com', password: TEST_PASSWORD }))
+      const client = await connect(t2, session.headers.get('set-auth-token')!)
+      const result = (await client.callTool({ name: 'find_number_gaps', arguments: {} })) as { content: { text: string }[] }
+      expect(result.content[0]!.text).toMatch(/fehlend: 2027-002 bis 2027-501 … \(Liste gekürzt: insgesamt 4.999.998 fehlend/)
+      await client.close()
+    } finally {
+      await t2.close()
+    }
   })
 })
 

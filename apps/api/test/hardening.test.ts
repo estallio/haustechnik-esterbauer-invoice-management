@@ -5,9 +5,19 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { documentNumbers } from '../src/db/schema/index.ts'
-import { RenderLimiter, ServiceError, createDocument, issueDocument, getDocument, updateCompanySettings, updateDocument } from '../src/services/index.ts'
+import {
+  RenderLimiter,
+  ServiceError,
+  createDocument,
+  findNumberGaps,
+  getDocument,
+  issueDocument,
+  updateCompanySettings,
+  updateDocument,
+} from '../src/services/index.ts'
 import type { DocumentCreateInput, ServiceContext } from '../src/services/index.ts'
-import { api, createTestApp, signIn } from './helpers.ts'
+import { asServiceError } from '../src/services/errors.ts'
+import { api, createTestApp, fakePdfFetch, signIn } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
 type Body = { error?: string; message?: string; issues?: unknown[]; checks?: Check[]; document?: { id: string; version: number } }
@@ -225,7 +235,7 @@ describe('issue: date, timeout, compensation, concurrency, frozen PDF', () => {
     expect((await issueDocument(ctx, offer.document.id)).document.date).toBe('2027-01-10')
   })
 
-  it('aborts a hanging render after the timeout and consumes nothing (number, date, version restored)', async () => {
+  it('aborts a hanging render after the timeout and consumes nothing (number and date restored, version counts up)', async () => {
     const draft = await createDocument(ctx, invoice({ date: '2027-03-15' }))
     pdf.hang = true
     try {
@@ -234,7 +244,17 @@ describe('issue: date, timeout, compensation, concurrency, frozen PDF', () => {
     } finally {
       pdf.hang = false
     }
-    expect(await getDocument(ctx, draft.document.id)).toMatchObject({ number: null, date: '2027-03-15', status: 'DRAFT', issuedAt: null, version: 1 })
+    expect(await getDocument(ctx, draft.document.id)).toMatchObject({
+      number: null,
+      date: '2027-03-15',
+      status: 'DRAFT',
+      issuedAt: null,
+      version: 3,
+    })
+    // Someone who loaded the document before (version 1) or during (version 2) the failed issue has to reload.
+    for (const version of [1, 2]) {
+      expect((await serviceError(updateDocument(ctx, draft.document.id, { version, subject: 'veraltet' }))).code).toBe('version_conflict')
+    }
     expect(await reservations(draft.document.id)).toEqual([])
     // The number that was reserved during the failed issue is assigned next.
     expect((await issueDocument(ctx, draft.document.id)).document.number).toBe('2027-003')
@@ -278,5 +298,117 @@ describe('issue: date, timeout, compensation, concurrency, frozen PDF', () => {
     const preview = await call('GET', `/api/documents/${document.id}/preview.pdf`)
     expect(Buffer.from(await preview.arrayBuffer())).not.toEqual(issued)
     expect(pdf.count).toBe(rendersAfterIssue + 1)
+  })
+})
+
+describe('failed issue: no permanent gap in the invoice numbers', () => {
+  /** Next renders, in order; without entry: a normal PDF. */
+  const renders: (() => Promise<void>)[] = []
+  let t: T
+  let ctx: ServiceContext
+  beforeAll(async () => {
+    t = await createTestApp({
+      pdfFetch: (async (...args: Parameters<typeof fetch>) => {
+        await renders.shift()?.()
+        return fakePdfFetch(...args)
+      }) as typeof fetch,
+    })
+    await updateCompanySettings(t.ctx, company)
+    ctx = { ...t.ctx, now: () => new Date('2027-04-01T08:00:00Z') }
+  })
+  afterAll(() => t.close())
+
+  const draft = async () => (await createDocument(ctx, invoice())).document.id
+  const numbers = async (id: string) =>
+    (await t.db.select().from(documentNumbers).where(eq(documentNumbers.documentId, id))).map((r) => r.number)
+
+  /** Starts issuing `id`; the render waits (`started` resolves when it began) until `finish()` lets it succeed or fail. */
+  function heldIssue(id: string) {
+    let finish: (error?: Error) => void = () => {}
+    let begin: () => void = () => {}
+    const started = new Promise<void>((resolve) => (begin = resolve))
+    renders.push(() => {
+      begin()
+      return new Promise<void>((resolve, reject) => (finish = (error) => (error ? reject(error) : resolve())))
+    })
+    const result = issueDocument(ctx, id)
+    result.catch(() => {}) // awaited later
+    return { started, result, finish: (error?: Error) => finish(error) }
+  }
+
+  it('keeps the number on the draft if a higher one was assigned meanwhile; issuing again uses it', async () => {
+    const [a, b, c] = [await draft(), await draft(), await draft()]
+    const held = heldIssue(a)
+    await held.started
+    expect((await issueDocument(ctx, b)).document.number).toBe('2027-002')
+    held.finish(new Error('connection refused'))
+    expect((await serviceError(held.result)).code).toBe('pdf_service_error')
+
+    expect(await getDocument(ctx, a)).toMatchObject({ number: '2027-001', date: '2027-03-01', status: 'DRAFT', issuedAt: null, version: 3 })
+    expect(await numbers(a)).toEqual(['2027-001'])
+    expect((await issueDocument(ctx, c)).document.number).toBe('2027-003')
+    expect((await issueDocument(ctx, a, { version: 3 })).document).toMatchObject({ number: '2027-001', date: '2027-04-01', status: 'SENT' })
+    expect((await findNumberGaps(ctx)).years).toMatchObject([{ year: 2027, lastNumber: '2027-003', missing: [] }])
+  })
+
+  it('is compensated as well when storing the PDF fails (disk full)', async () => {
+    const id = await draft()
+    const put = t.storage.put.bind(t.storage)
+    t.storage.put = () => Promise.reject(new Error('ENOSPC: no space left on device'))
+    try {
+      await expect(issueDocument(ctx, id)).rejects.toThrow('ENOSPC')
+    } finally {
+      t.storage.put = put
+    }
+    expect(await getDocument(ctx, id)).toMatchObject({ number: null, date: '2027-03-01', status: 'DRAFT', issuedAt: null, version: 3 })
+    expect(await numbers(id)).toEqual([])
+    expect((await issueDocument(ctx, id)).document.number).toBe('2027-004')
+  })
+
+  it('leaves a document alone that was edited while rendering (409, the number stays on it)', async () => {
+    const id = await draft()
+    const held = heldIssue(id)
+    await held.started
+    await updateDocument(ctx, id, { version: 2, subject: 'inzwischen geändert' })
+    held.finish()
+    expect((await serviceError(held.result)).code).toBe('version_conflict')
+    expect(await getDocument(ctx, id)).toMatchObject({ number: '2027-005', subject: 'inzwischen geändert', status: 'DRAFT', version: 3 })
+    expect((await issueDocument(ctx, id)).document.number).toBe('2027-005')
+  })
+})
+
+describe('NUL characters (422 instead of 500)', () => {
+  it('rejects them in text columns, jsonb and the search', async () => {
+    const t = await createTestApp()
+    try {
+      const call = api(t.app, await signIn(t))
+      const requests: [string, string, unknown?][] = [
+        ['POST', '/api/documents', { type: 'OFFER', subject: 'a\u0000b' }],
+        [
+          'POST',
+          '/api/documents',
+          { type: 'OFFER', items: [{ type: 'POSITION', title: 'a\u0000b', quantity: 1, unit: 'PIECES', unitPriceCents: 1 }] },
+        ],
+        ['POST', '/api/customers', { name: 'a\u0000b' }],
+        ['GET', '/api/documents?q=a%00b'],
+      ]
+      for (const [method, path, body] of requests) {
+        const res = await call(method, path, body)
+        expect(res.status, `${method} ${path}`).toBe(422)
+        expect(await res.json()).toMatchObject({ error: 'validation_error', message: expect.stringContaining('ungültige Zeichen') })
+      }
+    } finally {
+      await t.close()
+    }
+  })
+
+  it('maps the SQLSTATEs of text and jsonb, also when wrapped; other errors stay internal', () => {
+    for (const code of ['22021', '22P05']) {
+      const driverError = Object.assign(new Error('driver'), { code })
+      expect(asServiceError(driverError)).toMatchObject({ code: 'validation_error' })
+      expect(asServiceError(new Error('Failed query', { cause: driverError }))).toMatchObject({ code: 'validation_error' })
+    }
+    expect(asServiceError(Object.assign(new Error('driver'), { code: '23505' }))).toBeNull()
+    expect(asServiceError(new Error('x'))).toBeNull()
   })
 })

@@ -79,6 +79,15 @@ describe('nächste Nummer', () => {
     expect(nextDocumentNumber(P, ['2027-003', 'Sonder-1', '2027/099'], '2027-03-12')).toBe('2027-004')
   })
 
+  it('ignoriert laufende Nummern mit mehr als 9 Stellen (vertippt)', () => {
+    expect(parseDocumentNumber(P, '2027-999999999')).toEqual({ year: 2027, seq: 999_999_999 })
+    expect(parseDocumentNumber(P, '2027-1000000000')).toBeNull()
+    expect(nextDocumentNumber(P, ['2027-003', '2027-1234567890123456789012'], '2027-03-12')).toBe('2027-004')
+    // Höchstmögliche Nummer schon vergeben: nach der höchsten weiter, hinter der noch eine frei ist.
+    expect(nextDocumentNumber(P, ['2027-003', '2027-999999998', '2027-999999999'], '2027-03-12')).toBe('2027-004')
+    expect(nextDocumentNumber(P, ['2027-999999999'], '2027-03-12')).toBe('2027-001')
+  })
+
   it('zählt ohne Jahr im Muster durchgehend', () => {
     expect(nextDocumentNumber('AN{SEQ:5}', ['AN00041', 'AN00007'], '2028-01-01')).toBe('AN00042')
   })

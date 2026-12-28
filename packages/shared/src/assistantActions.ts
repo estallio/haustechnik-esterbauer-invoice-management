@@ -334,7 +334,7 @@ export const ASSISTANT_ACTIONS = {
     area: 'catalog',
     editor: true,
     description:
-      'Fügt einen Katalogartikel (supplierId + articleNo aus search_articles/compare_prices) als Position ein. Die App rechnet den Preis: Standard Einkauf + 45 % Aufschlag (sonst Listenpreis); pricing ändert das.',
+      'Fügt einen Katalogartikel (supplierId + articleNo aus search_articles/compare_prices) als Position ein. Die App rechnet den Preis: Standard Einkauf + 45 % Aufschlag (sonst Listenpreis); pricing ändert das. quantity zählt in der Einheit des Artikels (catalogUnit): Bei „100 Stk“ sind 200 Stück quantity 2.',
     inputSchema: z.object({
       documentId: DocumentIdField,
       supplierId: z.string().min(1).max(100),

@@ -4,7 +4,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import type { ServiceContext } from '../services/context.ts'
-import { ServiceError } from '../services/errors.ts'
+import { asServiceError } from '../services/errors.ts'
+import type { ServiceError } from '../services/errors.ts'
 import { checksText } from './tools/format.ts'
 
 /** Registers a group of tools on a per-request MCP server. See `tools/index.ts` for the list of modules. */
@@ -44,7 +45,8 @@ export function errorText(error: ServiceError): string {
 }
 
 export function toolError(error: unknown): CallToolResult {
-  if (error instanceof ServiceError) return { isError: true, content: [{ type: 'text', text: errorText(error) }] }
+  const serviceError = asServiceError(error)
+  if (serviceError) return { isError: true, content: [{ type: 'text', text: errorText(serviceError) }] }
   console.error(error)
   return { isError: true, content: [{ type: 'text', text: 'Fehler (internal_error): Interner Fehler.' }] }
 }

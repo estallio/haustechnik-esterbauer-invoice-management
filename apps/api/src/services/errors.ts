@@ -101,12 +101,27 @@ export function parseOrThrow<T>(
   throw new ServiceError('validation_error', `${what} ist ungültig${where}: ${first?.message ?? 'unbekannter Fehler'}`, { issues })
 }
 
-/** Postgres unique violation (SQLSTATE 23505), also when wrapped by drizzle. */
-export function isUniqueViolation(error: unknown): boolean {
+/** The error (or one of its causes: drizzle wraps driver errors) has one of these SQLSTATE codes. */
+function hasSqlState(error: unknown, codes: readonly string[]): boolean {
   let current: unknown = error
   for (let i = 0; i < 5 && current; i++) {
-    if (typeof current === 'object' && current !== null && (current as { code?: unknown }).code === '23505') return true
+    if (typeof current === 'object' && current !== null && codes.includes((current as { code?: unknown }).code as string)) return true
     current = (current as { cause?: unknown }).cause
   }
   return false
+}
+
+/** Postgres unique violation (SQLSTATE 23505), also when wrapped by drizzle. */
+export const isUniqueViolation = (error: unknown): boolean => hasSqlState(error, ['23505'])
+
+/**
+ * The `ServiceError` to report for any thrown error, `null` if it is an internal one. Text that PostgreSQL cannot store
+ * (NUL characters; SQLSTATE 22021 in text, 22P05 in jsonb) is an input error.
+ */
+export function asServiceError(error: unknown): ServiceError | null {
+  if (error instanceof ServiceError) return error
+  if (hasSqlState(error, ['22021', '22P05'])) {
+    return new ServiceError('validation_error', 'Der Text enthält ungültige Zeichen (NUL) – bitte entfernen.', { cause: error })
+  }
+  return null
 }

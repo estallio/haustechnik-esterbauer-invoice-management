@@ -106,6 +106,13 @@
       "when": 1797010319430,
       "tag": "0014_datanorm_mailbox",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798455222348,
+      "tag": "0015_supplier_hardening",
+      "breakpoints": true
     }
   ]
 }

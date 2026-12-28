@@ -5,18 +5,21 @@ import {
   DatanormReader,
   PricingError,
   catalogPosition,
+  catalogPrices,
+  compareExactCents,
   createDatanormDecoder,
   datanormUnit,
   detectDatanormEncoding,
+  formatDate,
   isoDateInTimeZone,
   joinTextLines,
+  offeredUnit,
   positionMargin,
-  pricePerUnitCents,
   promoActive,
-  purchasePriceCents,
   randomId,
 } from '@hte/shared'
 import type {
+  CatalogPrices,
   DatanormAction,
   DatanormArticle,
   DatanormDiscountRecord,
@@ -26,15 +29,17 @@ import type {
   DatanormLongText,
   DatanormPriceItem,
 } from '@hte/shared'
-import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { Unzip, UnzipInflate } from 'fflate'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import {
   catalogArticles,
   catalogGroups,
   catalogImports,
   catalogNetPrices,
   catalogTexts,
+  mailboxMessages,
   supplierAccounts,
   supplierDiscountGroups,
   supplierFetchRuns,
@@ -72,6 +77,7 @@ import { nowOf } from './context.ts'
 import { ServiceError, isUniqueViolation, notFound, parseOrThrow } from './errors.ts'
 import { forbidAgent, requireAdmin } from './permissions.ts'
 import { containsPattern, searchWords } from './search.ts'
+import { storable } from './text.ts'
 
 // ---------- Suppliers ----------
 
@@ -86,7 +92,9 @@ function toImport(row: ImportRow): CatalogImport {
     status: row.status,
     catalogDate: row.catalogDate,
     info: row.info,
-    stats: row.stats ? { discountGroups: 0, listPrices: 0, netPrices: 0, ...row.stats } : null,
+    stats: row.stats
+      ? { discountGroups: 0, listPrices: 0, netPrices: 0, discountGroupsRemoved: 0, netPricesRemoved: 0, ...row.stats }
+      : null,
     errors: row.errors,
     startedAt: row.startedAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
@@ -238,7 +246,13 @@ export async function updateSupplier(ctx: ServiceContext, id: string, input: Sup
     .where(eq(suppliers.id, id))
     .returning()
     .catch((error: unknown) => duplicateName(data.name, error))
+  if (data.mailSenders !== undefined && data.mailSenders !== current.mailSenders) await recheckUnknownSenders(ctx)
   return toSupplier(ctx.db, row!)
+}
+
+/** After the known senders changed: the next mailbox check looks at the mails without a known sender again. */
+export async function recheckUnknownSenders(ctx: ServiceContext): Promise<void> {
+  await ctx.db.delete(mailboxMessages).where(eq(mailboxMessages.senderUnknown, true))
 }
 
 /** Deletes the supplier with its whole catalog, conditions and import log. */
@@ -376,19 +390,22 @@ function articleQuery(db: Tx) {
     .leftJoin(catalogImports, eq(catalogImports.id, catalogArticles.importId))
 }
 
+/** Personal net price (price file) wins over the discount group; a catalog net price needs no discount. */
+function pricesOf({ article: a, netPriceCents, discountPercent }: ArticleRow): CatalogPrices {
+  return catalogPrices({
+    priceCents: a.priceCents,
+    priceUnit: a.priceUnit,
+    priceKind: a.priceKind,
+    netPriceCents,
+    discountPercent,
+    promoPriceCents: a.promo?.priceCents ?? null,
+  })
+}
+
 function toArticle(row: ArticleRow, today: string, longText: string | null = null): Article {
   const a = row.article
-  const catalogPriceCents = pricePerUnitCents(a.priceCents, a.priceUnit)
-  const discountPercent = row.discountPercent ?? null
-  // Personal net price (price file) wins over the discount group; a catalog net price needs no discount.
-  const netPriceCents = row.netPriceCents === null ? null : pricePerUnitCents(row.netPriceCents, a.priceUnit)
-  const purchase =
-    netPriceCents ??
-    (a.priceKind === 'net'
-      ? catalogPriceCents
-      : discountPercent === null
-        ? null
-        : purchasePriceCents(catalogPriceCents, 'list', discountPercent))
+  const prices = pricesOf(row)
+  const { unitQuantity, catalogPriceCents } = prices
   const promo: CatalogPromo | null = a.promo ?? null
   return {
     supplierId: a.supplierId,
@@ -398,14 +415,15 @@ function toArticle(row: ArticleRow, today: string, longText: string | null = nul
     shortText2: a.shortText2,
     extraText: a.extraText,
     longText,
-    catalogUnit: a.unit,
-    unit: datanormUnit(a.unit),
+    catalogUnit: offeredUnit(a.unit, unitQuantity),
+    unit: unitQuantity > 1 ? 'UNIT' : datanormUnit(a.unit),
+    unitQuantity,
     catalogPriceCents,
     priceKind: a.priceKind,
-    listPriceCents: a.priceKind === 'list' ? catalogPriceCents : null,
-    discountPercent,
-    netPriceCents,
-    purchasePriceCents: purchase,
+    listPriceCents: a.priceKind === 'list' && catalogPriceCents ? catalogPriceCents : null,
+    discountPercent: row.discountPercent ?? null,
+    netPriceCents: prices.netPriceCents,
+    purchasePriceCents: prices.purchasePriceCents,
     discountGroup: a.discountGroup,
     mainGroup: a.mainGroup,
     productGroup: a.productGroup,
@@ -415,7 +433,7 @@ function toArticle(row: ArticleRow, today: string, longText: string | null = nul
       ? {
           label: promo.label,
           priceKind: promo.priceKind,
-          priceCents: pricePerUnitCents(promo.priceCents, a.priceUnit),
+          priceCents: prices.promoPriceCents ?? 0,
           validFrom: promo.validFrom,
           validTo: promo.validTo,
           active: promoActive(promo, today),
@@ -458,6 +476,10 @@ export async function searchArticles(ctx: ServiceContext, filter: ArticleSearchF
 
 /** Loads one article with its long text (also deleted ones – the response says so). */
 export async function getArticle(ctx: ServiceContext, ref: ArticleRef): Promise<Article> {
+  return (await loadArticle(ctx, ref)).article
+}
+
+async function loadArticle(ctx: ServiceContext, ref: ArticleRef): Promise<{ article: Article; prices: CatalogPrices }> {
   const r = parseOrThrow(ArticleRefSchema, ref, 'Artikel')
   const [row] = await articleQuery(ctx.db).where(
     and(eq(catalogArticles.supplierId, r.supplierId), eq(catalogArticles.articleNo, r.articleNo)),
@@ -471,34 +493,38 @@ export async function getArticle(ctx: ServiceContext, ref: ArticleRef): Promise<
       .where(and(eq(catalogTexts.supplierId, r.supplierId), eq(catalogTexts.textKey, row.article.longTextKey)))
     longText = text?.text ?? null
   }
-  return toArticle(row, todayOf(ctx), longText)
+  return { article: toArticle(row, todayOf(ctx), longText), prices: pricesOf(row) }
 }
 
 /**
- * The same article at all suppliers (matched by EAN), cheapest purchase price first. Articles without EAN are not
- * matched (no guessing): then only the article itself is returned.
+ * The same article at all suppliers (matched by EAN), cheapest purchase price first – compared exactly per single unit,
+ * also when one supplier prices per piece and another per 100. Articles without EAN are not matched (no guessing): then
+ * only the article itself is returned.
  */
 export async function comparePrices(ctx: ServiceContext, ref: ArticleRef): Promise<PriceComparison> {
-  const article = await getArticle(ctx, ref)
+  const own = await loadArticle(ctx, ref)
+  const { article } = own
   const today = todayOf(ctx)
   const offers = article.ean
-    ? (await articleQuery(ctx.db).where(and(eq(catalogArticles.ean, article.ean), isNull(catalogArticles.deletedAt)))).map((row) =>
-        toArticle(row, today),
-      )
-    : [article]
-  if (!offers.some((o) => o.supplierId === article.supplierId && o.articleNo === article.articleNo)) offers.push(article)
-  offers.sort((a, b) => {
-    if (a.purchasePriceCents === null || b.purchasePriceCents === null) {
-      return a.purchasePriceCents === b.purchasePriceCents
-        ? a.catalogPriceCents - b.catalogPriceCents
-        : a.purchasePriceCents === null
-          ? 1
-          : -1
-    }
-    return a.purchasePriceCents - b.purchasePriceCents || a.supplierName.localeCompare(b.supplierName, 'de')
-  })
-  const cheapest = offers.findIndex((o) => o.purchasePriceCents !== null)
-  return { ean: article.ean, offers, cheapestIndex: cheapest === -1 ? null : cheapest }
+    ? (await articleQuery(ctx.db).where(and(eq(catalogArticles.ean, article.ean), isNull(catalogArticles.deletedAt)))).map((row) => ({
+        article: toArticle(row, today),
+        prices: pricesOf(row),
+      }))
+    : [own]
+  if (!offers.some((o) => o.article.supplierId === article.supplierId && o.article.articleNo === article.articleNo)) offers.push(own)
+  /** Known prices first, cheapest first. */
+  const byPrice = (key: 'exactPurchasePrice' | 'exactCatalogPrice') => (a: CatalogPrices, b: CatalogPrices) =>
+    a[key] && b[key] ? compareExactCents(a[key], b[key]) : Number(b[key] !== null) - Number(a[key] !== null)
+  const byPurchase = byPrice('exactPurchasePrice')
+  const byCatalog = byPrice('exactCatalogPrice')
+  offers.sort(
+    (a, b) =>
+      byPurchase(a.prices, b.prices) ||
+      (a.prices.exactPurchasePrice ? 0 : byCatalog(a.prices, b.prices)) ||
+      a.article.supplierName.localeCompare(b.article.supplierName, 'de'),
+  )
+  const cheapest = offers.findIndex((o) => o.prices.exactPurchasePrice !== null)
+  return { ean: article.ean, offers: offers.map((o) => o.article), cheapestIndex: cheapest === -1 ? null : cheapest }
 }
 
 /**
@@ -537,7 +563,43 @@ export interface CatalogImportInput {
   /** ZIP (with Datanorm files and `datanorm.wrg`) or a single Datanorm file. */
   data: CatalogSource
   mode?: 'auto' | 'full' | 'changes'
+  /**
+   * For the automatic fetch: a change file older than the articles already imported is not taken over – the import
+   * rejects with `OutdatedCatalogError` and leaves no log entry.
+   */
+  skipOutdated?: boolean
+  /** Most bytes a ZIP may unpack to (default 1 GB). */
+  maxInflatedBytes?: number
 }
+
+export class OutdatedCatalogError extends Error {
+  constructor(
+    readonly date: string,
+    readonly newest: string,
+  ) {
+    super(`Stand ${formatDate(date)} ist älter als der Katalog (${formatDate(newest)})`)
+  }
+}
+
+/** Newest state („Stand“) of the articles and list prices of a supplier; condition files (discounts, net prices) do not count. */
+async function newestCatalogDate(db: Tx, supplierId: string): Promise<string | null> {
+  const rows = await db
+    .select({ date: catalogImports.catalogDate, stats: catalogImports.stats })
+    .from(catalogImports)
+    .where(and(eq(catalogImports.supplierId, supplierId), eq(catalogImports.status, 'done'), isNotNull(catalogImports.catalogDate)))
+  const dates = rows.filter(({ stats: s }) => s && s.articles + s.deleted + s.promos + (s.listPrices ?? 0) > 0).map((r) => r.date!)
+  return dates.length ? dates.reduce((a, b) => (a > b ? a : b)) : null
+}
+
+/** At server start: imports still marked as running were cut off. */
+export async function failInterruptedImports(ctx: ServiceContext): Promise<void> {
+  await ctx.db
+    .update(catalogImports)
+    .set({ status: 'failed', finishedAt: nowOf(ctx), errors: ['Abgebrochen (Server neu gestartet).'] })
+    .where(eq(catalogImports.status, 'running'))
+}
+
+const importRunning = () => new ServiceError('conflict', 'Für diesen Lieferanten läuft bereits ein Import.')
 
 export async function listCatalogImports(ctx: ServiceContext, supplierId?: string): Promise<{ items: CatalogImport[] }> {
   const rows = await ctx.db
@@ -579,12 +641,16 @@ export async function startCatalogImport(ctx: ServiceContext, input: CatalogImpo
     .select({ id: catalogImports.id })
     .from(catalogImports)
     .where(and(eq(catalogImports.supplierId, input.supplierId), eq(catalogImports.status, 'running')))
-  if (running.length) throw new ServiceError('conflict', 'Für diesen Lieferanten läuft bereits ein Import.')
+  if (running.length) throw importRunning()
 
+  // Two at the same moment both get here: the unique index lets only one in.
   const [row] = await ctx.db
     .insert(catalogImports)
-    .values({ id: randomId(), supplierId: input.supplierId, fileName: input.fileName, startedAt: now, createdBy: ctx.userId })
+    .values({ id: randomId(), supplierId: input.supplierId, fileName: storable(input.fileName), startedAt: now, createdBy: ctx.userId })
     .returning()
+    .catch((error: unknown) => {
+      throw isUniqueViolation(error) ? importRunning() : error
+    })
   const id = row!.id
   const job = runImport(ctx, id, input, mode).finally(() => runningImports.delete(id))
   runningImports.set(id, job)
@@ -594,13 +660,18 @@ export async function startCatalogImport(ctx: ServiceContext, input: CatalogImpo
 }
 
 async function runImport(ctx: ServiceContext, id: string, input: CatalogImportInput, requested: 'auto' | 'full' | 'changes') {
-  const importer = new CatalogImporter(input.supplierId, id, nowOf(ctx))
+  const importer = new CatalogImporter(input.supplierId, id, nowOf(ctx), input.maxInflatedBytes)
   try {
     await ctx.db.transaction(async (tx) => {
       importer.activeBefore = await activeArticleCount(tx, input.supplierId)
       await importer.read(tx, input.data)
       const mode = requested !== 'auto' ? requested : importer.detectMode(input.fileName)
       importer.mode = mode
+      const date = importer.header?.date
+      if (input.skipOutdated && mode === 'changes' && date) {
+        const newest = await newestCatalogDate(tx, input.supplierId)
+        if (newest && date < newest) throw new OutdatedCatalogError(date, newest)
+      }
       if (mode === 'full') await importer.markMissingDeleted(tx)
     })
     const [row] = await ctx.db
@@ -618,7 +689,11 @@ async function runImport(ctx: ServiceContext, id: string, input: CatalogImportIn
       .returning()
     return toImport(row!)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    if (error instanceof OutdatedCatalogError) {
+      await ctx.db.delete(catalogImports).where(eq(catalogImports.id, id))
+      throw error
+    }
+    const message = storable(error instanceof Error ? error.message : String(error))
     const [row] = await ctx.db
       .update(catalogImports)
       .set({ status: 'failed', errors: [`Import fehlgeschlagen: ${message}`, ...importer.errors].slice(0, 100), finishedAt: nowOf(ctx) })
@@ -636,22 +711,45 @@ async function activeArticleCount(db: Tx, supplierId: string) {
   return row?.n ?? 0
 }
 
-/** Input in slices of at most 256 KB: a ZIP slice inflates to a few MB, so memory stays bounded between DB writes. */
-const SLICE = 256 * 1024
+/** Input in slices of at most 4 KB: even a ZIP bomb (factor ≈ 1000) inflates a slice to 4 MB at most. */
+const SLICE = 4 * 1024
+/** Most bytes a ZIP may unpack to (the largest real catalog has 165 MB). */
+const MAX_INFLATED_BYTES = 1024 ** 3
+
+const concat = (a: Uint8Array, b: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a)
+  out.set(b, a.length)
+  return out
+}
 
 async function* chunksOf(source: CatalogSource): AsyncIterable<Uint8Array> {
   const chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array> =
     source instanceof Uint8Array ? [source] : source instanceof Blob ? (source.stream() as unknown as AsyncIterable<Uint8Array>) : source
+  // The first slice has at least 4 bytes (ZIP signature), also when a download starts with a tiny chunk.
+  let head: Uint8Array | null = new Uint8Array(0)
   for await (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i += SLICE) yield chunk.subarray(i, i + SLICE)
+    const bytes: Uint8Array = head?.length ? concat(head, chunk) : chunk
+    if (head && bytes.length < 4) {
+      head = bytes
+      continue
+    }
+    head = null
+    for (let i = 0; i < bytes.length; i += SLICE) yield bytes.subarray(i, i + SLICE)
   }
+  if (head?.length) yield head
 }
 
 const BATCH = 1000
 
-/** One file (or ZIP entry): decoder (encoding detected at the first non-ASCII chunk) + Datanorm reader. */
+/** Bytes from the first non-ASCII byte on that decide the encoding. */
+const ENCODING_SAMPLE = 64 * 1024
+
+/** One file (or ZIP entry): decoder (encoding detected from the first non-ASCII byte on) + Datanorm reader. */
 class CatalogFile {
   private encoding: DatanormEncoding | null = null
+  /** From the first non-ASCII byte on, until there is enough to detect the encoding. */
+  private sample: Uint8Array | null = null
   private decoder = createDatanormDecoder('cp850')
   readonly reader: DatanormReader
 
@@ -671,16 +769,35 @@ class CatalogFile {
   }
 
   push(bytes: Uint8Array) {
-    if (this.encoding === null && bytes.some((b) => b >= 0x80)) {
-      this.encoding = detectDatanormEncoding(bytes.subarray(0, 1 << 16))
-      this.decoder = createDatanormDecoder(this.encoding)
+    if (this.encoding !== null) return this.decode(bytes)
+    if (this.sample === null) {
+      const first = bytes.findIndex((b) => b >= 0x80)
+      if (first === -1) return this.decode(bytes)
+      if (first > 0) this.decode(bytes.subarray(0, first))
+      this.sample = bytes.slice(first)
+    } else {
+      this.sample = concat(this.sample, bytes)
     }
-    this.reader.push(this.decoder.decode(bytes))
+    if (this.sample.length >= ENCODING_SAMPLE) this.detect()
   }
 
   end() {
-    this.reader.push(this.decoder.decode())
+    this.detect()
+    this.decode()
     this.reader.end()
+  }
+
+  private detect() {
+    if (!this.sample) return
+    const sample = this.sample
+    this.sample = null
+    this.encoding = detectDatanormEncoding(sample.subarray(0, ENCODING_SAMPLE))
+    this.decoder = createDatanormDecoder(this.encoding)
+    this.decode(sample)
+  }
+
+  private decode(bytes?: Uint8Array) {
+    this.reader.push(this.decoder.decode(bytes).replaceAll('\u0000', ''))
   }
 }
 
@@ -701,6 +818,8 @@ class CatalogImporter {
     discountGroups: 0,
     listPrices: 0,
     netPrices: 0,
+    discountGroupsRemoved: 0,
+    netPricesRemoved: 0,
     errors: 0,
   }
   /** Discount groups and net prices that came with this file (for replacing the old ones on a full import). */
@@ -711,11 +830,13 @@ class CatalogImporter {
   activeBefore = 0
   private sawChanges = false
   private files: CatalogFile[] = []
+  private inflated = 0
 
   constructor(
     readonly supplierId: string,
     readonly importId: string,
     readonly now: Date,
+    private readonly maxInflatedBytes = MAX_INFLATED_BYTES,
   ) {}
 
   onHeader(header: DatanormHeader) {
@@ -730,6 +851,12 @@ class CatalogImporter {
     let zip: Unzip | null = null
     let plain: CatalogFile | null = null
     let zipError: Error | null = null
+    const failOnZipError = () => {
+      if (zipError)
+        throw zipError instanceof ServiceError
+          ? zipError
+          : new ServiceError('validation_error', `ZIP-Datei nicht lesbar: ${zipError.message}`)
+    }
     let first = true
     for await (const chunk of chunksOf(source)) {
       if (first) {
@@ -737,11 +864,18 @@ class CatalogImporter {
         if (chunk[0] === 0x50 && chunk[1] === 0x4b && chunk[2] === 0x03 && chunk[3] === 0x04) {
           zip = new Unzip((entry) => {
             if (entry.name.endsWith('/')) return
-            const file = new CatalogFile(entry.name, this)
+            const file = new CatalogFile(storable(entry.name), this)
             this.files.push(file)
             entry.ondata = (error, data, final) => {
+              if (zipError) return
               if (error) {
                 zipError = error
+                return
+              }
+              this.inflated += data.length
+              if (this.inflated > this.maxInflatedBytes) {
+                const mb = Math.round(this.maxInflatedBytes / 1024 ** 2)
+                zipError = new ServiceError('validation_error', `Die ZIP-Datei ist entpackt zu groß (über ${mb} MB).`)
                 return
               }
               file.push(data)
@@ -757,13 +891,15 @@ class CatalogImporter {
       }
       if (zip) zip.push(chunk)
       else plain!.push(chunk)
-      if (zipError) throw new ServiceError('validation_error', `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`)
+      failOnZipError()
       await this.flush(tx, false)
+      // Reading a large file must not block the other requests of the server.
+      await nextTurn()
     }
     if (first) throw new ServiceError('validation_error', 'Die Datei ist leer.')
     if (zip) zip.push(new Uint8Array(0), true)
     else plain!.end()
-    if (zipError) throw new ServiceError('validation_error', `ZIP-Datei nicht lesbar: ${(zipError as Error).message}`)
+    failOnZipError()
     await this.flush(tx, true)
     for (const file of this.files) {
       this.stats.errors += file.reader.errorCount
@@ -791,9 +927,24 @@ class CatalogImporter {
    * price list (complete list per supplier) replaces the previous one the same way.
    */
   async markMissingDeleted(tx: Tx) {
-    if (this.sawDiscounts)
-      await this.replaceOld(tx, 'Rabattgruppen', supplierDiscountGroups, supplierDiscountGroups.discountGroup, this.discountGroupsSeen)
-    if (this.sawNetPrices) await this.replaceOld(tx, 'Nettopreise', catalogNetPrices, catalogNetPrices.articleNo, this.netPricesSeen)
+    if (this.sawDiscounts) {
+      this.stats.discountGroupsRemoved! += await this.replaceOld(
+        tx,
+        'Rabattgruppen',
+        supplierDiscountGroups,
+        supplierDiscountGroups.discountGroup,
+        this.discountGroupsSeen,
+      )
+    }
+    if (this.sawNetPrices) {
+      this.stats.netPricesRemoved! += await this.replaceOld(
+        tx,
+        'Nettopreise',
+        catalogNetPrices,
+        catalogNetPrices.articleNo,
+        this.netPricesSeen,
+      )
+    }
     // A file with only conditions (no articles) leaves the article list alone.
     if (this.stats.articles === 0 && this.stats.deleted === 0) return
     if (this.activeBefore > 0 && this.stats.articles < this.activeBefore / 2) {
@@ -819,30 +970,41 @@ class CatalogImporter {
   private discountGroupsSeen = new Set<string>()
   private netPricesSeen = new Set<string>()
 
-  /** Removes the supplier's rows whose key did not come with this file – unless the file holds less than half. */
+  /**
+   * Removes the supplier's rows whose key did not come with this file – unless the file holds less than half. Answers
+   * with the number removed.
+   */
   private async replaceOld(
     tx: Tx,
     what: string,
     table: typeof supplierDiscountGroups | typeof catalogNetPrices,
     key: typeof supplierDiscountGroups.discountGroup | typeof catalogNetPrices.articleNo,
     seen: Set<string>,
-  ) {
+  ): Promise<number> {
     const rows = await tx.select({ key }).from(table).where(eq(table.supplierId, this.supplierId))
     const stale = rows.map((r) => r.key).filter((k) => !seen.has(k))
-    if (!stale.length) return
+    if (!stale.length) return 0
     if (seen.size < rows.length / 2) {
       this.errors.unshift(
         `Nur ${seen.size} von bisher ${rows.length} ${what} in der Datei – die übrigen wurden NICHT entfernt (Teil-Liste?).`,
       )
-      return
+      return 0
     }
     for (let i = 0; i < stale.length; i += BATCH) {
       await tx.delete(table).where(and(eq(table.supplierId, this.supplierId), inArray(key, stale.slice(i, i + BATCH))))
     }
+    return stale.length
   }
 
   private async flush(tx: Tx, final: boolean) {
-    if (!final && this.pendingArticles.length < BATCH && this.pendingTexts.length < BATCH && this.pendingPrices.length < BATCH * 5) return
+    const pending =
+      this.pendingArticles.length +
+      this.pendingTexts.length +
+      this.pendingGroups.length +
+      this.pendingPromos.length +
+      this.pendingDiscounts.length +
+      this.pendingPrices.length
+    if (!final && pending < BATCH) return
     const articles = this.pendingArticles.splice(0)
     const texts = this.pendingTexts.splice(0)
     const groups = this.pendingGroups.splice(0)
@@ -879,7 +1041,7 @@ class CatalogImporter {
         .returning({ articleNo: catalogArticles.articleNo })
       this.stats.promos += updated.length
     }
-    if (discounts.length) await this.upsertDiscounts(tx, discounts)
+    for (let i = 0; i < discounts.length; i += BATCH) await this.upsertDiscounts(tx, discounts.slice(i, i + BATCH))
     const netPrices = prices.filter((p) => p.priceKind === 'net')
     const listPrices = prices.filter((p) => p.priceKind === 'list')
     for (let i = 0; i < netPrices.length; i += BATCH) await this.upsertNetPrices(tx, netPrices.slice(i, i + BATCH))
@@ -910,9 +1072,11 @@ class CatalogImporter {
         })
     }
     if (removed.length) {
-      await tx
+      const rows = await tx
         .delete(supplierDiscountGroups)
         .where(and(eq(supplierDiscountGroups.supplierId, this.supplierId), inArray(supplierDiscountGroups.discountGroup, removed)))
+        .returning({ key: supplierDiscountGroups.discountGroup })
+      this.stats.discountGroupsRemoved! += rows.length
     }
     this.stats.discountGroups = (this.stats.discountGroups ?? 0) + unique.length
   }
@@ -941,9 +1105,11 @@ class CatalogImporter {
         })
     }
     if (removed.length) {
-      await tx
+      const rows = await tx
         .delete(catalogNetPrices)
         .where(and(eq(catalogNetPrices.supplierId, this.supplierId), inArray(catalogNetPrices.articleNo, removed)))
+        .returning({ key: catalogNetPrices.articleNo })
+      this.stats.netPricesRemoved! += rows.length
     }
     this.stats.netPrices = (this.stats.netPrices ?? 0) + unique.length
   }

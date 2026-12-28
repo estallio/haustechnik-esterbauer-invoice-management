@@ -18,6 +18,7 @@
 // Preise stehen in Cent und gelten für die Preiseinheit (0 = 1, 1 = 10, 2 = 100, 3 = 1000 Mengeneinheiten).
 // Preiskennzeichen 1 = Listenpreis (brutto, vor Händlerrabatt), 2 = Nettopreis.
 
+import { percentToBasisPoints, roundDiv } from './money.ts'
 import type { Unit } from './units.ts'
 
 // ---------- Zeichensatz ----------
@@ -441,6 +442,12 @@ export interface DatanormSink {
   price?(price: DatanormPriceItem & { action: DatanormAction }): void
 }
 
+/** Longest line that is read (real lines have a few hundred characters); longer ones are skipped, never collected. */
+export const MAX_DATANORM_LINE = 64 * 1024
+/** Most lines of one long text and most characters of one article's additional text (guards against broken files). */
+const MAX_TEXT_LINES = 10_000
+const MAX_EXTRA_TEXT = 64 * 1024
+
 /**
  * Liest eine Datanorm-Datei als Textstücke beliebiger Größe (z. B. aus einem Stream) und meldet fertige Artikel an
  * `sink`. B-, D- und Z-Sätze gehören zum unmittelbar vorangehenden A-Satz (so liefern es die Händler). T-Sätze werden
@@ -448,6 +455,8 @@ export interface DatanormSink {
  */
 export class DatanormReader {
   private rest = ''
+  /** Inside a line that is too long: everything up to the next line break is dropped. */
+  private skipping = false
   private lineNo = 0
   private current: DatanormArticle | null = null
   private currentText: DatanormLongText | null = null
@@ -459,8 +468,14 @@ export class DatanormReader {
   constructor(private readonly sink: DatanormSink) {}
 
   push(chunk: string): void {
-    const text = this.rest + chunk
     let start = 0
+    if (this.skipping) {
+      const end = chunk.indexOf('\n')
+      if (end === -1) return
+      this.skipping = false
+      start = end + 1
+    }
+    const text = this.rest + chunk
     let newline = text.indexOf('\n', start)
     while (newline !== -1) {
       this.line(text.slice(start, newline > start && text[newline - 1] === '\r' ? newline - 1 : newline))
@@ -468,6 +483,11 @@ export class DatanormReader {
       newline = text.indexOf('\n', start)
     }
     this.rest = text.slice(start)
+    if (this.rest.length > MAX_DATANORM_LINE) {
+      this.line(this.rest)
+      this.rest = ''
+      this.skipping = true
+    }
   }
 
   /** Ende der Datei: letzte Zeile und offenen Artikel/Text melden. */
@@ -482,12 +502,16 @@ export class DatanormReader {
     this.lineNo++
     // Steuerzeichen am Dateiende (DOS-EOF 0x1A) ignorieren
     if (line === '\u001a') return
+    if (line.length > MAX_DATANORM_LINE) {
+      // Other files in a ZIP (PDF, pictures) have no real lines: only Datanorm records count as an error.
+      if (/^(?:[ABDTZSRP];|V )/.test(line)) this.error(`Zeile ${this.lineNo}: zu lang (über ${MAX_DATANORM_LINE} Zeichen)`)
+      return
+    }
     let record: DatanormRecord | null
     try {
       record = parseDatanormLine(line, this.lineNo)
     } catch (error) {
-      this.errorCount++
-      if (this.errors.length < 100) this.errors.push(error instanceof Error ? error.message : String(error))
+      this.error(error instanceof Error ? error.message : String(error))
       return
     }
     if (!record) return
@@ -527,7 +551,8 @@ export class DatanormReader {
       case 'articleText':
         if (this.current?.articleNo === record.articleNo) {
           const added = record.lines.filter((l) => l.text.trim() !== '').map((l) => l.text.trim())
-          if (added.length) this.current.extraText = [this.current.extraText, ...added].filter(Boolean).join('\n')
+          if (added.length && this.current.extraText.length < MAX_EXTRA_TEXT)
+            this.current.extraText = [this.current.extraText, ...added].filter(Boolean).join('\n')
         }
         break
       case 'promo': {
@@ -548,7 +573,7 @@ export class DatanormReader {
       case 'longText':
         if (this.currentText && this.currentText.key !== record.key) this.flushText()
         if (!this.currentText) this.currentText = { key: record.key, action: record.action, lines: [] }
-        this.currentText.lines.push(...record.lines)
+        if (this.currentText.lines.length < MAX_TEXT_LINES) this.currentText.lines.push(...record.lines)
         break
       case 'group':
         this.sink.group?.(record)
@@ -560,6 +585,11 @@ export class DatanormReader {
         for (const item of record.items) this.sink.price?.({ ...item, action: record.action })
         break
     }
+  }
+
+  private error(message: string) {
+    this.errorCount++
+    if (this.errors.length < 100) this.errors.push(message)
   }
 
   private flushArticle() {
@@ -584,16 +614,90 @@ export function joinTextLines(lines: { no: number; text: string }[]): string {
 
 // ---------- Preise und Einheiten ----------
 
-/** Preis in Cent für genau eine Mengeneinheit (kaufmännisch gerundet). */
-export function pricePerUnitCents(priceCents: number, priceUnit: number): number {
-  if (priceUnit <= 1) return priceCents
-  return Math.round(priceCents / priceUnit)
+/** An exact amount in cents, not rounded. */
+export interface ExactCents {
+  num: bigint
+  den: bigint
 }
 
-/** Einkaufspreis: Listenpreis abzüglich Händlerrabatt in Prozent (Nettopreise bleiben unverändert). */
-export function purchasePriceCents(priceCents: number, priceKind: 'list' | 'net', discountPercent: number | null): number {
-  if (priceKind === 'net' || !discountPercent) return priceCents
-  return Math.round((priceCents * (100 - discountPercent)) / 100)
+export function compareExactCents(a: ExactCents, b: ExactCents): number {
+  const difference = a.num * b.den - b.num * a.den
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0
+}
+
+/** Rounding to whole cents may change a unit price by at most 1/200 (0.5 %, as half a cent does at 1 €). */
+const MAX_ROUNDING = 200n
+
+function isFaithful({ num, den }: ExactCents): boolean {
+  const error = roundDiv(num, den) * den - num
+  return (error < 0n ? -error : error) * MAX_ROUNDING <= num
+}
+
+export interface CatalogPriceInput {
+  /** Catalog price in cents for `priceUnit` units; 0 = unknown. */
+  priceCents: number
+  /** Units the prices are for (1, 10, 100, 1000). */
+  priceUnit: number
+  priceKind: 'list' | 'net'
+  /** Personal net price for `priceUnit` units (wins over the discount). */
+  netPriceCents?: number | null
+  /** Discount off the list price in percent; null = not configured. */
+  discountPercent?: number | null
+  promoPriceCents?: number | null
+}
+
+export interface CatalogPrices {
+  /**
+   * How many catalog units the prices below are for: 1, or the price unit of the file (e.g. 100) when the price of one
+   * unit cannot be given in whole cents without a relevant error (4.50 € per 1000 = 0.45 cents).
+   */
+  unitQuantity: number
+  /** 0 = unknown. */
+  catalogPriceCents: number
+  netPriceCents: number | null
+  purchasePriceCents: number | null
+  promoPriceCents: number | null
+  /** Per single catalog unit, for comparing suppliers; null = unknown. */
+  exactCatalogPrice: ExactCents | null
+  exactPurchasePrice: ExactCents | null
+}
+
+/** Prices of a catalog article: discount first, divided and rounded only at the end. A price of 0 counts as unknown. */
+export function catalogPrices(input: CatalogPriceInput): CatalogPrices {
+  const unit = BigInt(input.priceUnit)
+  const exact = (cents: number | null | undefined): ExactCents | null => (cents && cents > 0 ? { num: BigInt(cents), den: unit } : null)
+  const catalog = exact(input.priceCents)
+  const net = exact(input.netPriceCents)
+  const promo = exact(input.promoPriceCents)
+  const discounted =
+    catalog && input.discountPercent !== null && input.discountPercent !== undefined
+      ? { num: catalog.num * (10_000n - percentToBasisPoints(input.discountPercent)), den: catalog.den * 10_000n }
+      : null
+  const purchase = net ?? (input.priceKind === 'net' ? catalog : discounted)
+  const faithful = [catalog, net, promo, purchase].every((price) => price === null || isFaithful(price))
+  const unitQuantity = faithful ? 1 : input.priceUnit
+  const cents = (price: ExactCents | null) => (price ? Number(roundDiv(price.num * BigInt(unitQuantity), price.den)) : null)
+  return {
+    unitQuantity,
+    catalogPriceCents: cents(catalog) ?? 0,
+    netPriceCents: cents(net),
+    purchasePriceCents: cents(purchase),
+    promoPriceCents: cents(promo),
+    exactCatalogPrice: catalog,
+    exactPurchasePrice: purchase,
+  }
+}
+
+/** Price for `to` units from a price for `from` units; null when it cannot be given in whole cents (see above). */
+export function convertUnitPrice(cents: number, from: number, to: number): number | null {
+  if (from === to) return cents
+  const exact = { num: BigInt(cents) * BigInt(to), den: BigInt(from) }
+  return cents === 0 || isFaithful(exact) ? Number(roundDiv(exact.num, exact.den)) : null
+}
+
+/** Unit as offered: `Stk`, or `100 Stk` when the prices are for 100. */
+export function offeredUnit(unit: string, unitQuantity: number): string {
+  return unitQuantity > 1 ? `${unitQuantity} ${unit || 'Einheiten'}` : unit
 }
 
 /** Ist ein Aktionspreis am Stichtag (ISO-Datum) gültig? */

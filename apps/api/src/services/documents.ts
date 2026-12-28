@@ -149,11 +149,11 @@ export function toSummary(row: DocumentRow, changedAfterIssue = false): Document
 }
 
 /**
- * Issued, and its content was changed since it was issued the last time (audit `edit` newer than the last `issue`;
- * entries from before the rename say `export`).
+ * Issued, and its content or number was changed since it was issued the last time (audit `edit` or `renumber` newer than
+ * the last `issue`; entries from before the rename say `export`).
  */
 const changedAfterIssueSql = sql<boolean>`("documents"."issued_at" is not null and exists (
-  select 1 from "audit_log" e where e.document_id = "documents"."id" and e.action = 'edit' and e.id > coalesce(
+  select 1 from "audit_log" e where e.document_id = "documents"."id" and e.action in ('edit', 'renumber') and e.id > coalesce(
     (select max(i.id) from "audit_log" i where i.document_id = "documents"."id" and i.action in ('issue', 'export')), 0)))`
 /** Domain document (shared `Document`) from a stored document. */
 export function toDomainDocument(stored: StoredDocument): Document {
@@ -428,8 +428,8 @@ interface SiteChoice {
 /**
  * Site of a document. `siteId` links a site of the customer (snapshot from the record unless `site` is given) and must
  * belong to the document's customer; `siteId: null` removes the site (unless a free-text `site` is given); `site`
- * alone changes the snapshot (`null` removes link and snapshot). Without site input the current choice stays – unless
- * the customer changed and the linked site belongs to another customer (then it's removed).
+ * alone changes the snapshot (`null` removes link and snapshot). Without site input the current choice stays. If the
+ * customer changed and the linked site belongs to another customer, the link is removed (without `site` also the snapshot).
  */
 async function resolveSite(
   tx: Db,
@@ -447,12 +447,12 @@ async function resolveSite(
     return { siteId: row.id, site: input.site ?? siteSnapshot(row) }
   }
   if (input.siteId === null) return { siteId: null, site: input.site ?? null }
-  if (input.site !== undefined) return { siteId: input.site === null ? null : current.siteId, site: input.site }
+  if (input.site === null) return { siteId: null, site: null }
   if (current.customerChanged && current.siteId) {
     const row = await findSiteRow(tx, current.siteId).catch(() => null)
-    if (!row || row.customerId !== customerId) return { siteId: null, site: null }
+    if (!row || row.customerId !== customerId) return { siteId: null, site: input.site ?? null }
   }
-  return { siteId: current.siteId, site: current.site }
+  return { siteId: current.siteId, site: input.site ?? current.site }
 }
 
 /** Agents create drafts only and never set numbers. */
@@ -719,7 +719,10 @@ export async function deleteDocument(ctx: ServiceContext, id: string, input: Del
   return result
 }
 
-/** Copy of a document as new draft (date: today unless given); number according to the number range. */
+/**
+ * Copy of a document as new draft (date: today unless given); number according to the number range. Service period and
+ * „gültig bis“ are not copied: they belong to the original and would be printed outdated.
+ */
 export async function duplicateDocument(ctx: ServiceContext, id: string, input: DuplicateInput = {}): Promise<DocumentResult> {
   const data = parseOrThrow(DuplicateInputSchema, input, 'Duplizieren')
   return ctx.db.transaction(async (tx) => {
@@ -732,6 +735,8 @@ export async function duplicateDocument(ctx: ServiceContext, id: string, input: 
       number: null,
       status: 'DRAFT',
       date: data.date ?? isoDateInTimeZone(now),
+      servicePeriod: null,
+      ...(source.type === 'OFFER' ? { validUntil: null } : {}),
       items: renewItemIds(source.items),
       sourceDocumentId: null,
       createdAt: now,

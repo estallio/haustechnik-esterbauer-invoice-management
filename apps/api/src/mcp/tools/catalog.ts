@@ -22,8 +22,10 @@ const money = (cents: number | null) => (cents === null ? '–' : formatMoney(ce
 /** One line per article: what the installer needs to choose and price a position. */
 export function articleLine(a: Article): string {
   const text = [a.shortText1, a.shortText2].filter(Boolean).join(' ')
-  const price =
-    a.priceKind === 'net'
+  const unknown = a.purchasePriceCents === null && a.listPriceCents === null
+  const price = unknown
+    ? 'Preis unbekannt'
+    : a.priceKind === 'net'
       ? `Netto ${money(a.purchasePriceCents)}`
       : `Liste ${money(a.listPriceCents)} · EK ${a.purchasePriceCents === null ? `– (Rabattgruppe ${a.discountGroup || '?'} fehlt)` : `${money(a.purchasePriceCents)} (−${formatPercent(a.discountPercent ?? 0)} %)`}`
   const promo = a.promo?.active ? ` · Aktion ${money(a.promo.priceCents)} bis ${a.promo.validTo ?? 'offen'}` : ''
@@ -41,7 +43,7 @@ export const catalogTools: ToolModule = (server, ctx) => {
       title: 'Artikel in Katalogen suchen',
       description:
         'Sucht in den Datanorm-Katalogen der Großhändler (alle Wörter in Artikelnummer, Kurztext, Matchcode oder EAN). ' +
-        'Liefert Listenpreis und Einkaufspreis (Liste minus eigene Rabattgruppe) je Einheit. Einkaufspreise sind intern ' +
+        'Liefert Listenpreis und Einkaufspreis (Liste minus eigene Rabattgruppe) je Einheit (catalogUnit, z. B. „Stk“ oder „100 Stk“). Einkaufspreise sind intern ' +
         'und gehören nie auf Angebot oder Rechnung.',
       input: ArticleSearchFilterSchema,
       output: ArticleSearchResultSchema,
@@ -132,7 +134,8 @@ export const catalogTools: ToolModule = (server, ctx) => {
       const m = result.margin
       const discount = p.discountPercent ? ` − ${formatPercent(p.discountPercent)} % (sichtbar)` : ''
       const margin = m ? ` · Marge ${money(m.marginCents)} je Einheit (${m.marginPercent === null ? '–' : formatPercent(m.marginPercent)} %)${m.belowListPercent ? `, ${formatPercent(m.belowListPercent)} % unter Liste` : ''}` : ' · Einkaufspreis unbekannt'
-      return { data: result, text: `${p.quantity} × ${p.title}: ${money(p.unitPriceCents)}${discount}${margin}` }
+      const unit = p.priceSource.unitQuantity ? ` (${p.text.split('\n').at(-1)})` : ''
+      return { data: result, text: `${p.quantity} × ${p.title}${unit}: ${money(p.unitPriceCents)}${discount}${margin}` }
     },
   )
 }

@@ -109,7 +109,18 @@ export function copyItems(source: readonly DocumentItem[], options: CopyItemsOpt
   return picked.map((element): DocumentItem => {
     if ('type' in element && element.type === 'GROUP') return { ...element, id: newId() }
     const alternatives = 'type' in element && includeAlternatives ? element.alternatives.map((alt) => ({ ...alt, id: newId() })) : []
-    const { title, text, quantity, unit, unitPriceCents, discountPercent } = element
-    return { id: newId(), type: 'POSITION', title, text, quantity, unit, unitPriceCents, discountPercent, alternatives }
+    const { title, text, quantity, unit, unitPriceCents, discountPercent, priceSource } = element
+    return {
+      id: newId(),
+      type: 'POSITION',
+      title,
+      text,
+      quantity,
+      unit,
+      unitPriceCents,
+      discountPercent,
+      ...(priceSource ? { priceSource } : {}),
+      alternatives,
+    }
   })
 }

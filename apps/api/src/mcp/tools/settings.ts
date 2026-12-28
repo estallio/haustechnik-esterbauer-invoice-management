@@ -5,6 +5,13 @@ import { CompanySettingsSchema, NumberRangesOutSchema } from '../../services/sch
 import { defineTool } from '../tool.ts'
 import type { ToolModule } from '../tool.ts'
 
+/** Every filled field as „name: value“ (the model often gets only the text, not the structured result). */
+const companyText = (company: object) =>
+  `Firmendaten:\n${Object.entries(company)
+    .filter(([, value]) => typeof value === 'string' && value.trim() !== '')
+    .map(([key, value]) => `- ${key}: ${String(value).trim().replace(/\s*\n\s*/g, ', ')}`)
+    .join('\n')}`
+
 export const settingsTools: ToolModule = (server, ctx) => {
   defineTool(
     server,
@@ -18,7 +25,7 @@ export const settingsTools: ToolModule = (server, ctx) => {
     },
     async () => {
       const company = await getCompanySettings(ctx)
-      return { data: { company }, text: company ? 'Firmendaten geladen.' : 'Es sind noch keine Firmendaten hinterlegt.' }
+      return { data: { company }, text: company ? companyText(company) : 'Es sind noch keine Firmendaten hinterlegt.' }
     },
   )
 

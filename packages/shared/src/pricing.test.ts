@@ -44,10 +44,36 @@ describe('applyPricing', () => {
     expect(() => applyPricing({ listPriceCents: null, purchasePriceCents: 1000 }, { mode: 'list' })).toThrow(PricingError)
     expect(() => applyPricing({ listPriceCents: 1000, purchasePriceCents: null }, { mode: 'markup', percent: 20 })).toThrow('Einkaufspreis')
     expect(() => applyPricing(prices, { mode: 'custom' })).toThrow('Einzelpreis')
+    expect(() => applyPricing({ listPriceCents: null, purchasePriceCents: null }, { mode: 'list' })).toThrow('kein Preis bekannt')
   })
 })
 
 describe('catalogPosition', () => {
+  it('sagt bei Preisen je 100, was eine Einheit ist', () => {
+    const position = catalogPosition(
+      {
+        supplierId: 's1',
+        supplierName: 'IMPEX',
+        articleNo: 'S-1',
+        shortText1: 'Schraube',
+        shortText2: 'M4',
+        unit: 'UNIT',
+        catalogUnit: '1000 Stk',
+        unitQuantity: 1000,
+        listPriceCents: 450,
+        purchasePriceCents: 270,
+      },
+      { pricing: { mode: 'list' }, quantity: 0.25, date: '2026-12-01' },
+    )
+    expect(position).toMatchObject({
+      text: 'M4\nEinheit: 1000 Stk',
+      unit: 'UNIT',
+      quantity: 0.25,
+      unitPriceCents: 450,
+      priceSource: { unitQuantity: 1000, purchasePriceCents: 270 },
+    })
+  })
+
   it('baut eine Position mit Preisherkunft', () => {
     const position = catalogPosition(
       {

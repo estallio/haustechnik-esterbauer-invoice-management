@@ -42,7 +42,8 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   `pnpm --filter @hte/api user:create --email anna@example.com --name "Anna" [--role admin|user]` (im Container
   `docker compose exec -it api pnpm user:create …`). Der erste Benutzer einer Installation wird **Administrator**. Das
   Passwort wird verdeckt abgefragt, per `--password-stdin` oder `HTE_USER_PASSWORD` übergeben (nie als Argument).
-  `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers.
+  `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers. Ein neues Passwort beendet alle Sitzungen des
+  Benutzers; seine API-Schlüssel bleiben gültig.
 - **Rollen** `admin` / `user` (Spalte `user.role`, nie per Anfrage setzbar). Nur Administratoren dürfen Firmendaten,
   Nummernkreise und App-Einstellungen ändern, Altdaten importieren, den **Inhalt ausgestellter Belege** ändern sowie
   ausgestellte Rechnungen löschen oder umnummerieren (mit Bestätigung). Sonst 403 `forbidden`. Den **Status** setzen
@@ -65,7 +66,9 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   heute → Ausstellungsdatum (Hinweis `DATE_SET_TO_ISSUE_DATE`), nächste Nummer reservieren (falls keine); (2) PDF rendern
   (Zeitlimit 20 s, höchstens `PDF_CONCURRENCY` gleichzeitig, sonst 503 `busy`); (3) kurze Transaktion: Status `DRAFT` →
   `SENT`, `issuedAt` (erstes Ausstellen), Nummer als verbraucht vermerken, PDF als Datei speichern, Protokolleintrag.
-  Schlägt das PDF fehl, wird Schritt 1 zurückgenommen – keine Nummer verbraucht. Wurde der Beleg währenddessen geändert:
+  Schlägt (2) oder (3) fehl, wird Schritt 1 zurückgenommen: Datum wie vorher, Nummer wieder frei – außer es wurde
+  inzwischen eine höhere vergeben (sonst bliebe eine Lücke): dann behält der Entwurf seine Nummer für den nächsten
+  Versuch. Die `version` zählt dabei weiter, also den Beleg danach neu laden. Wurde der Beleg währenddessen geändert:
   409. Erneutes Ausstellen speichert ein weiteres PDF (die früheren bleiben).
 - **PDF**: `GET …/preview.pdf` = **Vorschau** des aktuellen Stands, für jeden Beleg in jedem Zustand; stellt nie aus,
   speichert nichts (Dateiname `…_Vorschau.pdf`). `GET …/pdf` = das beim Ausstellen **fixierte PDF** (404 mit Hinweis auf
@@ -83,7 +86,7 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   Nummer bleibt gesperrt (`NUMBER_RETIRED`).
 - **Ausgestellte Belege inhaltlich ändern** (alles außer dem Status) dürfen nur Administratoren; die Änderung wird als
   `edit` protokolliert (geänderte Felder, optional `reason`). Die Liste meldet `changedAfterIssue: true` („nach
-  Ausstellung geändert“), bis der Beleg erneut ausgestellt wird – das fixierte PDF bleibt unverändert.
+  Ausstellung geändert“, auch nach dem Umnummerieren), bis der Beleg erneut ausgestellt wird – das fixierte PDF bleibt unverändert.
 - **Protokoll** (`audit_log`, nur anfügen – UPDATE/DELETE/TRUNCATE lehnt ein Trigger ab): Ausstellen (`issue`, mit
   Datei-ID und SHA-256 des PDFs), inhaltliche Änderungen (`edit`), Umnummerieren und Löschen ausgestellter Belege (mit Begründung, Benutzer,
   Agent/Mensch; beim Löschen eine Kopie des Belegs für die Aufbewahrung), importierte Nummern. Einträge von vor der

@@ -8,10 +8,13 @@
 //    `limiter.concurrency` renders at once, 503 `busy` when saturated),
 // 3. short transaction: status DRAFT → SENT, first issue time, number recorded as issued (`issued_numbers`, never
 //    reissued), PDF stored as file (`files`, kind `issued_pdf`), audit log entry.
-// If rendering fails, step 1 is compensated: number reservation released, date and version restored – no number is
-// consumed, nothing changes. Issuing again stores a new frozen PDF (the earlier ones are kept). Issues of the same
-// document are serialized within the process.
-import { hasErrors, isoDateInTimeZone, issueDateCheck } from '@hte/shared'
+// If step 2 or 3 fails, step 1 is compensated: the date is restored and the reserved number released – unless a higher
+// number of the range was assigned meanwhile (releasing would leave a permanent gap): then the draft keeps its number and
+// issuing it again uses that one. The version is never set back (optimistic locking): after a failed issue it may be
+// higher than before, so clients reload the document. No compensation if the document was edited meanwhile (step 3:
+// `version_conflict`); its number stays on it as well. Issuing again stores a new frozen PDF (the earlier ones are kept).
+// Issues of the same document are serialized within the process.
+import { hasErrors, hasHigherNumber, isoDateInTimeZone, issueDateCheck } from '@hte/shared'
 import type { Check } from '@hte/shared'
 import { and, eq } from 'drizzle-orm'
 import { documents } from '../db/schema/index.ts'
@@ -22,13 +25,13 @@ import { assertVersion, documentChecks, documentResult, findRow, toStored } from
 import type { NumberChange } from './documents.ts'
 import { ServiceError, parseOrThrow } from './errors.ts'
 import { storeFile } from './files.ts'
-import { recordIssuedNumber, releaseReservation, reserveNextNumber } from './numbers.ts'
+import { lockNumberRange, recordIssuedNumber, releaseReservation, reserveNextNumber, usedNumbers } from './numbers.ts'
 import { forbidden, isAgent } from './permissions.ts'
 import { callPdfService, limiterOf } from './pdf.ts'
 import type { RenderedPdf } from './pdf.ts'
 import { IssueInputSchema } from './schemas.ts'
 import type { DocumentResult, FileInfo, IssueInput, StoredDocument } from './schemas.ts'
-import { requireCompanySettings } from './settings.ts'
+import { getNumberPattern, requireCompanySettings } from './settings.ts'
 
 export interface IssueResult extends DocumentResult {
   /** The frozen PDF (file of kind `issued_pdf`). */
@@ -55,7 +58,7 @@ interface Prepared {
   stored: StoredDocument
   /** State before step 1, for the compensation. */
   before: { number: string | null; date: string; version: number; updatedAt: Date }
-  /** Number reserved in step 1 (to release on failure). */
+  /** Number reserved in step 1 (released on failure unless a higher one was assigned meanwhile). */
   reservedNumber: string | null
   numberChange?: NumberChange
   infoChecks: Check[]
@@ -69,18 +72,20 @@ export async function issueDocument(ctx: ServiceContext, id: string, input: Issu
 
 async function runIssue(ctx: ServiceContext, id: string, expectedVersion: number | undefined): Promise<IssueResult> {
   const prepared = await prepare(ctx, id, expectedVersion)
-  const company = await requireCompanySettings(ctx)
-  let pdf: RenderedPdf
   try {
+    const company = await requireCompanySettings(ctx)
     // The limiter slot is already held by `issueDocument`.
-    pdf = await callPdfService(ctx, prepared.stored, company)
+    const pdf = await callPdfService(ctx, prepared.stored, company)
+    return await finish(ctx, prepared, pdf)
   } catch (error) {
-    await compensate(ctx, prepared).catch((compensationError: unknown) => {
-      console.error(`Issue ${id}: compensation failed`, compensationError)
-    })
+    // Edited meanwhile: the document now belongs to that edit – nothing to undo.
+    if (!(error instanceof ServiceError && error.code === 'version_conflict')) {
+      await compensate(ctx, prepared).catch((compensationError: unknown) => {
+        console.error(`Issue ${id}: compensation failed`, compensationError)
+      })
+    }
     throw error
   }
-  return finish(ctx, prepared, pdf)
 }
 
 /** Step 1: checks, date, number – committed before rendering. */
@@ -172,17 +177,29 @@ async function finish(ctx: ServiceContext, prepared: Prepared, pdf: RenderedPdf)
   })
 }
 
-/** Rendering failed: undo step 1 (release the reserved number, restore date and version) – nothing is consumed. */
+/**
+ * Rendering or finishing failed: undo step 1. The date is restored; the reserved number is released only if no higher one
+ * was assigned meanwhile (checked under the range lock), otherwise the draft keeps it. The version keeps counting up.
+ */
 async function compensate(ctx: ServiceContext, prepared: Prepared): Promise<void> {
   const { stored, before, reservedNumber } = prepared
   if (stored.version === before.version) return // step 1 changed nothing
   await ctx.db.transaction(async (tx) => {
     const row = await findRow(tx, stored.id, { forUpdate: true })
     if (row.version !== stored.version) return // edited meanwhile – leave it
-    if (reservedNumber) await releaseReservation(tx, stored.id)
+    let number = row.number
+    if (reservedNumber) {
+      await lockNumberRange(tx, row.type)
+      const pattern = await getNumberPattern(tx, row.type)
+      // `null` (the pattern was changed meanwhile): unknown – keep the number.
+      if (hasHigherNumber(pattern, reservedNumber, await usedNumbers(tx, row.type, row.id)) === false) {
+        await releaseReservation(tx, row.id)
+        number = before.number
+      }
+    }
     await tx
       .update(documents)
-      .set({ number: before.number, date: before.date, version: before.version, updatedAt: before.updatedAt })
+      .set({ number, date: before.date, version: row.version + 1, updatedAt: number === before.number ? before.updatedAt : nowOf(ctx) })
       .where(eq(documents.id, stored.id))
   })
 }

@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Auth } from './auth.ts'
 import type { Db } from './db/client.ts'
+import { requireSession } from './middleware/require-session.ts'
 import { registerAnalysis } from './routes/analysis.ts'
 import { registerAssistantChats } from './routes/assistantChats.ts'
 import { DEFAULT_CATALOG_MAX_BYTES, registerCatalog } from './routes/catalog.ts'
@@ -19,7 +20,7 @@ import { registerMe } from './routes/me.ts'
 import { registerSettings } from './routes/settings.ts'
 import type { FilesConfig, PdfServiceConfig } from './services/context.ts'
 import type { SecretBox } from './services/secrets.ts'
-import { ServiceError, httpStatusOf } from './services/errors.ts'
+import { asServiceError, httpStatusOf } from './services/errors.ts'
 import { DEFAULT_AGENT_FILE_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, base64RequestBytes } from './services/files.ts'
 import type { AppEnv } from './types.ts'
 
@@ -94,8 +95,24 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
     await next()
   })
 
+  // CORS first: errors of the body limits and the early sign-in check below must be readable for the web app, too.
+  app.use(
+    '*',
+    cors({
+      origin: webOrigins,
+      credentials: true,
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Mcp-Protocol-Version', 'X-Api-Key'],
+      exposeHeaders: ['X-Pdf-Source', 'Content-Disposition'],
+      maxAge: 600,
+    }),
+  )
+
   // Request body limits: 1 MB by default; the legacy import, file uploads, MCP (files as Base64) and saving an assistant
-  // chat may send more.
+  // chat may send more. The limiter buffers bodies without Content-Length (up to the limit), so the routes with the
+  // largest limits check the sign-in first.
+  app.use('/api/import/*', requireSession)
+  app.on('POST', '/api/suppliers/:id/catalog-imports', requireSession)
   const defaultLimit = limitBody(bodyLimits.default ?? DEFAULT_BODY_LIMIT)
   const importLimit = limitBody(bodyLimits.import ?? IMPORT_BODY_LIMIT)
   const catalogLimit = limitBody((bodyLimits.catalog ?? DEFAULT_CATALOG_MAX_BYTES) + ENVELOPE_BYTES)
@@ -111,18 +128,6 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
     if (c.req.method === 'PUT' && /^\/api\/assistant\/chats\/[^/]+$/.test(path)) return assistantChatLimit(c, next)
     return defaultLimit(c, next)
   })
-
-  app.use(
-    '*',
-    cors({
-      origin: webOrigins,
-      credentials: true,
-      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'Mcp-Protocol-Version', 'X-Api-Key'],
-      exposeHeaders: ['X-Pdf-Source', 'Content-Disposition'],
-      maxAge: 600,
-    }),
-  )
 
   // Better Auth: /api/auth/sign-in/email, /get-session, /sign-out, /api-key/*, ... (no sign-up: users via CLI)
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
@@ -172,16 +177,12 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
   app.notFound((c) => c.json({ error: 'not_found', message: 'Nicht gefunden' }, 404))
 
   app.onError((err, c) => {
-    if (err instanceof ServiceError) {
+    const serviceError = asServiceError(err)
+    if (serviceError) {
+      const { code, message, issues, details, checks } = serviceError
       return c.json(
-        {
-          error: err.code,
-          message: err.message,
-          ...(err.issues ? { issues: err.issues } : {}),
-          ...(err.details ? { details: err.details } : {}),
-          ...(err.checks ? { checks: err.checks } : {}),
-        },
-        httpStatusOf(err.code),
+        { error: code, message, ...(issues ? { issues } : {}), ...(details ? { details } : {}), ...(checks ? { checks } : {}) },
+        httpStatusOf(code),
       )
     }
     if (err instanceof HTTPException) {

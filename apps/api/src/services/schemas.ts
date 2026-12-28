@@ -194,7 +194,7 @@ export const DocumentSummarySchema = z.object({
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   issuedAt: IsoDateTimeSchema.nullable(),
-  /** Issued, and the content was changed (by an admin) after it was issued the last time. */
+  /** Issued, and content or number were changed (by an admin) after it was issued the last time. */
   changedAfterIssue: z.boolean(),
 }).meta({ id: 'DocumentSummary' })
 export type DocumentSummary = z.infer<typeof DocumentSummarySchema>
@@ -567,8 +567,12 @@ export const NumberGapsYearSchema = z.object({
   lastNumber: z.string(),
   /** Numbers currently on documents. */
   inUse: z.int(),
-  /** Numbers below the highest one that were never used or issued (skipped). */
+  /** Numbers below the highest one that were never used or issued (skipped); only the lowest ones if there are too many. */
   missing: z.array(z.string()),
+  /** All skipped numbers, also those not listed in `missing`. */
+  missingCount: z.int(),
+  /** More numbers are missing than listed in `missing`. */
+  missingTruncated: z.boolean(),
   /** Numbers that were issued and whose document was deleted afterwards (from the audit log). */
   deleted: z.array(z.object({ number: z.string(), deletedAt: IsoDateTimeSchema.nullable(), reason: z.string().nullable(), documentId: z.string().nullable() })),
   /** Issued numbers that are no longer on their document (renumbered). */

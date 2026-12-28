@@ -32,6 +32,9 @@ export const CatalogImportStatsSchema = z.object({
   discountGroups: z.int().default(0),
   listPrices: z.int().default(0),
   netPrices: z.int().default(0),
+  /** Removed because a new complete list no longer has them (or `L` records). */
+  discountGroupsRemoved: z.int().default(0),
+  netPricesRemoved: z.int().default(0),
   errors: z.int(),
 })
 
@@ -177,13 +180,17 @@ export const ArticleSchema = z
     extraText: z.string(),
     /** Long text (Datanorm T records); only filled by `get_article`. */
     longText: z.string().nullable(),
-    /** Unit as in the catalog (`Stk`, `lfm`, …) and as unit of the app. */
-    catalogUnit: z.string(),
+    /**
+     * Unit the prices are for, as in the catalog (`Stk`, `lfm`, …) and as unit of the app. When the price of one piece
+     * cannot be given in whole cents, the article is offered per price unit: `100 Stk`, `UNIT`, `unitQuantity` 100.
+     */
+    catalogUnit: z.string().describe('Einheit, für die alle Preise gelten, z. B. `Stk` oder `100 Stk`; Mengen zählen in dieser Einheit'),
     unit: UnitSchema,
-    /** Catalog price in cents for one unit (list or net price, see `priceKind`). */
+    unitQuantity: z.int().describe('Stück (bzw. Meter …) je Einheit: 1, oder 10/100/1000, wenn die Preise je 10/100/1000 gelten'),
+    /** Catalog price in cents for one unit (list or net price, see `priceKind`); 0 = unknown. */
     catalogPriceCents: z.int(),
     priceKind: z.enum(['list', 'net']),
-    /** List price per unit (null when the catalog only has net prices). */
+    /** List price per unit (null when the catalog only has net prices or no price). */
     listPriceCents: z.int().nullable(),
     /** The installer's discount for the discount group (null: not configured). */
     discountPercent: z.number().nullable(),
@@ -266,7 +273,12 @@ export const PricingSchema = z
   .default({ mode: 'list' })
 
 export const ArticlePositionInputSchema = ArticleRefSchema.extend({
-  quantity: z.number().positive().max(1_000_000).default(1),
+  quantity: z
+    .number()
+    .positive()
+    .max(1_000_000)
+    .default(1)
+    .describe('Menge in der Einheit des Artikels (`catalogUnit`): bei „100 Stk“ sind 200 Stück die Menge 2'),
   pricing: PricingSchema,
 })
 export type ArticlePositionInput = z.input<typeof ArticlePositionInputSchema>
@@ -363,6 +375,8 @@ export const MailboxSettingsSchema = z
     secure: z.boolean(),
     username: z.string(),
     folder: z.string(),
+    /** Addresses or domains that forward supplier mails; only for them the original sender counts. */
+    forwarders: z.string(),
     enabled: z.boolean(),
     hasPassword: z.boolean(),
     lastCheckAt: IsoDateTimeSchema.nullable(),
@@ -380,9 +394,11 @@ export const MailboxSettingsInputSchema = z
     /** TLS from the start (993); `false` = STARTTLS (143). */
     secure: z.boolean().optional(),
     username: z.string().trim().min(1, 'Der Benutzername fehlt.').max(200),
-    /** Leave out to keep the stored password. */
+    /** Leave out to keep the stored password (not possible with another host, port or username). */
     password: z.string().min(1).max(500).optional(),
     folder: z.string().trim().max(200).optional(),
+    /** Addresses or domains, comma-separated (e.g. `chef@firma.at`); leave out to keep them. */
+    forwarders: z.string().trim().max(500).optional(),
     /** Check regularly. */
     enabled: z.boolean().optional(),
   })

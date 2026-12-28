@@ -43,7 +43,10 @@ export async function createUserAccount(auth: Auth, input: UserAccountInput): Pr
   return { id: user.id, email: user.email, name: user.name, role, created: true }
 }
 
-/** Changes password and/or role of an existing user (e.g. password reset, promote to admin). */
+/**
+ * Changes password and/or role of an existing user (e.g. password reset, promote to admin). A new password signs the user
+ * out everywhere (all sessions are deleted); API keys stay valid.
+ */
 export async function updateUserAccount(
   auth: Auth,
   input: { email: string; password?: string; role?: UserRole },
@@ -58,6 +61,7 @@ export async function updateUserAccount(
     const hash = await ctx.password.hash(input.password)
     if (accounts.some((account) => account.providerId === 'credential')) await ctx.internalAdapter.updatePassword(user.id, hash)
     else await ctx.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: hash })
+    await ctx.internalAdapter.deleteUserSessions(user.id)
   }
   let role: UserRole = (user as { role?: unknown }).role === 'admin' ? 'admin' : 'user'
   if (input.role !== undefined && input.role !== role) {

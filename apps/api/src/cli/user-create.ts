@@ -6,7 +6,8 @@
 //
 // The password is read from the terminal (hidden), from stdin (`--password-stdin`, e.g. `echo … | …`) or from the
 // environment variable HTE_USER_PASSWORD – never from a command-line argument (shell history).
-// `--update`: set a new password and/or role of an existing user (password reset, promote to admin).
+// `--update`: set a new password and/or role of an existing user (password reset, promote to admin). A new password ends
+// all sessions of the user; API keys stay valid.
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { createAuth } from '../auth.ts'
@@ -83,6 +84,10 @@ async function main() {
       ? await updateUserAccount(auth, { email: values.email, ...(password ? { password } : {}), ...(role ? { role } : {}) })
       : await createUserAccount(auth, { email: values.email, name: values.name!, password: password!, role: role ?? 'user' })
     console.log(`${account.created ? 'Benutzer angelegt' : 'Benutzer geändert'}: ${account.email} (${account.name}), Rolle ${account.role}`)
+    if (values.update && password) {
+      console.log('Neues Passwort gesetzt: alle Sitzungen des Benutzers wurden beendet.')
+      console.log('Achtung: API-Schlüssel des Benutzers bleiben gültig – bei Bedarf einzeln löschen (POST /api/auth/api-key/delete).')
+    }
   } finally {
     await close()
   }

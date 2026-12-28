@@ -95,6 +95,8 @@ export const PriceSourceSchema = z.object({
   listPriceCents: z.int().nullable(),
   /** Einkaufspreis je Einheit in Cent (null: unbekannt, z. B. Rabattgruppe fehlt). */
   purchasePriceCents: z.int().nullable(),
+  /** Catalog units one unit of the position stands for (100 for „100 Stk“); missing = 1. */
+  unitQuantity: z.int().positive().optional(),
   /** Aufschlag auf den Einkaufspreis in Prozent, wenn der Verkaufspreis so vorgeschlagen wurde (nur Vorschlag). */
   markupPercent: z.number().nullable().optional(),
   /** `catalog` = Datanorm, `live` = Webshop-Abfrage, `manual` = von Hand eingetragen. */

@@ -7,6 +7,8 @@ const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 const AT_DATE = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\s*$/
 
 function isValidYmd(year: number, month: number, day: number): boolean {
+  // Jahre unter 1000 sind Tippfehler („0206“) und ergäben kein gültiges ISO-Datum.
+  if (year < 1000) return false
   if (month < 1 || month > 12 || day < 1) return false
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
   return day <= daysInMonth

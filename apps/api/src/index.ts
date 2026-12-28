@@ -5,7 +5,7 @@ import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
 import { RenderLimiter } from './services/limiter.ts'
 import { createSecretBox, secretKeyFrom } from './services/secrets.ts'
-import { startFetchSchedule } from './services/supplierFetch.ts'
+import { failInterrupted, startFetchSchedule } from './services/supplierFetch.ts'
 import { LocalFileStorage } from './services/storage.ts'
 
 const env = loadEnv()
@@ -15,6 +15,7 @@ if (env.RUN_MIGRATIONS) console.log('Migrations applied')
 if (isPgliteUrl(env.DATABASE_URL)) console.log(`Development database (PGlite): ${env.DATABASE_URL}`)
 const auth = createAuth(db, env)
 const secrets = createSecretBox(secretKeyFrom(env))
+await failInterrupted({ db, userId: null })
 const app = createApp({
   db,
   auth,

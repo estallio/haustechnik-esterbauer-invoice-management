@@ -20,10 +20,14 @@ import { getNumberRange } from './settings.ts'
 
 type YearReport = NumberGapsResult['years'][number]
 
+/** Missing numbers listed per year; one mistyped number (2026-5000000) would otherwise list millions. */
+const MISSING_LIMIT = 500
+
 /**
  * Gaps of a number range per year: numbers below the highest one that were never used nor issued (skipped), issued
  * numbers whose document was deleted (with time and reason from the audit log) and issued numbers that were replaced by
- * renumbering. Numbers that don't match the current pattern are listed separately.
+ * renumbering. Numbers that don't match the current pattern are listed separately. At most `MISSING_LIMIT` skipped
+ * numbers per year are listed (the lowest ones; `missingTruncated`), `missingCount` counts all.
  */
 export async function findNumberGaps(ctx: ServiceContext, input: NumberGapsInput = {}): Promise<NumberGapsResult> {
   const { type, year: onlyYear } = parseOrThrow(NumberGapsInputSchema, input, 'Nummernlücken')
@@ -53,7 +57,20 @@ export async function findNumberGaps(ctx: ServiceContext, input: NumberGapsInput
     }
     let bucket = buckets.get(parsed.year)
     if (!bucket) {
-      bucket = { seqs: new Set(), inUse: 0, report: { year: parsed.year, lastNumber: '', inUse: 0, missing: [], deleted: [], retired: [] } }
+      bucket = {
+        seqs: new Set(),
+        inUse: 0,
+        report: {
+          year: parsed.year,
+          lastNumber: '',
+          inUse: 0,
+          missing: [],
+          missingCount: 0,
+          missingTruncated: false,
+          deleted: [],
+          retired: [],
+        },
+      }
       buckets.set(parsed.year, bucket)
     }
     bucket.seqs.add(parsed.seq)
@@ -87,10 +104,20 @@ export async function findNumberGaps(ctx: ServiceContext, input: NumberGapsInput
       const format = (seq: number) => formatDocumentNumber(pattern, { year: report.year ?? fallbackYear, seq })
       const max = Math.max(...seqs)
       const missing: string[] = []
-      for (let seq = 1; seq < max; seq++) if (!seqs.has(seq)) missing.push(format(seq))
+      const missingCount = max - seqs.size
+      for (let seq = 1; seq < max && missing.length < MISSING_LIMIT; seq++) if (!seqs.has(seq)) missing.push(format(seq))
       const bySeq = (a: { number: string }, b: { number: string }) =>
         (parseDocumentNumber(pattern, a.number)?.seq ?? 0) - (parseDocumentNumber(pattern, b.number)?.seq ?? 0)
-      return { ...report, lastNumber: format(max), inUse, missing, deleted: report.deleted.sort(bySeq), retired: report.retired.sort(bySeq) }
+      return {
+        ...report,
+        lastNumber: format(max),
+        inUse,
+        missing,
+        missingCount,
+        missingTruncated: missing.length < missingCount,
+        deleted: report.deleted.sort(bySeq),
+        retired: report.retired.sort(bySeq),
+      }
     })
     .sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
   return { type, pattern, years, unmatched: [...unmatched].sort() }

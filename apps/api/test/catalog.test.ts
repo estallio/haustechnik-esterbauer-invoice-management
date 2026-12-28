@@ -18,7 +18,10 @@ import {
   updateSupplier,
   waitForCatalogImport,
 } from '../src/services/catalog.ts'
+import { catalogImports } from '../src/db/schema/index.ts'
+import { articleLine } from '../src/mcp/tools/catalog.ts'
 import { ServiceError } from '../src/services/errors.ts'
+import { failInterrupted } from '../src/services/supplierFetch.ts'
 import { TEST_ORIGIN, api, createTestApp, signIn } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
@@ -371,6 +374,177 @@ describe('Kataloge', () => {
     expect((await serviceError(getSupplier(t.ctx, holter))).code).toBe('not_found')
     const comparison = await comparePrices(t.ctx, { supplierId: impex, articleNo: 'A-100' })
     expect(comparison.offers.map((o) => o.supplierName)).toEqual(['IMPEX'])
+  })
+})
+
+describe('Kataloge: Preise je 100/1000, Kodierung, Grenzen', () => {
+  let t: T
+  let count = 0
+  const supplier = async () => (await createSupplier(t.ctx, { name: `Lieferant ${++count}` })).id
+  const load = (supplierId: string, data: Uint8Array, extra: Partial<Parameters<typeof startCatalogImport>[1]> = {}) =>
+    startCatalogImport(t.ctx, { supplierId, fileName: 'DATANORM.001', data, ...extra }, { wait: true })
+  /** An article with EAN 4001234567890. */
+  const article = (no: string, priceUnit: number, price: number, group = 'R10') => [
+    `A;N;${no};00;Schraube;;1;${priceUnit};Stk;${price};${group};S18; ;`,
+    `B;N;${no};; ; ;0;0;0;4001234567890; ;70;0;0; ; ;`,
+  ]
+
+  beforeAll(async () => {
+    t = await createTestApp()
+    t.ctx.now = () => new Date('2026-12-02T10:00:00Z')
+  })
+  afterAll(() => t.close())
+
+  it('bietet Kleinteile je 1000 Stück mit dem genauen Preis an statt mit 0 Cent – überall gleich', async () => {
+    const a = await supplier()
+    await load(a, cp850([header('Artikelstamm'), ...article('S-1', 3, 450)].join('\n')))
+    await setDiscountGroups(t.ctx, a, { text: 'R10;40' })
+    const expected = { catalogUnit: '1000 Stk', unit: 'UNIT', unitQuantity: 1000, listPriceCents: 450, purchasePriceCents: 270 }
+    const [found] = (await searchArticles(t.ctx, { q: 'S-1' })).items
+    expect(found).toMatchObject(expected)
+    expect(await getArticle(t.ctx, { supplierId: a, articleNo: 'S-1' })).toMatchObject(expected)
+    expect(articleLine(found!)).toContain('je 1000 Stk')
+    const { position, margin } = await articlePosition(t.ctx, {
+      supplierId: a,
+      articleNo: 'S-1',
+      quantity: 2,
+      pricing: { mode: 'markup', percent: 50 },
+    })
+    expect(position).toMatchObject({
+      text: 'Einheit: 1000 Stk',
+      unit: 'UNIT',
+      quantity: 2,
+      unitPriceCents: 405,
+      priceSource: { unitQuantity: 1000, purchasePriceCents: 270 },
+    })
+    expect(margin).toMatchObject({ marginCents: 135 })
+    // The unit survives saving
+    const offer = await createDocument(t.ctx, { type: 'OFFER', customer: { name: 'Max', address: 'Linz' }, items: [position] })
+    expect(offer.document.items[0]).toMatchObject({ priceSource: { unitQuantity: 1000 } })
+  })
+
+  it('vergleicht genau je Stück, auch zwischen Preisen je 1, 100 und 1000', async () => {
+    const [a, b, c] = [await supplier(), await supplier(), await supplier()]
+    await load(a, cp850([header('Artikelstamm'), ...article('V-1', 0, 1)].join('\n').replaceAll('4001234567890', '4001234567000')))
+    await load(b, cp850([header('Artikelstamm'), ...article('V-2', 2, 96)].join('\n').replaceAll('4001234567890', '4001234567000')))
+    await load(c, cp850([header('Artikelstamm'), ...article('V-3', 3, 955)].join('\n').replaceAll('4001234567890', '4001234567000')))
+    for (const id of [a, b, c]) await setDiscountGroups(t.ctx, id, { text: 'R10;0' })
+    const { offers, cheapestIndex } = await comparePrices(t.ctx, { supplierId: a, articleNo: 'V-1' })
+    // 0,955 ct, 0,96 ct, 1 ct je Stück
+    expect(offers.map((o) => [o.articleNo, o.purchasePriceCents, o.catalogUnit])).toEqual([
+      ['V-3', 955, '1000 Stk'],
+      ['V-2', 96, '100 Stk'],
+      ['V-1', 1, 'Stk'],
+    ])
+    expect(cheapestIndex).toBe(0)
+  })
+
+  it('behandelt einen Listenpreis von 0 als unbekannt, nicht als günstigsten', async () => {
+    const [a, b] = [await supplier(), await supplier()]
+    const swap = (text: string) => text.replaceAll('4001234567890', '4001234567001')
+    await load(a, cp850(swap([header('Artikelstamm'), ...article('N-1', 0, 0)].join('\n'))))
+    await load(b, cp850(swap([header('Artikelstamm'), ...article('N-2', 0, 900)].join('\n'))))
+    for (const id of [a, b]) await setDiscountGroups(t.ctx, id, { text: 'R10;10' })
+    const { offers, cheapestIndex } = await comparePrices(t.ctx, { supplierId: a, articleNo: 'N-1' })
+    expect(offers.map((o) => [o.articleNo, o.listPriceCents, o.purchasePriceCents])).toEqual([
+      ['N-2', 900, 810],
+      ['N-1', null, null],
+    ])
+    expect(cheapestIndex).toBe(0)
+    expect(articleLine(offers[1]!)).toContain('Preis unbekannt')
+    expect((await serviceError(articlePosition(t.ctx, { supplierId: a, articleNo: 'N-1' }))).message).toContain('kein Preis bekannt')
+  })
+
+  it('erkennt die Kodierung auch, wenn der erste Umlaut weit hinten steht', async () => {
+    const plain = Array.from({ length: 3000 }, (_, i) => `A;N;K-${i};00;Rohr;;1;0;Stk;100;R10;S18; ;`)
+    const text = [header('Artikelstamm'), ...plain, 'A;N;K-X;00;Kühlgerät groß;;1;0;Stk;100;R10;S18; ;'].join('\n')
+    const latin1 = Uint8Array.from([...text].map((ch) => ch.charCodeAt(0)))
+    const first = latin1.findIndex((byte) => byte >= 0x80)
+    expect(first).toBeGreaterThan(100_000)
+    async function* split(bytes: Uint8Array, at: number) {
+      yield bytes.subarray(0, at)
+      yield bytes.subarray(at)
+    }
+    const sources = [
+      latin1,
+      split(latin1, first + 1),
+      new TextEncoder().encode(text),
+      split(new TextEncoder().encode(text), first + 1),
+      cp850(text),
+    ]
+    for (const data of sources) {
+      const id = await supplier()
+      expect(await startCatalogImport(t.ctx, { supplierId: id, fileName: 'k.001', data }, { wait: true })).toMatchObject({ status: 'done' })
+      expect((await getArticle(t.ctx, { supplierId: id, articleNo: 'K-X' })).shortText1).toBe('Kühlgerät groß')
+    }
+  })
+
+  it('bricht eine ZIP-Bombe ab, ohne den Server anzuhalten', async () => {
+    const id = await supplier()
+    // 30 MB of articles in about 100 KB
+    const line = 'A;N;Z-1;00;Bombe;;1;0;Stk;100;R10;S18; ;\n'
+    const bomb = zipSync({ 'DATANORM.001': cp850(line.repeat((30 * 1024 ** 2) / line.length)) })
+    expect(bomb.length).toBeLessThan(500_000)
+    let turns = 0
+    const timer = setInterval(() => turns++, 1)
+    const failed = await load(id, bomb, { maxInflatedBytes: 20 * 1024 ** 2 })
+    clearInterval(timer)
+    expect(failed).toMatchObject({ status: 'failed', errors: [expect.stringContaining('entpackt zu groß (über 20 MB)')] })
+    expect(turns).toBeGreaterThan(3)
+    expect((await getSupplier(t.ctx, id)).articleCount).toBe(0)
+
+    // One endless line: skipped, the rest of the ZIP is read; other files in the ZIP do not matter
+    const endless = zipSync({
+      'preisliste.pdf': cp850(`%PDF${'x'.repeat(200_000)}`),
+      'DATANORM.001': cp850([header('Artikelstamm'), `A;N;L-1;00;${'x'.repeat(5 * 1024 ** 2)}`, ...article('L-2', 0, 100)].join('\n')),
+    })
+    expect(await load(id, endless)).toMatchObject({ status: 'done', stats: { articles: 1, errors: 1 } })
+  })
+
+  it('liest Dateien mit NUL-Zeichen und winzigem ersten Stück', async () => {
+    const id = await supplier()
+    const data = zip({ 'DATANORM.001': [header('Artikelstamm'), 'A;N;NUL-1;00;Rohr\u0000;;1;0;Stk;100;R10;S18; ;'].join('\n') })
+    async function* tiny() {
+      yield data.subarray(0, 1)
+      yield data.subarray(1, 3)
+      yield data.subarray(3)
+    }
+    expect(await startCatalogImport(t.ctx, { supplierId: id, fileName: 'a\u0000.zip', data: tiny() }, { wait: true })).toMatchObject({
+      status: 'done',
+      fileName: 'a.zip',
+    })
+    expect((await getArticle(t.ctx, { supplierId: id, articleNo: 'NUL-1' })).shortText1).toBe('Rohr')
+  })
+
+  it('lässt von zwei gleichzeitigen Importen nur einen zu', async () => {
+    const id = await supplier()
+    const data = cp850([header('Artikelstamm'), ...article('G-1', 0, 100)].join('\n'))
+    const results = await Promise.allSettled([load(id, data), load(id, data)])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult
+    expect(rejected.reason).toMatchObject({ code: 'conflict', message: 'Für diesen Lieferanten läuft bereits ein Import.' })
+  })
+
+  it('setzt beim Serverstart abgebrochene Importe auf fehlgeschlagen', async () => {
+    const id = await supplier()
+    await t.ctx.db.insert(catalogImports).values({ id: 'haengt', supplierId: id, fileName: 'x.001', startedAt: t.ctx.now!() })
+    expect((await serviceError(load(id, cp850(FULL)))).code).toBe('conflict')
+    await failInterrupted(t.ctx)
+    expect((await getSupplier(t.ctx, id)).lastImport).toMatchObject({ status: 'failed', errors: [expect.stringContaining('Abgebrochen')] })
+    expect(await load(id, cp850(FULL))).toMatchObject({ status: 'done' })
+  })
+
+  it('meldet, wie viele Rabattgruppen, Nettopreise und Artikel weggefallen sind', async () => {
+    const id = await supplier()
+    const net = (...nos: string[]) => cp850([header('Nettopreise'), ...nos.map((no) => `P;A;${no};2;100;${';'.repeat(24)}`)].join('\n'))
+    const rab = (...groups: string[]) => cp850([header('Rabatte'), ...groups.map((g) => `R;;${g};1;2000;;`)].join('\n'))
+    const stock = (...nos: string[]) => cp850([header('Artikelstamm'), ...nos.flatMap((no) => article(no, 0, 100))].join('\n'))
+    expect((await load(id, net('1', '2', '3', '4'))).stats).toMatchObject({ netPrices: 4, netPricesRemoved: 0 })
+    expect((await load(id, net('1', '2'))).stats).toMatchObject({ netPrices: 2, netPricesRemoved: 2 })
+    await load(id, rab('A', 'B', 'C'))
+    expect((await load(id, rab('A', 'B'))).stats).toMatchObject({ discountGroups: 2, discountGroupsRemoved: 1 })
+    await load(id, stock('1', '2', '3'))
+    expect((await load(id, stock('1', '2'))).stats).toMatchObject({ articles: 2, deleted: 1 })
   })
 })
 

@@ -122,6 +122,30 @@ describe('user:create', () => {
       await t2.close()
     }
   })
+
+  it('a password reset ends all sessions of the user (a role change does not); API keys stay valid', async () => {
+    const t2 = await createTestApp()
+    try {
+      const other = await signIn(t2, 'andere@example.com')
+      const cookie = await signIn(t2, 'berta@example.com')
+      const created = await t2.app.request('/api/auth/api-key/create', {
+        method: 'POST',
+        headers: { cookie, origin: TEST_ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Claude' }),
+      })
+      const { key } = (await created.json()) as { key: string }
+      const status = async (headers: Record<string, string>) => (await t2.app.request('/api/me', { headers })).status
+
+      await updateUserAccount(t2.auth, { email: 'berta@example.com', role: 'admin' })
+      expect(await status({ cookie })).toBe(200)
+      await updateUserAccount(t2.auth, { email: 'berta@example.com', password: 'another-long-password' })
+      expect(await status({ cookie })).toBe(401)
+      expect(await status({ cookie: other })).toBe(200)
+      expect(await status({ 'x-api-key': key })).toBe(200)
+    } finally {
+      await t2.close()
+    }
+  })
 })
 
 describe('roles', () => {
@@ -241,6 +265,44 @@ describe('request limits and error shape', () => {
       })
       expect(malformed.status).toBe(400)
       expect(await malformed.json()).toEqual({ error: 'invalid_json', message: 'Ungültiges JSON im Request-Body.' })
+    } finally {
+      await t2.close()
+    }
+  })
+
+  it('import and catalog upload check the sign-in before reading the body', async () => {
+    const t2 = await createTestApp({ bodyLimits: { import: 64 * 1024, catalog: 64 * 1024 } })
+    try {
+      const cookie = await signIn(t2)
+      /** Body without Content-Length, far above the limits; counts the chunks that were read. */
+      const send = async (path: string, headers: Record<string, string>) => {
+        let chunks = 0
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (++chunks > 100) controller.close()
+              else controller.enqueue(new Uint8Array(16 * 1024))
+            },
+          },
+          { highWaterMark: 0 },
+        )
+        const res = await t2.app.request(path, {
+          method: 'POST',
+          headers: { origin: TEST_ORIGIN, ...headers },
+          body,
+          duplex: 'half',
+        } as RequestInit)
+        return { res, chunks }
+      }
+      for (const path of ['/api/import/legacy', '/api/suppliers/x/catalog-imports']) {
+        const anonymous = await send(path, {})
+        expect(anonymous.res.status, path).toBe(401)
+        expect(anonymous.chunks, path).toBe(0)
+        // Readable for the web app on another origin.
+        expect(anonymous.res.headers.get('access-control-allow-origin')).toBe(TEST_ORIGIN)
+        // Signed in: the limit still applies.
+        expect((await send(path, { cookie })).res.status, path).toBe(413)
+      }
     } finally {
       await t2.close()
     }

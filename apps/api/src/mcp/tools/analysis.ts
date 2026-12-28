@@ -34,7 +34,7 @@ export const analysisTools: ToolModule = (server, ctx) => {
       title: 'Nummernlücken finden',
       description:
         'Findet fehlende bzw. übersprungene Nummern eines Nummernkreises (Standard: Rechnungen) je Jahr: Nummern unterhalb der höchsten, ' +
-        'die nie vergeben wurden (`missing`), ausgestellte Nummern, deren Beleg später gelöscht wurde (`deleted`, mit Zeitpunkt und ' +
+        'die nie vergeben wurden (`missing`; bei sehr vielen nur die ersten, dann `missingTruncated` und Gesamtzahl in `missingCount`), ausgestellte Nummern, deren Beleg später gelöscht wurde (`deleted`, mit Zeitpunkt und ' +
         'Begründung aus dem Protokoll), und durch Umnummerieren ersetzte Nummern (`retired`). Ändert nichts.',
       input: NumberGapsInputSchema,
       output: NumberGapsResultSchema,
@@ -45,7 +45,10 @@ export const analysisTools: ToolModule = (server, ctx) => {
       const seq = (number: string) => parseDocumentNumber(result.pattern, number)?.seq ?? null
       const lines = result.years.map((year) => {
         const parts = [`${year.year ?? 'ohne Jahr'}: bis ${year.lastNumber}, ${year.inUse} Nummern vergeben`]
-        parts.push(year.missing.length ? `fehlend: ${numberRangesText(year.missing, seq)}` : 'keine Lücken')
+        const truncated = year.missingTruncated
+          ? ` … (Liste gekürzt: insgesamt ${year.missingCount.toLocaleString('de-AT')} fehlend – vermutlich eine vertippte Nummer)`
+          : ''
+        parts.push(year.missing.length ? `fehlend: ${numberRangesText(year.missing, seq)}${truncated}` : 'keine Lücken')
         if (year.deleted.length) {
           parts.push(`ausgestellt und gelöscht: ${year.deleted.map((d) => `${d.number}${d.reason ? ` („${d.reason}“)` : ''}`).join(', ')}`)
         }

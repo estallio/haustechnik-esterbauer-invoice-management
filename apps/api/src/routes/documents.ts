@@ -131,7 +131,7 @@ const duplicateRoute = createRoute({
   tags,
   security,
   middleware,
-  summary: 'Beleg duplizieren (neuer Entwurf; Nummer laut Nummernkreis)',
+  summary: 'Beleg duplizieren (neuer Entwurf ohne Leistungszeitraum und „Gültig bis“; Nummer laut Nummernkreis)',
   request: { params: IdParamSchema, body: jsonBody(DuplicateInputSchema, false) },
   responses: { 201: jsonContent(DocumentResultSchema, 'Kopie'), ...errorResponses(404, 409, 422) },
 })
@@ -158,8 +158,9 @@ const issueRoute = createRoute({
     'Prüfungen mit Schweregrad `error` verhindern das Ausstellen (422 `issue_blocked` mit `checks`). Rechnungsdatum vor heute → ' +
     'Ausstellungsdatum (Hinweis `DATE_SET_TO_ISSUE_DATE`); Status `DRAFT` → `SENT`. Das PDF wird als Datei (`kind: issued_pdf`) ' +
     'gespeichert (`file`, Download `GET …/pdf`) und bleibt unverändert; erneutes Ausstellen speichert ein weiteres PDF. Schlägt die ' +
-    'PDF-Erstellung fehl (Zeitlimit 20 s), wird nichts geändert (keine Nummer verbraucht). 503 `busy`, wenn der PDF-Dienst ' +
-    'ausgelastet ist. Für eine Vorschau ohne Ausstellen: `GET …/preview.pdf`.',
+    'PDF-Erstellung fehl (Zeitlimit 20 s), bleibt der Beleg ein Entwurf ohne Nummer; wurde inzwischen eine höhere Nummer ' +
+    'vergeben, behält er seine für den nächsten Versuch. `version` kann danach höher sein – neu laden. 503 `busy`, wenn der ' +
+    'PDF-Dienst ausgelastet ist. Für eine Vorschau ohne Ausstellen: `GET …/preview.pdf`.',
   request: { params: IdParamSchema, body: jsonBody(IssueInputSchema, false) },
   responses: { 200: jsonContent(IssueResultSchema, 'Ausgestellt, mit fixiertem PDF'), ...errorResponses(404, 409, 422, 502, 503) },
 })

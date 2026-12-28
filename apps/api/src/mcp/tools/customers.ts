@@ -27,6 +27,18 @@ const siteLine = (site: Site) => `${site.name}${site.address ? ` · ${site.addre
 const customerLine = (c: Customer) =>
   `${c.customerNumber ? `${c.customerNumber} · ` : ''}${firstLine(c.name)}${c.isBusiness ? ' (Firma)' : ''}${c.uid ? ` · UID ${c.uid}` : ''} [id: ${c.id}]`
 
+/** Everything about the customer as text (the model often gets only the text, not the structured result). */
+const customerDetailText = (c: Customer) =>
+  [
+    customerLine(c),
+    c.address && `Anschrift: ${c.address.trim().replace(/\s*\n\s*/g, ', ')}`,
+    c.phone && `Telefon: ${c.phone}`,
+    c.email && `E-Mail: ${c.email}`,
+    c.notes.trim() && `Notizen: ${c.notes.trim()}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
 export const customerTools: ToolModule = (server, ctx) => {
   defineTool(
     server,
@@ -57,7 +69,7 @@ export const customerTools: ToolModule = (server, ctx) => {
     },
     async ({ id }) => {
       const customer = await getCustomer(ctx, id)
-      return { data: { customer }, text: customerLine(customer) }
+      return { data: { customer }, text: customerDetailText(customer) }
     },
   )
 

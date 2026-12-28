@@ -263,7 +263,7 @@ describe('issue blocking and rollback', () => {
     } finally {
       pdfDown = false
     }
-    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', issuedAt: null, version: 1 })
+    expect(await getDocument(t.ctx, document.id)).toMatchObject({ number: null, status: 'DRAFT', issuedAt: null, version: 3 })
     expect(await reservations(t, document.id)).toEqual([])
     expect(await t.db.select().from(files).where(eq(files.documentId, document.id))).toEqual([])
     expect((await issueDocument(t.ctx, document.id)).document.number).toBe('2027-002')
@@ -545,6 +545,28 @@ describe('updates, totals, checks, locking', () => {
     const inv = await createDocument(t.ctx, invoice({ number: '2027-050' }))
     expect((await duplicateDocument(t.ctx, inv.document.id)).document.number).toBeNull()
   })
+
+  it('does not copy the service period and „gültig bis“ (outdated dates)', async () => {
+    const offer = await createDocument(t.ctx, {
+      ...sampleOfferInput(),
+      validUntil: '2027-04-30',
+      servicePeriod: { kind: 'TEXT', text: 'März 2027' },
+    })
+    expect((await duplicateDocument(t.ctx, offer.document.id)).document).toMatchObject({
+      type: 'OFFER',
+      validUntil: null,
+      servicePeriod: null,
+    })
+    const inv = await createDocument(t.ctx, invoice())
+    const copy = await duplicateDocument(t.ctx, inv.document.id)
+    expect(copy.document.servicePeriod).toBeNull()
+    expect(copy.document).not.toHaveProperty('validUntil')
+    expect(codes(copy.checks)).toContain('SERVICE_PERIOD_MISSING')
+    // An invoice from an offer is the same job: it keeps the agreed service period (no „gültig bis“).
+    const converted = (await convertOffer(t.ctx, offer.document.id)).invoice
+    expect(converted.servicePeriod).toEqual({ kind: 'TEXT', text: 'März 2027' })
+    expect(converted).not.toHaveProperty('validUntil')
+  })
 })
 
 describe('issued documents: content only by admins, status by everyone', () => {
@@ -584,6 +606,17 @@ describe('issued documents: content only by admins, status by everyone', () => {
     expect(edited.status).toBe(200)
     const [entry] = await t.db.select().from(auditLog).where(and(eq(auditLog.documentId, document.id), eq(auditLog.action, 'edit')))
     expect(entry).toMatchObject({ number: issued.number, reason: 'Tippfehler', details: { fields: ['footerText'] } })
+    expect(await listed()).toMatchObject({ changedAfterIssue: true })
+    const reissued = await issueDocument(t.ctx, document.id)
+    expect(await listed()).toMatchObject({ changedAfterIssue: false })
+
+    // Renumbering alone: the frozen PDF shows the old number.
+    const renumbered = await admin('PATCH', `/api/documents/${document.id}`, {
+      version: reissued.document.version,
+      number: '2027-090',
+      confirm: true,
+    })
+    expect(renumbered.status).toBe(200)
     expect(await listed()).toMatchObject({ changedAfterIssue: true })
     await issueDocument(t.ctx, document.id)
     expect(await listed()).toMatchObject({ changedAfterIssue: false })

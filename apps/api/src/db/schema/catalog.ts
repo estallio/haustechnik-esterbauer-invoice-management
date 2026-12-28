@@ -4,7 +4,20 @@
 // full import) only set `deleted_at`, so the history stays readable. Offer/invoice positions keep their own price
 // snapshot and never reference these rows by foreign key.
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import {
+  bigint,
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { user } from './auth.ts'
 
 const timestamps = {
@@ -33,6 +46,9 @@ export interface CatalogImportStats {
   /** Prices from P records: new list prices and personal net prices. */
   listPrices?: number
   netPrices?: number
+  /** Discount groups and net prices that were removed (a new complete list replaces the old one, or `L` records). */
+  discountGroupsRemoved?: number
+  netPricesRemoved?: number
   /** Lines that could not be read. */
   errors: number
 }
@@ -188,10 +204,18 @@ export const supplierFetchRuns = pgTable(
     message: text('message').notNull().default(''),
     /** Files that were imported in this run. */
     files: jsonb('files').$type<{ name: string; importId: string | null; note?: string }[]>().notNull().default([]),
+    /** Cut off by a restart (status `failed`): the daily fetch tries again the same day. */
+    interrupted: boolean('interrupted').notNull().default(false),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
-  (t) => [index('supplier_fetch_runs_supplier_idx').on(t.supplierId, t.startedAt)],
+  (t) => [
+    index('supplier_fetch_runs_supplier_idx').on(t.supplierId, t.startedAt),
+    // One running fetch per supplier.
+    uniqueIndex('supplier_fetch_runs_running_idx')
+      .on(t.supplierId)
+      .where(sql`${t.status} = 'running'`),
+  ],
 )
 
 /** Files a fetch already took (by address and version) – each version is imported once. */
@@ -226,6 +250,8 @@ export const datanormMailbox = pgTable('datanorm_mailbox', {
   username: text('username').notNull(),
   passwordEncrypted: text('password_encrypted').notNull(),
   folder: text('folder').notNull().default('INBOX'),
+  /** Addresses or domains that forward supplier mails (comma-separated): only then the original sender counts. */
+  forwarders: text('forwarders').notNull().default(''),
   /** Check regularly (otherwise only by hand). */
   enabled: boolean('enabled').notNull().default(false),
   lastCheckAt: timestamp('last_check_at', { withTimezone: true }),
@@ -249,6 +275,8 @@ export const mailboxMessages = pgTable(
     action: text('action', { enum: ['imported', 'fetch', 'ignored', 'unrecognized', 'failed'] }).notNull(),
     note: text('note').notNull().default(''),
     files: jsonb('files').$type<{ name: string; importId: string | null; status: string }[]>().notNull().default([]),
+    /** No supplier found for the sender: looked at again after the senders or forwarders change. */
+    senderUnknown: boolean('sender_unknown').notNull().default(false),
     processedAt: timestamp('processed_at', { withTimezone: true }).notNull(),
   },
   (t) => [index('mailbox_messages_processed_idx').on(t.processedAt)],
@@ -276,5 +304,11 @@ export const catalogImports = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
   },
-  (t) => [index('catalog_imports_supplier_idx').on(t.supplierId, t.startedAt)],
+  (t) => [
+    index('catalog_imports_supplier_idx').on(t.supplierId, t.startedAt),
+    // One running import per supplier.
+    uniqueIndex('catalog_imports_running_idx')
+      .on(t.supplierId)
+      .where(sql`${t.status} = 'running'`),
+  ],
 )

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  MAX_DATANORM_LINE,
+  catalogPrices,
+  compareExactCents,
+  convertUnitPrice,
   DatanormReader,
   createDatanormDecoder,
   datanormDate,
@@ -8,10 +12,9 @@ import {
   decodeCp850,
   detectDatanormEncoding,
   joinTextLines,
+  offeredUnit,
   parseDatanormLine,
-  pricePerUnitCents,
   promoActive,
-  purchasePriceCents,
 } from './datanorm.ts'
 import type { DatanormArticle, DatanormGroupRecord, DatanormHeader, DatanormLongText } from './datanorm.ts'
 
@@ -127,6 +130,18 @@ describe('parseDatanormLine', () => {
 })
 
 describe('DatanormReader', () => {
+  it('überspringt überlange Zeilen, ohne sie zu sammeln', () => {
+    const long = `A;N;X;00;${'x'.repeat(3 * MAX_DATANORM_LINE)}`
+    for (const chunkSize of [1000, 10_000_000]) {
+      const { articles, reader } = read(
+        [HEADER, long, '%PDF' + 'y'.repeat(2 * MAX_DATANORM_LINE), 'A;N;Y;00;Muffe;;1;0;Stk;100;;; ;'].join('\n'),
+        chunkSize,
+      )
+      expect(articles.map((a) => a.articleNo)).toEqual(['Y'])
+      expect(reader.errors).toEqual([expect.stringContaining('Zeile 2: zu lang')])
+    }
+  })
+
   it('setzt Artikel aus A, B, D und Z zusammen', () => {
     const { articles, texts, header, reader } = read(FILE)
     expect(header?.date).toBe('2026-11-17')
@@ -208,16 +223,52 @@ describe('DatanormReader', () => {
 })
 
 describe('Preise und Einheiten', () => {
-  it('rechnet auf eine Mengeneinheit um', () => {
-    expect(pricePerUnitCents(123456, 100)).toBe(1235)
-    expect(pricePerUnitCents(3375, 1)).toBe(3375)
+  const list = (priceCents: number, priceUnit: number, discountPercent: number | null = null) =>
+    catalogPrices({ priceCents, priceUnit, priceKind: 'list', discountPercent })
+
+  it('rechnet auf eine Mengeneinheit um, wenn der Preis in Cent darstellbar ist', () => {
+    expect(list(123456, 100)).toMatchObject({ unitQuantity: 1, catalogPriceCents: 1235, purchasePriceCents: null })
+    expect(list(3375, 1)).toMatchObject({ unitQuantity: 1, catalogPriceCents: 3375 })
   })
 
-  it('zieht den Händlerrabatt nur von Listenpreisen ab', () => {
-    expect(purchasePriceCents(100000, 'list', 40)).toBe(60000)
-    expect(purchasePriceCents(3375, 'list', 33.5)).toBe(2244)
-    expect(purchasePriceCents(100000, 'net', 40)).toBe(100000)
-    expect(purchasePriceCents(100000, 'list', null)).toBe(100000)
+  it('bleibt bei der Preiseinheit der Datei, wenn ein Stück nicht in Cent darstellbar ist', () => {
+    // 4,50 € je 1000 = 0,45 ct je Stück
+    expect(list(450, 1000, 40)).toMatchObject({ unitQuantity: 1000, catalogPriceCents: 450, purchasePriceCents: 270 })
+    // Liste 5,00 € je 100 = 5 ct, aber der Einkauf (−35 %) wäre 3,25 ct
+    expect(list(500, 100, 35)).toMatchObject({ unitQuantity: 100, catalogPriceCents: 500, purchasePriceCents: 325 })
+    expect(list(1, 1, 35)).toMatchObject({ unitQuantity: 1, purchasePriceCents: 1 })
+    expect(offeredUnit('Stk', 100)).toBe('100 Stk')
+    expect(offeredUnit('Stk', 1)).toBe('Stk')
+  })
+
+  it('zieht den Händlerrabatt nur von Listenpreisen ab und rundet erst am Ende', () => {
+    expect(list(100000, 1, 40).purchasePriceCents).toBe(60000)
+    expect(list(3375, 1, 33.5).purchasePriceCents).toBe(2244)
+    // 1.003,40 € je 100 − 25 % = 752,55 ct; vom gerundeten Stückpreis (10,03 €) wären es 752,25 ct
+    expect(list(100340, 100, 25)).toMatchObject({ unitQuantity: 1, catalogPriceCents: 1003, purchasePriceCents: 753 })
+    expect(catalogPrices({ priceCents: 100000, priceUnit: 1, priceKind: 'net', discountPercent: 40 }).purchasePriceCents).toBe(100000)
+    expect(
+      catalogPrices({ priceCents: 1000, priceUnit: 1, priceKind: 'list', discountPercent: 10, netPriceCents: 700 }).purchasePriceCents,
+    ).toBe(700)
+  })
+
+  it('behandelt einen Preis von 0 als unbekannt', () => {
+    expect(list(0, 1, 40)).toMatchObject({ catalogPriceCents: 0, purchasePriceCents: null, exactPurchasePrice: null })
+    expect(catalogPrices({ priceCents: 1000, priceUnit: 1, priceKind: 'list', discountPercent: 10, netPriceCents: 0 })).toMatchObject({
+      netPriceCents: null,
+      purchasePriceCents: 900,
+    })
+  })
+
+  it('vergleicht ungerundet und rechnet zwischen Einheiten um', () => {
+    const a = list(450, 1000, 0).exactPurchasePrice!
+    const b = list(46, 100, 0).exactPurchasePrice!
+    expect(compareExactCents(a, b)).toBe(-1)
+    expect(compareExactCents(b, a)).toBe(1)
+    expect(compareExactCents(a, a)).toBe(0)
+    expect(convertUnitPrice(5, 1, 100)).toBe(500)
+    expect(convertUnitPrice(5000, 100, 1)).toBe(50)
+    expect(convertUnitPrice(450, 1000, 1)).toBeNull()
   })
 
   it('prüft die Gültigkeit von Aktionspreisen', () => {

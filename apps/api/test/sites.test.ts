@@ -110,5 +110,8 @@ describe('customer sites', () => {
     expect(both.document).toMatchObject({ customerId: a.id, siteId: siteA.id })
     // Unrelated edits keep the site.
     expect((await updateDocument(t.ctx, document.id, { version: 6, subject: 'x' })).document.siteId).toBe(siteA.id)
+    // Other customer with a free-text site: the text stays, the link to the site of A doesn't.
+    const freeText = await updateDocument(t.ctx, document.id, { version: 7, customerId: b.id, site: { name: 'Gartenhaus', address: '' } })
+    expect(freeText.document).toMatchObject({ customerId: b.id, siteId: null, site: { name: 'Gartenhaus' } })
   })
 })

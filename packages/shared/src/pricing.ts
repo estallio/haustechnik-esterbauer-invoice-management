@@ -32,6 +32,10 @@ export interface CatalogArticleForPosition {
   shortText2: string
   extraText?: string
   unit: Unit
+  /** Unit as offered, e.g. `Stk` or `100 Stk`. */
+  catalogUnit?: string
+  /** Catalog units per `unit` that the prices are for (100 for `100 Stk`), default 1. */
+  unitQuantity?: number
   listPriceCents: number | null
   purchasePriceCents: number | null
 }
@@ -62,7 +66,13 @@ export function applyPricing(
 ): { unitPriceCents: number; discountPercent: number } {
   const percent = pricing.percent ?? 0
   const list = () => {
-    if (prices.listPriceCents === null) throw new PricingError('Für diesen Artikel gibt es keinen Listenpreis (nur Nettopreis).')
+    if (prices.listPriceCents === null) {
+      throw new PricingError(
+        prices.purchasePriceCents === null
+          ? 'Für diesen Artikel ist kein Preis bekannt – bitte einen eigenen Preis angeben.'
+          : 'Für diesen Artikel gibt es keinen Listenpreis (nur Nettopreis).',
+      )
+    }
     return prices.listPriceCents
   }
   switch (pricing.mode) {
@@ -82,14 +92,21 @@ export function applyPricing(
   }
 }
 
-/** Position aus einem Katalogartikel: Titel = Kurztext 1, Text = Kurztext 2 und Zusatztext, Preis nach `pricing`. */
+/**
+ * Position aus einem Katalogartikel: Titel = Kurztext 1, Text = Kurztext 2 und Zusatztext, Preis nach `pricing`.
+ * An article offered per 100 or 1000 gets the unit „Einheit“, and the text says what one is („Einheit: 100 Stk“);
+ * `quantity` counts these units.
+ */
 export function catalogPosition(
   article: CatalogArticleForPosition,
   options: { pricing: Pricing; quantity?: number; date: string; origin?: PriceSource['origin'] },
 ): PricedPosition {
+  const unitQuantity = article.unitQuantity ?? 1
   return {
     title: article.shortText1 || article.articleNo,
-    text: [article.shortText2, article.extraText].filter(Boolean).join('\n'),
+    text: [article.shortText2, article.extraText, unitQuantity > 1 ? `Einheit: ${article.catalogUnit || unitQuantity}` : '']
+      .filter(Boolean)
+      .join('\n'),
     quantity: options.quantity ?? 1,
     unit: article.unit,
     ...applyPricing(article, options.pricing),
@@ -99,6 +116,7 @@ export function catalogPosition(
       articleNo: article.articleNo,
       listPriceCents: article.listPriceCents,
       purchasePriceCents: article.purchasePriceCents,
+      ...(unitQuantity > 1 ? { unitQuantity } : {}),
       ...(options.pricing.mode === 'markup' ? { markupPercent: options.pricing.percent ?? 0 } : {}),
       origin: options.origin ?? 'catalog',
       date: options.date,

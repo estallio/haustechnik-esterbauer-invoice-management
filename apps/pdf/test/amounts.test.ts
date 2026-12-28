@@ -43,9 +43,10 @@ const pdftotext = findBinary(
   ['-v'],
 );
 if (!typst || !pdftotext) {
-  console.warn(
-    `[pdf tests] ${!typst ? `'${env.TYPST_BIN}'` : 'pdftotext'} not found: amount render tests are skipped`,
-  );
+  const problem = `[pdf tests] ${!typst ? `'${env.TYPST_BIN}'` : 'pdftotext (poppler)'} not found`;
+  // In CI a skipped amount test would look like a passed one.
+  if (process.env.CI) throw new Error(problem);
+  console.warn(`${problem}: amount render tests are skipped`);
 }
 
 const company: Company = {

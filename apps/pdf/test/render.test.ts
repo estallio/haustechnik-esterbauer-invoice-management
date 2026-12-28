@@ -21,9 +21,10 @@ const hasTypst = (() => {
   }
 })();
 if (!hasTypst) {
-  console.warn(
-    `[pdf tests] '${env.TYPST_BIN}' not found in PATH: render tests are skipped (install Typst 0.15.x)`,
-  );
+  const problem = `[pdf tests] '${env.TYPST_BIN}' not found in PATH (install Typst 0.15.x)`;
+  // In CI a skipped layout test would look like a passed one.
+  if (process.env.CI) throw new Error(problem);
+  console.warn(`${problem}: render tests are skipped`);
 }
 
 const app = createApp(env);

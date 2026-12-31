@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { createSupplier, issueDocument, setDiscountGroups, startCatalogImport, updateCompanySettings } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
-import { TEST_PASSWORD, cookieHeader, createTestApp, json, signIn, TEST_ORIGIN } from './helpers.ts'
+import { cookieHeader, createTestApp, signIn, signInWithCode, TEST_ORIGIN } from './helpers.ts'
 
 const PDF_BYTES = new TextEncoder().encode('%PDF-1.7\n%mock\n')
 
@@ -21,7 +21,7 @@ beforeAll(async () => {
     }) as typeof fetch,
   })
   await signIn(t, 'agent@example.com')
-  const res = await t.app.request('/api/auth/sign-in/email', json({ email: 'agent@example.com', password: TEST_PASSWORD }))
+  const res = await signInWithCode(t, 'agent@example.com')
   cookie = cookieHeader(res)
   token = res.headers.get('set-auth-token') ?? ''
   await updateCompanySettings(t.ctx, company)

@@ -129,7 +129,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
     return defaultLimit(c, next)
   })
 
-  // Better Auth: /api/auth/sign-in/email, /get-session, /sign-out, /api-key/*, ... (no sign-up: users via CLI)
+  // Better Auth: /api/auth/email-otp/send-verification-otp, /sign-in/email-otp, /get-session, /sign-out, /api-key/*, ... (no sign-up: users via CLI)
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
   registerHealth(app)
@@ -148,7 +148,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
     type: 'apiKey',
     in: 'cookie',
     name: 'better-auth.session_token',
-    description: 'Session-Cookie von Better Auth (POST /api/auth/sign-in/email)',
+    description: 'Session-Cookie von Better Auth (POST /api/auth/sign-in/email-otp)',
   })
   app.openAPIRegistry.registerComponent('securitySchemes', 'apiKey', {
     type: 'apiKey',

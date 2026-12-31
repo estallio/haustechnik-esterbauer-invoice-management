@@ -80,7 +80,13 @@ services:
       # are only for running the API on the host (pnpm dev:api).
       BETTER_AUTH_URL: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
       WEB_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
-      # No sign-up: users are created with `docker compose exec -it api pnpm user:create` (the first one becomes admin).
+      # No sign-up: users are created with `docker compose exec api pnpm user:create` (the first one becomes admin).
+      # Mail server for the sign-in codes (6 digits); without it only `pnpm user:code` on the server issues them.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       RUN_MIGRATIONS: 'true'
       PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://pdf:3001}
       PDF_TIMEOUT_MS: ${PDF_TIMEOUT_MS:-20000}
@@ -170,14 +176,6 @@ services:
       MISTRAL_REALTIME_MODEL:
       MISTRAL_TTS_MODEL:
       MISTRAL_TTS_VOICE:
-      # Optional: conversation mode with OpenAI Realtime; hidden in the app without a key.
-      OPENAI_API_KEY:
-      # Never empty: Mastra does not start with an empty OPENAI_BASE_URL.
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      OPENAI_REALTIME_MODEL:
-      OPENAI_REALTIME_MINI_MODEL:
-      OPENAI_VOICE:
-      OPENAI_TRANSCRIBE_MODEL:
     expose:
       - '3302'
     healthcheck:

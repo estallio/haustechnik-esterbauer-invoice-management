@@ -3,6 +3,7 @@ import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
+import { createLoginMailer } from './services/loginMail.ts'
 import { RenderLimiter } from './services/limiter.ts'
 import { createSecretBox, secretKeyFrom } from './services/secrets.ts'
 import { failInterrupted, startFetchSchedule } from './services/supplierFetch.ts'
@@ -13,7 +14,11 @@ const env = loadEnv()
 const { db, close } = await openDatabase(env.DATABASE_URL, { migrate: env.RUN_MIGRATIONS })
 if (env.RUN_MIGRATIONS) console.log('Migrations applied')
 if (isPgliteUrl(env.DATABASE_URL)) console.log(`Development database (PGlite): ${env.DATABASE_URL}`)
-const auth = createAuth(db, env)
+const sendLoginCode = createLoginMailer(env)
+if (!sendLoginCode && env.NODE_ENV === 'production') {
+  console.warn('SMTP_HOST is not set: sign-in codes cannot be sent by e-mail, only `pnpm user:code --email …` issues them.')
+}
+const auth = createAuth(db, env, sendLoginCode)
 const secrets = createSecretBox(secretKeyFrom(env))
 await failInterrupted({ db, userId: null })
 const app = createApp({

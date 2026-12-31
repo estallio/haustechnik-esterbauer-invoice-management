@@ -4,7 +4,7 @@
 //   pnpm --filter @hte/api seed:dev        (stop `dev:local` first – PGlite allows one process per directory)
 //
 // Uses the `dev:local` defaults (DATABASE_URL=pglite:./data/pglite, …), overridable by the environment.
-// Login: HTE_DEV_EMAIL / HTE_DEV_PASSWORD (defaults below – public, for local development only).
+// Login: HTE_DEV_EMAIL (default below) with the fixed code DEV_LOGIN_CODE of `dev:local`.
 // Domain data is only created if the database has no customers yet; the user is created if missing.
 // Start over: stop the API, delete `apps/api/data/pglite` (and `data/files`), run seed:dev again.
 import { readFileSync } from 'node:fs'
@@ -39,9 +39,7 @@ applyDevLocalDefaults()
 const env = loadEnv()
 if (env.NODE_ENV === 'production') throw new Error('seed:dev is for development only.')
 
-/** DEVELOPMENT ONLY – documented defaults, never use them on a reachable server. */
 const DEV_EMAIL = process.env.HTE_DEV_EMAIL || 'dev@example.at'
-const DEV_PASSWORD = process.env.HTE_DEV_PASSWORD || 'dev-passwort-123'
 
 const templates = fileURLToPath(new URL('../../../pdf/templates/', import.meta.url))
 const readJson = (name: string): unknown => JSON.parse(readFileSync(`${templates}${name}`, 'utf8'))
@@ -129,7 +127,7 @@ try {
   const auth = createAuth(db, env)
   let userId: string
   try {
-    const user = await createUserAccount(auth, { email: DEV_EMAIL, name: 'Martina Hofer', password: DEV_PASSWORD, role: 'admin' })
+    const user = await createUserAccount(auth, { email: DEV_EMAIL, name: 'Martina Hofer', role: 'admin' })
     userId = user.id
     console.log(`Benutzer angelegt: ${user.email} (${user.role})`)
   } catch (error) {
@@ -323,7 +321,7 @@ try {
   console.log('')
   console.log('Anmeldung (NUR lokale Entwicklung):')
   console.log(`  E-Mail:   ${DEV_EMAIL}`)
-  console.log(`  Passwort: ${DEV_PASSWORD}`)
+  console.log(`  Code:     ${env.DEV_LOGIN_CODE ?? '(steht im Log der API)'}`)
   console.log(`  Datenbank: ${env.DATABASE_URL}${env.DATABASE_URL === DEV_LOCAL_DEFAULTS.DATABASE_URL ? ' (Standard von dev:local)' : ''}`)
 } finally {
   await close()

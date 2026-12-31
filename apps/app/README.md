@@ -15,8 +15,8 @@ pnpm dev:local                    # API auf http://localhost:3300 (PGlite-Datenb
 pnpm dev:app                      # Oberfläche auf http://localhost:5173 (Proxy /api, /mcp → API)
 ```
 
-Anmeldung mit den Testdaten (**nur lokale Entwicklung**, öffentlich bekannte Werte): `dev@example.at` /
-`dev-passwort-123` – oder eigene Werte über `HTE_DEV_EMAIL` / `HTE_DEV_PASSWORD` beim `seed:dev`.
+Anmeldung mit den Testdaten (**nur lokale Entwicklung**, öffentlich bekannte Werte): `dev@example.at`,
+Code `123456` (`DEV_LOGIN_CODE`) – andere Adresse über `HTE_DEV_EMAIL` beim `seed:dev`.
 
 - **Dev-Datenbank:** `pnpm --filter @hte/api dev:local` setzt `DATABASE_URL=pglite:./data/pglite` (eingebettetes
   PostgreSQL im Prozess, gleiche Migrationen wie PostgreSQL inkl. `pg_trgm`), Port 3300, ein festes Entwicklungs-Secret
@@ -144,9 +144,6 @@ Wörter, die nicht aus der Vorlese-Stimme stammen; das Echo der eigenen Stimme w
 als 2,5 s, sagt er „Einen Moment.“. Ende: Knopf ×, Esc, „Gespräch beenden“ / „Ende“ / „Danke, das war’s“, oder 30 s lang
 nichts gesagt. Gemessen (04.12.2026): Satzende → erster Ton ≈ 4–4,5 s (≈ 2,3 s Satzende-Erkennung, ≈ 2 s Modell + Stimme),
 bei langsamer Modellantwort mehr. Code: `conversation.ts` (Ablauf), `realtime.ts` (`MicCapture`, `?turns=1`).
-**Vergleich OpenAI:** hat der Agent-Server einen `OPENAI_API_KEY`, erscheint unten „Gespräch: Mistral / OpenAI / OpenAI mini“
-(je Browser gespeichert). Mit OpenAI läuft das Gespräch per WebRTC direkt mit OpenAI Realtime (Sprache zu Sprache); Text,
-Schritte und Aktionen landen genauso im Chat (`openaiConversation.ts`, `voiceProvider.ts`). Ende: ×, Esc oder 45 s Stille.
 **Datenschutz:** Die Aufnahme liegt nur im Arbeitsspeicher, wird nicht gespeichert und geht über den Agent-Server an Mistral
 (Voxtral, EU-Endpunkt); nur der Text bleibt. **Tauri:** macOS braucht `NSMicrophoneUsageDescription` in der `Info.plist` und das
 Entitlement `com.apple.security.device.audio-input`, Windows/WebView2 fragt von selbst (siehe `docs/AGENT-KONZEPT.md`, Abschnitt

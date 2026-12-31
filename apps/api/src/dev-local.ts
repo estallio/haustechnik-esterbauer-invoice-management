@@ -13,6 +13,8 @@ export const DEV_LOCAL_DEFAULTS: Readonly<Record<string, string>> = {
   DATABASE_URL: 'pglite:./data/pglite',
   // DEVELOPMENT ONLY – a public value; production needs `openssl rand -base64 32`.
   BETTER_AUTH_SECRET: 'dev-only-insecure-secret-for-local-development',
+  // DEVELOPMENT ONLY – every sign-in accepts this code, no mail server needed (the API refuses it in production).
+  DEV_LOGIN_CODE: '123456',
   // The browser talks to the Vite dev server (apps/app), which proxies /api to this API.
   BETTER_AUTH_URL: 'http://localhost:5173',
   WEB_ORIGIN: 'http://localhost:5173,http://127.0.0.1:5173',

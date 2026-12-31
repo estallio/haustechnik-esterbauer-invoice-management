@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
 import { createApp } from '../src/app.ts'
 import { createAuth } from '../src/auth.ts'
+import type { AuthConfig } from '../src/auth.ts'
 import type { Db } from '../src/db/client.ts'
 import { migrationsFolder } from '../src/db/migrate.ts'
 import { schema } from '../src/db/client.ts'
@@ -12,7 +13,8 @@ import type { FilesConfig, PdfServiceConfig, ServiceContext } from '../src/servi
 import { createSecretBox } from '../src/services/secrets.ts'
 import { RenderLimiter } from '../src/services/limiter.ts'
 import { MemoryFileStorage } from '../src/services/storage.ts'
-import { createUserAccount } from '../src/users.ts'
+import { createUserAccount, issueLoginCode } from '../src/users.ts'
+import type { SendLoginCode } from '../src/services/loginMail.ts'
 import type { UserRole } from '../src/db/schema/index.ts'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
@@ -28,6 +30,8 @@ export async function createTestApp(
     limiter?: RenderLimiter
     bodyLimits?: { default?: number; import?: number; catalog?: number }
     files?: Partial<FilesConfig>
+    sendLoginCode?: SendLoginCode
+    auth?: Partial<AuthConfig>
   } = {},
 ) {
   // pg_trgm as in production (migration 0008 creates the catalog trigram index).
@@ -40,7 +44,8 @@ export async function createTestApp(
     BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-123',
     BETTER_AUTH_URL: 'http://localhost:3000',
     WEB_ORIGIN: [TEST_ORIGIN],
-  })
+    ...overrides.auth,
+  }, overrides.sendLoginCode)
   const pdf: PdfServiceConfig = {
     url: 'http://pdf.test',
     fetch: overrides.pdfFetch ?? fakePdfFetch,
@@ -78,20 +83,22 @@ export const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export const TEST_PASSWORD = 'correct-horse-battery'
-
 type TestApp = { app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }; auth: Awaited<ReturnType<typeof createTestApp>>['auth'] }
+
+/** Signs an existing user in with a code (issued on the server, like `user:code`). */
+export async function signInWithCode(t: TestApp, email: string): Promise<Response> {
+  return t.app.request('/api/auth/sign-in/email-otp', json({ email, otp: await issueLoginCode(t.auth, email) }))
+}
 
 /**
  * Creates a test user like `user:create` (if it doesn't exist yet), signs in and returns the Cookie header. The first
  * user of an app becomes admin; further users get `role` (default `user`).
  */
 export async function signIn(t: TestApp, email = 'test@example.com', role: UserRole = 'user') {
-  await createUserAccount(t.auth, { email, name: 'Test', password: TEST_PASSWORD, role }).catch((error: Error) => {
+  await createUserAccount(t.auth, { email, name: 'Test', role }).catch((error: Error) => {
     if (!error.message.includes('bereits')) throw error
   })
-  const res = await t.app.request('/api/auth/sign-in/email', json({ email, password: TEST_PASSWORD }))
-  return cookieHeader(res)
+  return cookieHeader(await signInWithCode(t, email))
 }
 
 /** Request helper with session cookie and JSON body. */

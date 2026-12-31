@@ -7,6 +7,12 @@ const boolish = z
 /** Marker of the placeholder values in `.env.example`; rejected in production. */
 const PLACEHOLDER = /change-?me/i
 
+const optionalText = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v) => v || undefined)
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -42,6 +48,20 @@ const envSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(z.url()).min(1)),
+    /** Mail server for the sign-in codes; without it codes come only from the CLI (`user:code`). */
+    SMTP_HOST: optionalText,
+    /** 587 = STARTTLS (required), 465 = TLS. */
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+    SMTP_USER: optionalText,
+    SMTP_PASSWORD: optionalText,
+    /** Sender, e.g. `Haustechnik Esterbauer <app@example.com>`. */
+    SMTP_FROM: optionalText,
+    /** DEVELOPMENT ONLY: this code is always the sign-in code (set by `dev:local`); refused in production. */
+    DEV_LOGIN_CODE: z
+      .string()
+      .regex(/^\d{6}$/, 'must have 6 digits')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
     /** Apply SQL migrations on startup. */
     RUN_MIGRATIONS: boolish.default(true),
     /** Base URL of the PDF render service (apps/pdf). */
@@ -82,7 +102,9 @@ const envSchema = z
         message: 'set DATABASE_URL or DATABASE_HOST + DATABASE_USER + DATABASE_PASSWORD + DATABASE_NAME',
       })
     }
+    if (env.SMTP_HOST && !env.SMTP_FROM) ctx.addIssue({ code: 'custom', path: ['SMTP_FROM'], message: 'set the sender address together with SMTP_HOST' })
     if (env.NODE_ENV !== 'production') return
+    if (env.DEV_LOGIN_CODE) ctx.addIssue({ code: 'custom', path: ['DEV_LOGIN_CODE'], message: 'is for local development only – remove it' })
     if (env.DATABASE_URL?.startsWith('pglite:')) {
       ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'pglite: is for local development only – use PostgreSQL in production' })
     }

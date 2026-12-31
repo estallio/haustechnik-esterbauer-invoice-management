@@ -13,6 +13,7 @@ pnpm --filter @hte/api dev              # http://localhost:3000, wendet Migratio
 pnpm --filter @hte/api test             # Vitest mit PGlite, keine Datenbank nötig
 pnpm --filter @hte/api db:generate --name <name>   # neue Migration nach Schema-Änderung (drizzle-kit)
 pnpm --filter @hte/api user:create --email … --name … [--role admin|user]   # Benutzer anlegen (siehe unten)
+pnpm --filter @hte/api user:code --email …                                  # Anmeldecode anzeigen (siehe unten)
 pnpm --silent --filter @hte/api chats:export > chats.jsonl                  # Assistenten-Chats exportieren (siehe unten)
 ```
 
@@ -38,12 +39,18 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
 
 ## Benutzer und Rollen
 
-- **Keine Registrierung**: `/api/auth/sign-up/email` ist abgeschaltet (`disableSignUp`). Benutzer legt man per CLI an:
+- **Anmeldung ohne Passwort**: `POST /api/auth/email-otp/send-verification-otp` `{ email, type: "sign-in" }` schickt einen
+  6-stelligen Code, `POST /api/auth/sign-in/email-otp` `{ email, otp }` meldet an (Sitzung 30 Tage, verlängert sich bei
+  Benutzung). Der Code gilt 10 Minuten, einmal und für 3 Versuche und liegt nur als Hash in der Datenbank; je Adresse gibt
+  es höchstens 10 Codes pro Stunde. Unbekannte Adressen bekommen dieselbe Antwort, aber keine E-Mail.
+- **Versand** über `SMTP_HOST`, `SMTP_PORT` (587 mit STARTTLS-Pflicht, 465 mit TLS), `SMTP_USER`, `SMTP_PASSWORD`,
+  `SMTP_FROM`. Ohne SMTP: 503 `MAIL_NOT_CONFIGURED`; `user:code --email …` zeigt dann einen Code am Server an. Ein
+  gescheiterter Versand steht nur im Log. In der Entwicklung (`dev:local`) gilt immer der Code aus `DEV_LOGIN_CODE`.
+- **Keine Registrierung**: Benutzer legt man per CLI an:
   `pnpm --filter @hte/api user:create --email anna@example.com --name "Anna" [--role admin|user]` (im Container
-  `docker compose exec -it api pnpm user:create …`). Der erste Benutzer einer Installation wird **Administrator**. Das
-  Passwort wird verdeckt abgefragt, per `--password-stdin` oder `HTE_USER_PASSWORD` übergeben (nie als Argument).
-  `--update` setzt Passwort und/oder Rolle eines bestehenden Benutzers. Ein neues Passwort beendet alle Sitzungen des
-  Benutzers; seine API-Schlüssel bleiben gültig.
+  `docker compose exec api pnpm user:create …`). Der erste Benutzer einer Installation wird **Administrator**. `--update`
+  ändert Rolle oder Adresse (`--new-email`) oder beendet alle Sitzungen (`--sign-out`); API-Schlüssel bleiben gültig.
+  `user:delete --email … --yes` entfernt den Benutzer samt Sitzungen, Schlüsseln und Chats, nicht aber seine Belege.
 - **Rollen** `admin` / `user` (Spalte `user.role`, nie per Anfrage setzbar). Nur Administratoren dürfen Firmendaten,
   Nummernkreise und App-Einstellungen ändern, Altdaten importieren, den **Inhalt ausgestellter Belege** ändern sowie
   ausgestellte Rechnungen löschen oder umnummerieren (mit Bestätigung). Sonst 403 `forbidden`. Den **Status** setzen
@@ -122,7 +129,7 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
 
 ## REST
 
-OpenAPI: `GET /openapi.json`. Anmeldung über Better Auth (`/api/auth/sign-in/email`), danach Session-Cookie oder
+OpenAPI: `GET /openapi.json`. Anmeldung über Better Auth (`/api/auth/sign-in/email-otp`), danach Session-Cookie oder
 Bearer-Token.
 
 | Bereich       | Endpunkte                                                                                       |

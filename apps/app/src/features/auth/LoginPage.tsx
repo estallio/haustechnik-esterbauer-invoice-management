@@ -1,21 +1,32 @@
-// U-Login: e-mail + password (Better Auth). There is no sign-up – users are created by the administrator (CLI).
+// U-Login: e-mail address → 6-digit code from the e-mail (Better Auth). No passwords and no sign-up – users are created by
+// the administrator (CLI). A session lasts 30 days and is extended while the app is used.
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { isApiError } from '@/api/client'
-import { useSignIn } from '@/api/queries'
+import { useRequestLoginCode, useSignIn } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Checkbox } from '@/components/ui/checkbox'
+
+const CODE_LENGTH = 6
+/** Pause before another code can be requested. */
+const RESEND_SECONDS = 30
+
+const MESSAGES: Record<string, string> = {
+  INVALID_OTP: 'Der Code stimmt nicht.',
+  OTP_EXPIRED: 'Der Code ist abgelaufen. Bitte einen neuen anfordern.',
+  TOO_MANY_ATTEMPTS: 'Zu viele falsche Versuche. Bitte einen neuen Code anfordern.',
+  INVALID_EMAIL: 'Diese E-Mail-Adresse ist ungültig.',
+  TOO_MANY_CODES: 'Zu viele Codes angefordert. Bitte in einer Stunde noch einmal versuchen.',
+  MAIL_NOT_CONFIGURED: 'Der E-Mail-Versand ist auf dem Server nicht eingerichtet. Einen Code kann der Administrator am Server erzeugen.',
+}
 
 function loginError(error: unknown): string {
-  if (isApiError(error)) {
-    if (error.status === 401 || error.code === 'INVALID_EMAIL_OR_PASSWORD') return 'E-Mail oder Passwort ist falsch.'
-    if (error.status === 429) return 'Zu viele Versuche – bitte kurz warten.'
-    if (error.status === 0) return error.message
-    return `Anmeldung fehlgeschlagen: ${error.message}`
-  }
-  return 'Anmeldung fehlgeschlagen.'
+  if (!isApiError(error)) return 'Anmeldung fehlgeschlagen.'
+  if (MESSAGES[error.code]) return MESSAGES[error.code]!
+  if (error.status === 429) return 'Zu viele Versuche – bitte kurz warten.'
+  if (error.status === 0) return error.message
+  return `Anmeldung fehlgeschlagen: ${error.message}`
 }
 
 /** Only same-app paths are followed after the login (no open redirect). */
@@ -26,17 +37,72 @@ function safeRedirect(target: string | undefined): string {
 export function LoginPage() {
   const search = useSearch({ from: '/login' })
   const navigate = useNavigate()
+  const requestCode = useRequestLoginCode()
   const signIn = useSignIn()
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [remember, setRemember] = useState(true)
+  const [code, setCode] = useState('')
+  const [step, setStep] = useState<'email' | 'code'>('email')
+  /** A code was sent (not: „Ich habe schon einen Code“). */
+  const [sent, setSent] = useState(false)
+  const [wait, setWait] = useState(0)
+  const codeRef = useRef<HTMLInputElement>(null)
+  const address = email.trim()
+  const error = step === 'email' || requestCode.isError ? requestCode.error : signIn.error
+
+  useEffect(() => {
+    if (wait <= 0) return
+    const timer = setTimeout(() => setWait(wait - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [wait])
+
+  const toCode = (wasSent: boolean) => {
+    setCode('')
+    setSent(wasSent)
+    setStep('code')
+    requestAnimationFrame(() => codeRef.current?.focus())
+  }
+
+  const send = () => {
+    signIn.reset()
+    requestCode.mutate(address, {
+      onSuccess: () => {
+        setWait(RESEND_SECONDS)
+        toCode(true)
+      },
+    })
+  }
+
+  const enter = (otp: string) => {
+    if (signIn.isPending) return
+    requestCode.reset()
+    signIn.mutate(
+      { email: address, otp },
+      {
+        onSuccess: () => void navigate({ href: safeRedirect(search.redirect), replace: true }),
+        onError: () => {
+          setCode('')
+          requestAnimationFrame(() => codeRef.current?.focus())
+        },
+      },
+    )
+  }
+
+  const changeCode = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, CODE_LENGTH)
+    setCode(digits)
+    if (digits.length === CODE_LENGTH && digits !== code) enter(digits)
+  }
+
+  const back = () => {
+    requestCode.reset()
+    signIn.reset()
+    setStep('email')
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    signIn.mutate(
-      { email: email.trim(), password, rememberMe: remember },
-      { onSuccess: () => void navigate({ href: safeRedirect(search.redirect), replace: true }) },
-    )
+    if (step === 'email') send()
+    else if (code.length === CODE_LENGTH) enter(code)
   }
 
   return (
@@ -50,52 +116,81 @@ export function LoginPage() {
             <span className="font-heading text-[17px] font-semibold">Haustechnik Esterbauer</span>
           </div>
           <div>
-            <h1 className="h m-0 text-2xl">Anmelden</h1>
-            <div className="mt-1 text-ink-3">Angebote und Rechnungen</div>
+            <h1 className="h m-0 text-2xl">{step === 'email' ? 'Anmelden' : 'Code eingeben'}</h1>
+            <div className="mt-1 text-ink-3" role={step === 'code' ? 'status' : undefined}>
+              {step === 'email'
+                ? 'Angebote und Rechnungen'
+                : sent
+                  ? `Falls ${address} ein Zugang ist, kommt gleich eine E-Mail mit einem 6-stelligen Code. Er gilt 10 Minuten.`
+                  : `6-stelliger Code für ${address}`}
+            </div>
           </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="login-email">
-              E-Mail
-            </label>
-            <Input
-              id="login-email"
-              type="email"
-              autoComplete="username"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="h-[38px]"
-              autoFocus
-            />
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="login-password">
-              Passwort
-            </label>
-            <Input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="h-[38px]"
-              aria-invalid={signIn.isError}
-            />
-          </div>
-          <label className="flex items-center gap-2 text-[12.5px]">
-            <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
-            Angemeldet bleiben (30 Tage)
-          </label>
-          {signIn.isError && (
-            <div role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
-              {loginError(signIn.error)}
+          {step === 'email' ? (
+            <div className="fld">
+              <label className="lbl" htmlFor="login-email">
+                E-Mail
+              </label>
+              <Input
+                id="login-email"
+                type="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="h-[38px]"
+                autoFocus
+              />
+            </div>
+          ) : (
+            <div className="fld">
+              <label className="lbl" htmlFor="login-code">
+                Code
+              </label>
+              <Input
+                ref={codeRef}
+                id="login-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                value={code}
+                onChange={(e) => changeCode(e.target.value)}
+                className="h-[46px] text-center text-[22px] tracking-[.35em] tabular-nums"
+                aria-invalid={signIn.isError}
+                readOnly={signIn.isPending}
+              />
             </div>
           )}
-          <Button type="submit" variant="primary" size="lg" disabled={signIn.isPending || !email || !password}>
-            {signIn.isPending ? 'Anmelden …' : 'Anmelden'}
-          </Button>
-          <div className="say">Kein Zugang? Benutzer legt der Administrator an.</div>
+          {error && (
+            <div role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
+              {loginError(error)}
+            </div>
+          )}
+          {step === 'email' ? (
+            <>
+              <Button type="submit" variant="primary" size="lg" disabled={requestCode.isPending || !address}>
+                {requestCode.isPending ? 'Wird gesendet …' : 'Code senden'}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="self-center" disabled={!address} onClick={() => toCode(false)}>
+                Ich habe schon einen Code
+              </Button>
+              <div className="say">Kein Zugang? Benutzer legt der Administrator an.</div>
+            </>
+          ) : (
+            <>
+              <Button type="submit" variant="primary" size="lg" disabled={signIn.isPending || code.length !== CODE_LENGTH}>
+                {signIn.isPending ? 'Anmelden …' : 'Anmelden'}
+              </Button>
+              <div className="flex justify-between">
+                <Button type="button" variant="ghost" size="sm" onClick={back}>
+                  Andere E-Mail
+                </Button>
+                <Button type="button" variant="ghost" size="sm" disabled={wait > 0 || requestCode.isPending} onClick={send}>
+                  {wait > 0 ? `Neuer Code in ${wait} s` : 'Neuen Code senden'}
+                </Button>
+              </div>
+              {sent && <div className="say">Nichts angekommen? Bitte auch im Spam-Ordner nachsehen.</div>}
+            </>
+          )}
         </form>
       </section>
       <section

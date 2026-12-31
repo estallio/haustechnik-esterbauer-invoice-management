@@ -18,6 +18,8 @@
     "dev:local": "tsx watch --env-file-if-exists=.env.local src/dev-local.ts",
     "seed:dev": "node --env-file-if-exists=.env.local --import tsx src/cli/seed-dev.ts",
     "user:create": "node --env-file-if-exists=../../.env --import tsx src/cli/user-create.ts",
+    "user:code": "node --env-file-if-exists=../../.env --import tsx src/cli/user-admin.ts code",
+    "user:delete": "node --env-file-if-exists=../../.env --import tsx src/cli/user-admin.ts delete",
     "chats:export": "node --env-file-if-exists=../../.env --import tsx src/cli/chats-export.ts"
   },
   "dependencies": {
@@ -32,6 +34,7 @@
     "hono": "^5.0.6",
     "imapflow": "^2.15.2",
     "mailparser": "^3.15.15",
+    "nodemailer": "^11.4.1",
     "postgres": "^4.4.0",
     "zod": "^4.6.7"
   },

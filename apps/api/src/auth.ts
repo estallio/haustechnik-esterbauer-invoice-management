@@ -1,14 +1,17 @@
 import { apiKey } from '@better-auth/api-key'
 import { betterAuth } from 'better-auth'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { bearer } from 'better-auth/plugins'
+import { bearer, emailOTP } from 'better-auth/plugins'
 import { count } from 'drizzle-orm'
 import type { Db } from './db/client.ts'
 import { schema } from './db/client.ts'
 import type { UserRole } from './db/schema/index.ts'
 import type { Env } from './env.ts'
+import { LOGIN_CODE_MINUTES } from './services/loginMail.ts'
+import type { SendLoginCode } from './services/loginMail.ts'
 
-export type AuthConfig = Pick<Env, 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'WEB_ORIGIN' | 'NODE_ENV'>
+export type AuthConfig = Pick<Env, 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'WEB_ORIGIN' | 'NODE_ENV'> & Partial<Pick<Env, 'DEV_LOGIN_CODE'>>
 
 /** Prefix of API keys (`hte_…`); also accepted as `Authorization: Bearer hte_…`. */
 export const API_KEY_PREFIX = 'hte_'
@@ -16,27 +19,70 @@ export const API_KEY_PREFIX = 'hte_'
 /** Permissions of every API key: scope `agent` (agent restrictions, see `services/permissions.ts`). */
 export const AGENT_KEY_PERMISSIONS = { scope: ['agent'] }
 
+/** Codes one address can request per hour; with 3 tries per code guessing one of a million codes is hopeless. */
+export const MAX_CODES_PER_HOUR = 10
+const HOUR_MS = 60 * 60_000
+
+/** Counts the codes requested per address, whether or not it has an account (the answer must not tell). */
+function codeLimiter() {
+  const requests = new Map<string, number[]>()
+  return (email: string, now = Date.now()): boolean => {
+    if (requests.size > 5_000) for (const [key, times] of requests) if (times.at(-1)! <= now - HOUR_MS) requests.delete(key)
+    const recent = (requests.get(email) ?? []).filter((time) => time > now - HOUR_MS)
+    if (recent.length >= MAX_CODES_PER_HOUR) return false
+    requests.set(email, [...recent, now])
+    return true
+  }
+}
+
+const SEND_CODE_PATH = '/email-otp/send-verification-otp'
+
+/** Endpoints of Better Auth nobody needs here: there are no passwords, and addresses are changed by the CLI. */
+const DISABLED_PATHS = [
+  '/email-otp/check-verification-otp',
+  '/email-otp/verify-email',
+  '/email-otp/request-password-reset',
+  '/email-otp/reset-password',
+  '/email-otp/request-email-change',
+  '/email-otp/change-email',
+  '/forget-password/email-otp',
+  '/request-password-reset',
+  '/reset-password',
+  '/change-password',
+  '/change-email',
+]
+
 async function userCount(db: Db): Promise<number> {
   const [row] = await db.select({ value: count() }).from(schema.user)
   return row?.value ?? 0
 }
 
 /**
- * Better Auth: e-mail/password sign-in, sessions, API keys. There is no sign-up: users are created with
- * `pnpm --filter @hte/api user:create` (`users.ts`); the first user becomes admin.
+ * Better Auth: sign-in with a 6-digit code sent by e-mail, sessions, API keys. No passwords and no sign-up: users are
+ * created with `pnpm --filter @hte/api user:create` (`users.ts`); the first user becomes admin.
  */
-export function createAuth(db: Db, config: AuthConfig) {
+export function createAuth(db: Db, config: AuthConfig, sendLoginCode: SendLoginCode | null = null) {
+  const mayRequestCode = codeLimiter()
+  const devCode = config.NODE_ENV === 'production' ? undefined : config.DEV_LOGIN_CODE
   return betterAuth({
     appName: 'Haustechnik Esterbauer',
     secret: config.BETTER_AUTH_SECRET,
     baseURL: config.BETTER_AUTH_URL,
     trustedOrigins: config.WEB_ORIGIN,
     database: drizzleAdapter(db, { provider: 'pg', schema }),
-    emailAndPassword: {
-      enabled: true,
-      // No public registration (`/api/auth/sign-up/email` answers with an error).
-      disableSignUp: true,
-      minPasswordLength: 10,
+    disabledPaths: DISABLED_PATHS,
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== SEND_CODE_PATH) return
+        const { email, type } = (ctx.body ?? {}) as { email?: unknown; type?: unknown }
+        if (type !== 'sign-in' || typeof email !== 'string') throw new APIError('BAD_REQUEST', { code: 'INVALID_REQUEST', message: 'Ungültige Anfrage.' })
+        if (!sendLoginCode && config.NODE_ENV === 'production') {
+          throw new APIError('SERVICE_UNAVAILABLE', { code: 'MAIL_NOT_CONFIGURED', message: 'Der E-Mail-Versand ist auf dem Server nicht eingerichtet.' })
+        }
+        if (!devCode && !mayRequestCode(email.trim().toLowerCase())) {
+          throw new APIError('TOO_MANY_REQUESTS', { code: 'TOO_MANY_CODES', message: 'Zu viele Codes angefordert. Bitte in einer Stunde noch einmal versuchen.' })
+        }
+      }),
     },
     user: {
       additionalFields: {
@@ -70,6 +116,26 @@ export function createAuth(db: Db, config: AuthConfig) {
     // twoFactor()        from 'better-auth/plugins'
     // oauthProvider()/mcp() for MCP clients
     plugins: [
+      // `POST /api/auth/email-otp/send-verification-otp` { email, type: 'sign-in' }, then `POST /api/auth/sign-in/email-otp`
+      // { email, otp }. An unknown address gets the same answer, but no mail. After 3 wrong tries the code is void.
+      emailOTP({
+        otpLength: 6,
+        expiresIn: LOGIN_CODE_MINUTES * 60,
+        allowedAttempts: 3,
+        disableSignUp: true,
+        storeOTP: 'hashed',
+        // Per IP address; an office shares one.
+        rateLimit: { window: 60, max: 10 },
+        ...(devCode ? { generateOTP: () => devCode } : {}),
+        // Not awaited: the time to send would tell whether the address has an account.
+        sendVerificationOTP: async ({ email, otp }) => {
+          if (sendLoginCode) {
+            sendLoginCode(email, otp).catch((error: unknown) => {
+              console.error('Sign-in code could not be sent:', error instanceof Error ? error.message : 'unknown error')
+            })
+          } else if (config.NODE_ENV === 'development') console.log(`[dev] Anmeldecode für ${email}: ${otp}`)
+        },
+      }),
       // `Authorization: Bearer <session token>` is accepted like the session cookie (full user session). The token is
       // the `set-auth-token` response header of sign-in.
       bearer(),

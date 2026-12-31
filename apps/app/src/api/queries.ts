@@ -110,10 +110,18 @@ export const meQuery = queryOptions({
 
 export const useMe = () => useQuery(meQuery)
 
+/** Sends a 6-digit sign-in code by e-mail (the same answer whether or not the address has an account). */
+export function useRequestLoginCode() {
+  return useMutation({
+    mutationFn: (email: string) => api.post('/api/auth/email-otp/send-verification-otp', { email, type: 'sign-in' }),
+    meta: { silent: true },
+  })
+}
+
 export function useSignIn() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (input: { email: string; password: string; rememberMe: boolean }) => api.post('/api/auth/sign-in/email', input),
+    mutationFn: (input: { email: string; otp: string }) => api.post('/api/auth/sign-in/email-otp', input),
     onSuccess: async () => {
       // Fresh start for the new session (the router's guard loads `me` again).
       client.removeQueries()

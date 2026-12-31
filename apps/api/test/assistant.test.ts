@@ -19,7 +19,7 @@ import {
 } from '../src/services/index.ts'
 import type { DocumentCreateInput } from '../src/services/index.ts'
 import { sampleOfferInput } from './fixtures.ts'
-import { TEST_PASSWORD, api, createTestApp, json, signIn } from './helpers.ts'
+import { api, createTestApp, signIn, signInWithCode } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
 type ToolResult = { isError?: boolean; structuredContent?: Record<string, any>; content: { type: string; [k: string]: any }[] }
@@ -114,7 +114,7 @@ describe('number gaps', () => {
 
       // The MCP tool says so.
       await signIn(t2)
-      const session = await t2.app.request('/api/auth/sign-in/email', json({ email: 'test@example.com', password: TEST_PASSWORD }))
+      const session = await signInWithCode(t2, 'test@example.com')
       const client = await connect(t2, session.headers.get('set-auth-token')!)
       const result = (await client.callTool({ name: 'find_number_gaps', arguments: {} })) as { content: { text: string }[] }
       expect(result.content[0]!.text).toMatch(/fehlend: 2027-002 bis 2027-501 … \(Liste gekürzt: insgesamt 4.999.998 fehlend/)
@@ -210,7 +210,7 @@ describe('assistant MCP tools (agent)', () => {
     t = await createTestApp()
     await updateCompanySettings(t.ctx, company)
     await signIn(t, 'agent@example.com')
-    const res = await t.app.request('/api/auth/sign-in/email', json({ email: 'agent@example.com', password: TEST_PASSWORD }))
+    const res = await signInWithCode(t, 'agent@example.com')
     client = await connect(t, res.headers.get('set-auth-token') ?? '')
   })
   afterAll(async () => {

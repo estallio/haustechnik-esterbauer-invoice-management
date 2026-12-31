@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 const EMAIL = process.env.HTE_DEV_EMAIL || 'dev@example.at'
-const PASSWORD = process.env.HTE_DEV_PASSWORD || 'dev-passwort-123'
+/** Fixed code of `dev:local`. */
+const CODE = process.env.DEV_LOGIN_CODE || '123456'
 
 test('login → list → document tab → customers', async ({ page }) => {
   const problems: string[] = []
@@ -14,8 +15,8 @@ test('login → list → document tab → customers', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Anmelden' })).toBeVisible()
   await page.getByLabel('E-Mail').fill(EMAIL)
-  await page.getByLabel('Passwort').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Anmelden' }).click()
+  await page.getByRole('button', { name: 'Code senden' }).click()
+  await page.getByLabel('Code').fill(CODE)
 
   // Document list with seeded data
   await expect(page.getByRole('heading', { name: 'Angebote & Rechnungen' })).toBeVisible()
@@ -56,8 +57,8 @@ test('login → list → document tab → customers', async ({ page }) => {
 async function signIn(page: Page) {
   await page.goto('/login')
   await page.getByLabel('E-Mail').fill(EMAIL)
-  await page.getByLabel('Passwort').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Anmelden' }).click()
+  await page.getByRole('button', { name: 'Code senden' }).click()
+  await page.getByLabel('Code').fill(CODE)
   await expect(page.getByRole('heading', { name: 'Angebote & Rechnungen' })).toBeVisible()
 }
 

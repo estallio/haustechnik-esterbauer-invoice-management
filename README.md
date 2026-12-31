@@ -57,6 +57,8 @@ zeigt. Die Ports **80 und 443** müssen aus dem Internet erreichbar sein; das HT
    - `PUBLIC_ORIGIN=https://app.example.com` – die eigene Adresse, ohne Pfad und ohne `/` am Ende. Nur unter dieser Adresse
      funktioniert die Anmeldung.
    - Für den KI-Assistenten (optional): `MISTRAL_API_KEY=…` **und** `COMPOSE_PROFILES=assistant`.
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` – das Postfach, aus dem die **Anmeldecodes**
+     verschickt werden (die Angaben stehen beim E-Mail-Anbieter unter „Postausgang“).
    - `BACKUP_DIR=…` – Ordner für die Sicherungen, möglichst auf einer anderen Platte (Standard: `../haustechnik-backups`).
 
 4. **Starten** (beim ersten Mal werden die Images gebaut):
@@ -65,20 +67,29 @@ zeigt. Die Ports **80 und 443** müssen aus dem Internet erreichbar sein; das HT
    docker compose up -d --build --wait
    ```
 
-5. **Ersten Benutzer anlegen** – er wird Administrator, das Passwort (mindestens 10 Zeichen) wird abgefragt:
+5. **Ersten Benutzer anlegen** – er wird Administrator:
 
    ```bash
-   docker compose exec -it api pnpm user:create --email name@example.com --name "Vorname Nachname"
+   docker compose exec api pnpm user:create --email name@example.com --name "Vorname Nachname"
    ```
 
-   Weitere Benutzer genauso, für Administratoren mit `--role admin`. Passwort zurücksetzen:
-   `docker compose exec -it api pnpm user:create --email name@example.com --update`. Eine Registrierung gibt es nicht.
+   Weitere Benutzer genauso, für Administratoren mit `--role admin`. Eine Registrierung gibt es nicht.
 
-6. **Anmelden** und unter Einstellungen die Firmendaten eintragen – ohne sie entstehen keine PDFs.
+6. **Anmelden** (E-Mail eingeben, der 6-stellige Code kommt per E-Mail) und unter Einstellungen die Firmendaten eintragen – ohne sie entstehen keine PDFs.
 
 7. **`.env` sicher aufbewahren**, z. B. im Passwortmanager. Sie ist in keiner Sicherung enthalten (siehe unten).
 
 Funktioniert etwas nicht: `docker compose ps` zeigt den Zustand, `docker compose logs web api` die Meldungen.
+
+**Benutzer verwalten:**
+
+```bash
+docker compose exec api pnpm user:code --email name@example.com                 # Code anzeigen, falls keine E-Mail ankommt
+docker compose exec api pnpm user:create --update --email name@example.com --sign-out             # Gerät verloren: überall abmelden
+docker compose exec api pnpm user:create --update --email name@example.com --new-email neu@example.com
+docker compose exec api pnpm user:delete --email name@example.com --yes         # Zugang entfernen, Belege bleiben
+```
+
 `POSTGRES_PASSWORD` gilt ab dem ersten Start; eine spätere Änderung nur in der `.env` sperrt die API aus.
 
 **Lokal ausprobieren** (ohne Domain und HTTPS): `PUBLIC_ORIGIN=http://localhost:8080`, `HTTP_PORT=8080`, `HTTPS_PORT=8443`,

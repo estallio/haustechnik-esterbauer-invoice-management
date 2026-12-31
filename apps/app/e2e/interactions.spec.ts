@@ -2,13 +2,14 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 const EMAIL = process.env.HTE_DEV_EMAIL || 'dev@example.at'
-const PASSWORD = process.env.HTE_DEV_PASSWORD || 'dev-passwort-123'
+/** Fixed code of `dev:local`. */
+const CODE = process.env.DEV_LOGIN_CODE || '123456'
 
 async function signIn(page: Page) {
   await page.goto('/login')
   await page.getByLabel('E-Mail').fill(EMAIL)
-  await page.getByLabel('Passwort').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Anmelden' }).click()
+  await page.getByRole('button', { name: 'Code senden' }).click()
+  await page.getByLabel('Code').fill(CODE)
   await expect(page.getByRole('heading', { name: 'Angebote & Rechnungen' })).toBeVisible()
 }
 
@@ -141,4 +142,28 @@ test('dragging a position: a steady drop line, nothing moves until the drop', as
   const titles = table.getByLabel('Bezeichnung', { exact: true })
   await expect(titles).toHaveCount(4)
   expect(await titles.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['DnD 2', 'DnD 3', 'DnD 1', 'DnD 4'])
+})
+
+test('assistant: its controls fit into the pane, and the app cannot be scrolled out of place', async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('banner').getByRole('button', { name: /Assistent/ }).click()
+  const pane = page.getByRole('complementary', { name: 'Kontextbereich' })
+  const readAloud = pane.getByText('Vorlesen', { exact: true })
+  await expect(readAloud).toBeVisible()
+  const [paneBox, labelBox] = [(await pane.boundingBox())!, (await readAloud.boundingBox())!]
+  expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width)
+
+  // Whatever is too wide one day: focusing it must not move the whole app (it stayed shifted in the desktop app).
+  const moved = await page.evaluate(() => {
+    const host = document.querySelector('.as-ptt')!
+    const wide = document.createElement('button')
+    wide.style.cssText = 'flex: none; width: 60px; height: 20px; margin-left: 400px'
+    host.append(wide)
+    wide.focus()
+    wide.scrollIntoView()
+    const result = [document.documentElement, ...document.querySelectorAll('*')].filter((el) => el.contains(host) && el.scrollLeft !== 0).length
+    wide.remove()
+    return result
+  })
+  expect(moved).toBe(0)
 })

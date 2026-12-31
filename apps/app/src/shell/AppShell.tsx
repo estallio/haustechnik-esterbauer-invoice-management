@@ -84,7 +84,9 @@ export function AppShell() {
   }, [setPaletteOpen])
 
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-white">
+    // `clip`, not `hidden`: a hidden overflow can still be scrolled by the browser (focus, opening a select), and then the
+    // whole app sits shifted to the left with no way back.
+    <div className="flex h-full min-w-0 flex-col overflow-clip bg-white">
       <UrlSync />
       <TopBar />
       <div className="flex min-h-0 flex-1">

@@ -1,5 +1,5 @@
 // A thin layer around the chat model (AI SDK middleware), for cost:
-// - Tool schemas go to the model compact (see tool-schema.ts) – the same as in conversation mode with OpenAI.
+// - Tool schemas go to the model compact (see tool-schema.ts).
 // - Token usage per model call (with prompt-cache hits) goes to the log – numbers only, no content.
 import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamPart, LanguageModelV4Usage } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'

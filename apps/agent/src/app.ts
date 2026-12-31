@@ -19,17 +19,6 @@ import { createServerTools } from './server-tools.ts'
 import type { RequestTools } from './server-tools.ts'
 import { createUiTools } from './ui-tools.ts'
 import { MAX_SPEECH_CHARS, SpeechError, speakWithMistral } from './speech.ts'
-import {
-  RealtimeSetupError,
-  callServerTool,
-  clientRealtimeTools,
-  createClientSecret,
-  customerNames,
-  isRealtimeServerTool,
-  realtimeInstructions,
-  serverRealtimeTools,
-  transcriptionPrompt,
-} from './openai-realtime.ts'
 import { MAX_AUDIO_BYTES, MOCK_TRANSCRIPT, TranscribeError, transcribeWithMistral, validateAudio } from './transcribe.ts'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 
@@ -46,9 +35,6 @@ const ChatBodySchema = z.object({
   history: z.string().max(24_000).optional(),
 })
 
-const RealtimeSessionBodySchema = z.object({ activeView: ActiveViewSchema.optional(), variant: z.enum(['full', 'mini']).optional() })
-const RealtimeToolBodySchema = z.object({ name: z.string().max(64), arguments: z.record(z.string(), z.unknown()).optional() })
-
 const SpeechBodySchema = z.object({ text: z.string().trim().min(1).max(MAX_SPEECH_CHARS) })
 
 export interface AppDeps {
@@ -57,8 +43,6 @@ export interface AppDeps {
   fetchImpl?: typeof fetch
   /** Fetch used for the Mistral transcription call (tests). */
   mistralFetch?: typeof fetch
-  /** Tests: OpenAI (client secrets). */
-  openaiFetch?: typeof fetch
 }
 
 /**
@@ -145,7 +129,6 @@ export async function createApp(deps: AppDeps = {}) {
     if (error instanceof AuthError) return c.json({ error: error.status === 401 ? 'unauthorized' : 'upstream', message: error.message }, error.status as 401 | 502)
     if (error instanceof TranscribeError) return c.json({ error: error.code, message: error.message }, error.status)
     if (error instanceof SpeechError) return c.json({ error: 'upstream', message: error.message }, error.status)
-    if (error instanceof RealtimeSetupError) return c.json({ error: 'upstream', message: error.message }, error.status)
     console.error('[agent]', error instanceof Error ? error.message : 'error')
     return c.json({ error: 'internal_error', message: 'Interner Fehler im Assistenten.' }, 500)
   })
@@ -155,8 +138,6 @@ export async function createApp(deps: AppDeps = {}) {
     return c.json({
       model: usesMockModel(config) && !deps.model ? 'mock' : config.model,
       mock: usesMockModel(config) && !deps.model,
-      // Conversation providers the server can offer (OpenAI only with a key).
-      voice: { openai: !!config.openaiApiKey },
     })
   })
 
@@ -182,43 +163,6 @@ export async function createApp(deps: AppDeps = {}) {
     if (!config.mistralApiKey) return c.body(null, 204)
     const audio = await speakWithMistral(body.data.text, config, deps.mistralFetch)
     return c.body(audio as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' })
-  })
-
-  // Conversation mode with OpenAI Realtime: a short-lived client secret for the browser's WebRTC session.
-  app.post('/agent/realtime/openai/session', bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {
-    const { user, forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
-    if (!config.openaiApiKey) return c.json({ error: 'not_configured', message: 'OpenAI ist nicht eingerichtet (OPENAI_API_KEY fehlt).' }, 404)
-    const body = RealtimeSessionBodySchema.safeParse(await c.req.json().catch(() => ({})))
-    if (!body.success) return c.json({ error: 'invalid_request', message: 'Ungültige Anfrage.' }, 422)
-    let serverTools
-    let names: string[]
-    try {
-      ;[serverTools, names] = await Promise.all([serverRealtimeTools(config, forward), customerNames(config, forward)])
-    } catch {
-      return c.json({ error: 'upstream', message: 'Die Werkzeuge des Assistenten sind gerade nicht erreichbar.' }, 502)
-    }
-    const model = body.data.variant === 'mini' ? config.openaiRealtimeMiniModel : config.openaiRealtimeModel
-    const prompt = transcriptionPrompt(names)
-    const secret = await createClientSecret(
-      config,
-      { model, instructions: realtimeInstructions(body.data.activeView, user.name), tools: [...serverTools, ...clientRealtimeTools()], transcriptionPrompt: prompt },
-      deps.openaiFetch,
-    )
-    // The browser adds the assistant's last words to the hint after each answer (short replies like „das neueste“).
-    const transcription = { model: config.openaiTranscribeModel, prompt }
-    return c.json({ clientSecret: secret.value, expiresAt: secret.expiresAt, model, callsUrl: `${config.openaiBaseUrl}/realtime/calls`, transcription })
-  })
-
-  // A read-only server tool the OpenAI model called (allowlist, as the user).
-  app.post('/agent/realtime/tool', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {
-    const { forward } = await authenticate(config.apiUrl, c.req.raw.headers, deps.fetchImpl)
-    const body = RealtimeToolBodySchema.safeParse(await c.req.json().catch(() => null))
-    if (!body.success || !isRealtimeServerTool(body.data.name)) return c.json({ error: 'invalid_request', message: 'Unbekanntes Werkzeug.' }, 422)
-    try {
-      return c.json({ output: await callServerTool(config, forward, body.data.name, body.data.arguments) })
-    } catch {
-      return c.json({ error: 'upstream', message: 'Das Werkzeug ist gerade nicht erreichbar.' }, 502)
-    }
   })
 
   app.post('/agent/chat', bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: 'payload_too_large', message: 'Anfrage zu groß.' }, 413) }), async (c) => {

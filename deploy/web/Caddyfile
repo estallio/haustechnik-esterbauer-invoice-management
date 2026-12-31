@@ -82,9 +82,8 @@ http://:2020 {
 		encode zstd gzip
 		header {
 			Cache-Control no-store
-			# blob: scripts = the microphone's AudioWorklet; blob: frames = PDF preview; inline styles = UI libraries;
-			# api.openai.com = conversation mode (the audio itself goes over WebRTC, which CSP does not restrict).
-			Content-Security-Policy "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' {$SITE_WS} https://api.openai.com https://*.api.openai.com; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+			# blob: scripts = the microphone's AudioWorklet; blob: frames = PDF preview; inline styles = UI libraries.
+			Content-Security-Policy "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' {$SITE_WS}; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 		}
 		try_files {path} /index.html
 		file_server

@@ -1,7 +1,7 @@
 // One chat session (AI SDK `Chat`) per user, kept outside React so switching the context tab doesn't lose the
 // conversation. The server keeps the model context of the current thread (memory); the browser sends only what the
-// server does not have yet (the new message, results of client tools) plus the current view – and, for a reopened chat
-// or after a conversation with OpenAI, the earlier part as text (`history.ts`).
+// server does not have yet (the new message, results of client tools) plus the current view – and, for a reopened chat,
+// the earlier part as text (`history.ts`).
 // Client tools: view tools run right away; questions (`ask_user`) and actions wait in the pending store for the user –
 // their answer/outcome is the tool result, then the run continues by itself (at most MAX_CONTINUATIONS times in a row).
 import { Chat } from '@ai-sdk/react'
@@ -29,10 +29,6 @@ export interface ChatSession {
   notice: StoreApi<{ notice: ChatNotice | null }>
   /** „Erneut versuchen“ / „Weitermachen“: goes on after the actions that already ran, never repeats them. */
   retry(): Promise<void>
-  /** Messages were added by a conversation with OpenAI: the server thread does not know them. */
-  addedByVoice(): void
-  /** The latest messages came from such a conversation: results of client tools start no run here. */
-  isAfterVoice(): boolean
 }
 
 type Part = UIMessage['parts'][number]
@@ -63,11 +59,10 @@ function settled(message: UIMessage): UIMessage {
 export function createAssistantChat(options: { chatId?: string; messages?: UIMessage[]; history?: string } = {}): ChatSession {
   const chatId = options.chatId ?? crypto.randomUUID()
   // A reopened chat continues in a fresh server thread (the old one may be gone, and must not be replayed twice).
-  let threadId = options.history ? crypto.randomUUID() : chatId
-  let history = options.history
+  const threadId = options.history ? crypto.randomUUID() : chatId
+  const history = options.history
   const notice = createStore<{ notice: ChatNotice | null }>()(() => ({ notice: null }))
   let continuations = 0
-  let afterVoice = false
   /** What the server has: ids of user messages and of client tool calls whose result reached it. */
   const delivered = new Set<string>()
   /** What the running request carries; counts as delivered once it succeeded. */
@@ -107,14 +102,6 @@ export function createAssistantChat(options: { chatId?: string; messages?: UIMes
       prepareSendMessagesRequest: ({ messages }) => {
         notice.setState({ notice: null })
         if (messages.at(-1)?.role === 'user') continuations = 0
-        if (afterVoice) {
-          // Spoken with OpenAI in between: go on in a new thread that gets everything so far as text.
-          const earlier = messages.slice(0, -1)
-          threadId = crypto.randomUUID()
-          history = historyText(earlier)
-          markDelivered(earlier)
-          afterVoice = false
-        }
         const out = outgoing(messages)
         sending = { ids: out.flatMap(idsOf), notes: pending.notes().length }
         return { body: { threadId, messages: out, activeView: buildActiveView(), ...(history ? { history } : {}) } }
@@ -136,7 +123,7 @@ export function createAssistantChat(options: { chatId?: string; messages?: UIMes
     // when it stopped after one of its own tools (step limit) or answered nothing, asking again would go on forever.
     sendAutomaticallyWhen: ({ messages }) => {
       const last = messages.at(-1)
-      if (afterVoice || !last || !lastAssistantMessageIsCompleteWithToolCalls({ messages })) return false
+      if (!last || !lastAssistantMessageIsCompleteWithToolCalls({ messages })) return false
       if (!clientResults(lastStepOf(last)).some((p) => !delivered.has(callId(p)))) return false
       if (continuations >= MAX_CONTINUATIONS) {
         notice.setState({ notice: 'limit' })
@@ -181,13 +168,6 @@ export function createAssistantChat(options: { chatId?: string; messages?: UIMes
         chat.messages = [...chat.messages.slice(0, -1), { ...last, parts: last.parts.slice(0, last.parts.length - step.length) }]
       return chat.sendMessage()
     },
-    addedByVoice() {
-      if (afterVoice) return
-      afterVoice = true
-      chat.clearError()
-      notice.setState({ notice: null })
-    },
-    isAfterVoice: () => afterVoice,
   }
 }
 

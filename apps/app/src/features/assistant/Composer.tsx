@@ -8,14 +8,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isConversationSupported } from './conversation'
 import type { Conversation, ConversationPhase } from './conversation'
-import { VOICE_PROVIDERS, setVoiceProvider, useVoiceProvider } from './voiceProvider'
-import type { VoiceProvider } from './voiceProvider'
 import { RecordingWaveform } from './RecordingWaveform'
 import { setSpeakAnswers, speaker, useSpeakAnswers } from './speech'
 import { transcribeAudio } from './transcribe'
 import { transcriptionErrorText, useTranscription } from './use-transcription'
 import type { Transcribe } from './use-transcription'
-import { Choice } from '@/components/ui/choice'
 import { Checkbox } from '@/components/ui/checkbox'
 
 const AUTO_SEND_KEY = 'hte.assistant.autoSend'
@@ -69,7 +66,6 @@ export function Composer({
   live.current = { text, autoSend, busy, onSend }
 
   const speakAnswers = useSpeakAnswers()
-  const { provider, openaiAvailable } = useVoiceProvider()
   const transcription = useTranscription(
     transcribe,
     (spoken) => {
@@ -345,19 +341,6 @@ export function Composer({
           <Checkbox checked={speakAnswers} onCheckedChange={(v) => setSpeakAnswers(v === true)} />
           Vorlesen
         </label>
-        {openaiAvailable && (
-          <label className="as-auto as-auto-next" title="Wer das Gespräch führt (Vergleich)">
-            Gespräch:
-            <Choice
-              className="as-provider"
-              aria-label="Gespräch führt"
-              value={provider}
-              disabled={talking}
-              onChange={(v) => setVoiceProvider(v as VoiceProvider)}
-              options={VOICE_PROVIDERS.map((p) => ({ value: p.id as string, label: p.label }))}
-            />
-          </label>
-        )}
       </div>
     </>
   )

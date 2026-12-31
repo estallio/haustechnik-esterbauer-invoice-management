@@ -16,14 +16,12 @@ import { chatErrorText, openStoredChat, resetChat, sessionFor } from './chat'
 import type { ChatNotice, ChatSession } from './chat'
 import { ChatHistory } from './ChatHistory'
 import { useConversation } from './conversation'
-import { useOpenAIConversation } from './openaiConversation'
 import { Composer } from './Composer'
 import { chatStore, chatTitle } from './history'
 import { LiveStatus, MessageView, activityLabel, useRunClock } from './Messages'
 import { isAwaiting, pending, usePending } from './pending'
 import { speaker, useSpeakAnswers, useSpeaking, useSpokenAnswers } from './speech'
 import { suggestionsFor } from './suggestions'
-import { useVoiceProvider } from './voiceProvider'
 
 /** Users whose latest chat was already looked for in this page load (reopen only once, not after „Neuer Chat“). */
 const restoreTried = new Set<string>()
@@ -71,14 +69,9 @@ export function AssistantPanel() {
   const speakAnswers = useSpeakAnswers()
   const speaking = useSpeaking()
   // „Gespräch“: hands-free; sends what was said, reads the answer, listens again.
-  // Mistral chain by default; OpenAI Realtime (speaks itself) for comparison when the server has a key.
-  const { provider } = useVoiceProvider()
-  const mistralConversation = useConversation({ onSend: (text) => send(text), working, speaking })
-  const openaiConversation = useOpenAIConversation({ chat: session.chat, variant: provider === 'openai-mini' ? 'mini' : 'full', onMessages: session.addedByVoice })
-  const openaiTalking = openaiConversation.phase !== 'off'
-  const conversation = openaiTalking || (provider !== 'mistral' && mistralConversation.phase === 'off') ? openaiConversation : mistralConversation
+  const conversation = useConversation({ onSend: (text) => send(text), working, speaking })
   const talking = conversation.phase !== 'off'
-  useSpokenAnswers(session.chatId, messages, (speakAnswers || talking) && !openaiTalking)
+  useSpokenAnswers(session.chatId, messages, speakAnswers || talking)
 
   const switchTo = (next: () => void) => {
     speaker.stop()
@@ -151,8 +144,7 @@ export function AssistantPanel() {
     speaker.stop()
     speaker.unlock()
     // An open question or card takes the text as its answer / change request; the run then continues by itself.
-    // (After a conversation with OpenAI nothing continues here: the text is a normal message as well.)
-    if (pending.routeText(text) && (openaiTalking || !session.isAfterVoice())) return
+    if (pending.routeText(text)) return
     void sendMessage({ text })
   }
 

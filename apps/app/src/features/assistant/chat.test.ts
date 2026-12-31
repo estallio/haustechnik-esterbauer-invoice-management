@@ -233,35 +233,6 @@ describe('automatic continuation', () => {
   })
 })
 
-describe('after a conversation with OpenAI', () => {
-  it('the next message goes to a new thread with everything said so far as text', async () => {
-    server(answer('Hallo.'), answer('Um das Bad.'), answer('Ja.'))
-    const session = createAssistantChat()
-    await session.chat.sendMessage({ text: 'Servus' })
-    session.addedByVoice()
-    session.chat.messages = [
-      ...session.chat.messages,
-      { id: 'item_1', role: 'user', parts: [{ type: 'text', text: 'Öffne das Angebot von Huber' }] },
-      {
-        id: 'resp_1',
-        role: 'assistant',
-        parts: [
-          { type: 'tool-navigate', toolCallId: 'v1', state: 'output-available', input: {}, output: { ok: true } },
-          { type: 'text', text: 'Ist offen.' },
-        ],
-      },
-    ]
-    await session.chat.sendMessage({ text: 'Worum geht es darin?' })
-    expect(bodies[1]!.threadId).not.toBe(bodies[0]!.threadId)
-    expect(bodies[1]!.messages.map((m) => m.role)).toEqual(['user'])
-    expect(bodies[1]!.history).toBe('Benutzer: Servus\nAssistent: Hallo.\nBenutzer: Öffne das Angebot von Huber\nAssistent: Ist offen.')
-    // It stays in that thread.
-    await session.chat.sendMessage({ text: 'Sicher?' })
-    expect(bodies[2]!.threadId).toBe(bodies[1]!.threadId)
-    expect(bodies[2]!.messages.map((m) => m.role)).toEqual(['user'])
-  })
-})
-
 describe('chatErrorText', () => {
   const refused = (body: string) =>
     new APICallError({ message: body, url: '/agent/chat', requestBodyValues: undefined, statusCode: 413, responseBody: body })

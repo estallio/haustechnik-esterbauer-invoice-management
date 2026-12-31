@@ -81,7 +81,7 @@ describe('auth', () => {
       const { code } = sent[0]!
       const signedIn = await enter(t2.app, 'anna@example.com', code)
       expect(signedIn.status).toBe(200)
-      expect(signedIn.headers.getSetCookie().join()).toMatch(/session_token=.*Max-Age=2592000.*HttpOnly/i) // 30 days
+      expect(signedIn.headers.getSetCookie().join()).toMatch(/session_token=.*Max-Age=31536000.*HttpOnly/i) // a year
       const me = await t2.app.request('/api/me', { headers: { cookie: cookieHeader(signedIn) } })
       // first user of the installation → admin
       expect(await me.json()).toMatchObject({ email: 'anna@example.com', name: 'Anna', role: 'admin', authMethod: 'session' })
@@ -106,6 +106,30 @@ describe('auth', () => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 11 * 60_000 })
       try {
         expect((await enter(t2.app, 'anna@example.com', sent[0]!.code)).status).toBe(400)
+      } finally {
+        vi.useRealTimers()
+      }
+    }))
+
+  it('using the app extends session and cookie, also when the app is never reloaded', () =>
+    withMail(async (t2, sent) => {
+      await requestCode(t2.app, 'anna@example.com')
+      const cookie = cookieHeader(await enter(t2.app, 'anna@example.com', sent[0]!.code))
+      const get = (path: string) => t2.app.request(path, { headers: { cookie } })
+      const start = Date.now()
+      const day = 24 * 60 * 60_000
+      expect((await get('/api/me')).headers.getSetCookie()).toEqual([]) // not with every request
+      vi.useFakeTimers({ toFake: ['Date'], now: start })
+      try {
+        // Used every 300 days: far beyond the first year, each time with a fresh cookie.
+        for (let i = 1; i <= 3; i++) {
+          vi.setSystemTime(start + i * 300 * day)
+          const res = await get('/api/customers')
+          expect(res.status).toBe(200)
+          expect(res.headers.getSetCookie().join()).toMatch(/session_token=.*Max-Age=31536000.*HttpOnly/i)
+        }
+        vi.setSystemTime(start + (900 + 366) * day)
+        expect((await get('/api/me')).status).toBe(401)
       } finally {
         vi.useRealTimers()
       }

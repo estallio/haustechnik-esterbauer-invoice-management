@@ -113,6 +113,13 @@
       "when": 1798455222348,
       "tag": "0015_supplier_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798732839928,
+      "tag": "0016_delete_passwords",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,9 @@ function codeLimiter() {
   }
 }
 
+/** Days a session lasts without use. */
+export const SESSION_DAYS = 365
+
 const SEND_CODE_PATH = '/email-otp/send-verification-otp'
 
 /** Endpoints of Better Auth nobody needs here: there are no passwords, and addresses are changed by the CLI. */
@@ -104,7 +107,9 @@ export function createAuth(db: Db, config: AuthConfig, sendLoginCode: SendLoginC
       },
     },
     session: {
-      expiresIn: 60 * 60 * 24 * 30, // 30 days
+      // A year without use; every day of use starts it again, so nobody has to sign in regularly. (Browsers keep cookies
+      // for at most 400 days.) A lost device: `user:create --update --email … --sign-out`.
+      expiresIn: SESSION_DAYS * 24 * 60 * 60,
       updateAge: 60 * 60 * 24, // refresh daily
     },
     advanced: {

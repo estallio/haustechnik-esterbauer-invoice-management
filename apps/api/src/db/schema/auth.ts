@@ -42,6 +42,10 @@ export const session = pgTable(
   (t) => [index('session_user_id_idx').on(t.userId)],
 )
 
+/**
+ * Part of Better Auth's core model (external sign-in providers, passwords): it checks that all columns exist, but the
+ * table stays empty – people sign in with e-mail codes.
+ */
 export const account = pgTable(
   'account',
   {

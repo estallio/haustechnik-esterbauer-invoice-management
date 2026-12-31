@@ -44,11 +44,13 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
     c.set('authMethod', 'api_key')
     return next()
   }
-  const data = await auth.api.getSession({ headers: c.req.raw.headers })
+  const { headers, response: data } = await auth.api.getSession({ headers: c.req.raw.headers, returnHeaders: true })
   if (!data) throw unauthorized()
   const role = roleOf((data.user as { role?: unknown }).role)
   c.set('user', { id: data.user.id, email: data.user.email, name: data.user.name, role })
   c.set('actor', { kind: 'user', role })
   c.set('authMethod', 'session')
   await next()
+  // The session was just extended: the browser's cookie must follow, or it expires although the app is in daily use.
+  for (const cookie of headers.getSetCookie()) c.header('set-cookie', cookie, { append: true })
 })

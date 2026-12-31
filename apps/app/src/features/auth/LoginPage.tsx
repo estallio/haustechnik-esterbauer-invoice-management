@@ -1,5 +1,5 @@
 // U-Login: e-mail address → 6-digit code from the e-mail (Better Auth). No passwords and no sign-up – users are created by
-// the administrator (CLI). A session lasts 30 days and is extended while the app is used.
+// the administrator (CLI). A session lasts a year from the last use.
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'

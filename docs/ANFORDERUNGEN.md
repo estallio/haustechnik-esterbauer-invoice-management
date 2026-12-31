@@ -114,7 +114,8 @@ Design-Entwürfe (privat, claude.ai):
 
 ## 7. Plattform & Betrieb
 
-- Login mit **Better Auth** ohne Passwort: 6-stelliger Code per E-Mail, Sitzung 30 Tage (Entscheidung 31.12.2026).
+- Login mit **Better Auth** ohne Passwort: 6-stelliger Code per E-Mail, Sitzung ein Jahr ab der letzten Benutzung (Entscheidung
+  31.12.2026).
   **Keine Registrierung**: Benutzer werden per Befehl angelegt
   (`pnpm --filter @hte/api user:create`); Rollen Admin/Benutzer.
 - Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Agent-Server, Backup.

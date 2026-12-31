@@ -40,8 +40,8 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
 ## Benutzer und Rollen
 
 - **Anmeldung ohne Passwort**: `POST /api/auth/email-otp/send-verification-otp` `{ email, type: "sign-in" }` schickt einen
-  6-stelligen Code, `POST /api/auth/sign-in/email-otp` `{ email, otp }` meldet an (Sitzung 30 Tage, verlängert sich bei
-  Benutzung). Der Code gilt 10 Minuten, einmal und für 3 Versuche und liegt nur als Hash in der Datenbank; je Adresse gibt
+  6-stelligen Code, `POST /api/auth/sign-in/email-otp` `{ email, otp }` meldet an (Sitzung ein Jahr, beginnt mit jedem
+  Tag der Benutzung neu). Der Code gilt 10 Minuten, einmal und für 3 Versuche und liegt nur als Hash in der Datenbank; je Adresse gibt
   es höchstens 10 Codes pro Stunde. Unbekannte Adressen bekommen dieselbe Antwort, aber keine E-Mail.
 - **Versand** über `SMTP_HOST`, `SMTP_PORT` (587 mit STARTTLS-Pflicht, 465 mit TLS), `SMTP_USER`, `SMTP_PASSWORD`,
   `SMTP_FROM`. Ohne SMTP: 503 `MAIL_NOT_CONFIGURED`; `user:code --email …` zeigt dann einen Code am Server an. Ein

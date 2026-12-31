@@ -1,8 +1,7 @@
 name: ci
 
+# Nur manuell starten (Actions → ci → Run workflow), solange die Neuentwicklung läuft.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:

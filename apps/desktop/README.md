@@ -40,8 +40,7 @@ Die App fragt nach der Adresse des Servers (dieselbe wie im Browser, z. B. `http
 
 ## Bauen
 
-- **Windows-Installer:** GitHub Actions, `.github/workflows/desktop.yml` – bei Änderungen in `apps/desktop` oder von Hand
-  („Run workflow“).
+- **Windows-Installer:** GitHub Actions, `.github/workflows/desktop.yml`, von Hand starten („Run workflow“).
 - **Lokal:** braucht Rust über rustup (Version laut `src-tauri/rust-toolchain.toml`) und unter Windows die
   [Tauri-Voraussetzungen](https://v2.tauri.app/start/prerequisites/).
 

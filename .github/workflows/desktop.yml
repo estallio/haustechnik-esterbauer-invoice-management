@@ -1,12 +1,8 @@
 name: desktop
 
 # Windows-Installer der Desktop-App (apps/desktop), Ergebnis: Artefakt „windows-installer“ des Laufs.
+# Nur manuell starten (Actions → desktop → Run workflow).
 on:
-  push:
-    branches: [modernize-2026, master]
-    paths:
-      - 'apps/desktop/**'
-      - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
 permissions:

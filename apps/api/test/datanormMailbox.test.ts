@@ -8,17 +8,10 @@ import { catalogImports } from '../src/db/schema/index.ts'
 import { createSupplier, getArticle, getSupplier, listDiscountGroups, updateSupplier } from '../src/services/catalog.ts'
 import type { ServiceContext } from '../src/services/context.ts'
 import { decide, parseMail } from '../src/services/datanormMail.ts'
-import {
-  checkMailbox,
-  connectImap,
-  getMailboxSettings,
-  imapConnector,
-  listMailboxMessages,
-  mailboxDue,
-  setMailboxSettings,
-  testMailbox,
-} from '../src/services/datanormMailbox.ts'
-import type { MailboxClient, MailboxConnector } from '../src/services/datanormMailbox.ts'
+import { checkMailbox, getMailboxSettings, listMailboxMessages, mailboxDue, setMailboxSettings } from '../src/services/datanormMailbox.ts'
+import { connectImap, imapConnector } from '../src/services/imap.ts'
+import type { MailboxClient, MailboxConnector } from '../src/services/imap.ts'
+import { deleteMailAccount, setMailAccount } from '../src/services/mail.ts'
 import { api, createTestApp, signIn } from './helpers.ts'
 
 type T = Awaited<ReturnType<typeof createTestApp>>
@@ -309,46 +302,13 @@ describe('Datanorm-Postfach', () => {
   })
   afterAll(() => t.close())
 
-  it('speichert die Einstellungen ohne Passwort in der Antwort, nur für Administratoren', async () => {
-    expect(await getMailboxSettings(ctx)).toBeNull()
-    await expect(setMailboxSettings(ctx, { host: 'imap.example.at', username: 'datanorm' })).rejects.toMatchObject({
-      code: 'validation_error',
-    })
-    const saved = await setMailboxSettings(ctx, { host: 'imap.example.at', username: 'datanorm@example.at', password: 'pw-postfach' })
-    expect(saved).toMatchObject({ host: 'imap.example.at', port: 993, secure: true, folder: 'INBOX', enabled: false, hasPassword: true })
-    expect(JSON.stringify(saved)).not.toContain('pw-postfach')
+  it('hat Standardwerte, braucht das E-Mail-Konto und ist nur für Administratoren', async () => {
+    expect(await getMailboxSettings(ctx)).toMatchObject({ account: null, folder: 'INBOX', forwarders: '', enabled: false })
+    await expect(checkMailbox(ctx, { trigger: 'manual' })).rejects.toMatchObject({ code: 'validation_error' })
+    await setMailAccount(ctx, { username: 'app@example.at', password: 'pw-postfach', smtpHost: 'mail.example.at', imapHost: 'mail.example.at' })
+    expect(await getMailboxSettings(ctx)).toMatchObject({ account: 'app@example.at', lastCheckAt: null })
     const agent = { ...ctx, actor: { kind: 'agent' as const, role: 'admin' as const } }
     await expect(getMailboxSettings(agent)).rejects.toMatchObject({ code: 'forbidden' })
-  })
-
-  it('verlangt das Passwort neu, wenn Server, Port oder Benutzer geändert sind', async () => {
-    const same = { host: 'imap.example.at', port: 993, username: 'datanorm@example.at' }
-    const box = fakeMailbox([])
-    let connected = 0
-    const connect: MailboxConnector = (login) => (connected++, box.connect(login))
-    for (const change of [{ host: 'imap.evil.example' }, { port: 1993 }, { username: 'wer@anders.at' }]) {
-      await expect(setMailboxSettings(ctx, { ...same, ...change })).rejects.toMatchObject({
-        code: 'validation_error',
-        message: expect.stringContaining('Passwort neu eingeben'),
-      })
-      expect(await testMailbox(ctx, { ...same, ...change }, connect)).toMatchObject({
-        result: 'failed',
-        message: expect.stringContaining('Passwort neu eingeben'),
-      })
-    }
-    expect(connected).toBe(0)
-    expect(await testMailbox(ctx, { ...same, host: 'imap.neu.example', password: 'neu' }, connect)).toMatchObject({ result: 'ok' })
-    expect(await setMailboxSettings(ctx, { ...same, folder: 'INBOX' })).toMatchObject({ hasPassword: true })
-  })
-
-  it('testet die Verbindung verständlich', async () => {
-    const ok = fakeMailbox([eml({ id: 'x', from: 'a@b.at', subject: 'x' })])
-    expect(await testMailbox(ctx, {}, ok.connect)).toEqual({ result: 'ok', message: 'Verbunden – Ordner „INBOX“ mit 1 Nachricht.' })
-    const denied = fakeMailbox([], { fail: Object.assign(new Error('Command failed'), { authenticationFailed: true }) })
-    expect(await testMailbox(ctx, { password: 'falsch' }, denied.connect)).toMatchObject({
-      result: 'failed',
-      message: expect.stringContaining('Anmeldung abgelehnt'),
-    })
   })
 
   it('liest Anhänge ein, löst Abrufe aus, übergeht den Rest – und jede Mail nur einmal', async () => {
@@ -363,7 +323,7 @@ describe('Datanorm-Postfach', () => {
       eml({ id: 'hinweis', from: 'Chef <chef@firma.at>', subject: 'WG: Neue Datanorm-Wartung', text: 'From: Holter <datanorm@holter.at>' }),
       eml({ id: 'werbung', from: 'news@irgendwer.at', subject: 'Datanorm-Seminar' }),
     ]
-    await setMailboxSettings(ctx, { host: 'imap.example.at', username: 'datanorm@example.at', forwarders: 'chef@firma.at' })
+    await setMailboxSettings(ctx, { forwarders: 'chef@firma.at' })
     const box = fakeMailbox(mails)
     // Holter-Abruf über einen leeren Fake-Server: schlägt verständlich fehl, ohne echtes Netz
     const noWeb = (async () => new Response('nicht da', { status: 404 })) as typeof fetch
@@ -475,20 +435,18 @@ describe('Datanorm-Postfach', () => {
     expect((await check([direct, forwarded])).lastCheckMessage).toBe('keine neuen Mails')
     await updateSupplier(ctx, id, { mailSenders: 'spaeter.at' })
     expect((await check([direct, forwarded])).lastCheckMessage).toBe('Neue Mails: 1 mit Dateien eingelesen, 1 nicht erkannt')
-    await setMailboxSettings(ctx, {
-      host: 'imap.example.at',
-      username: 'datanorm@example.at',
-      forwarders: 'chef@firma.at, kollege@firma.at',
-    })
+    await setMailboxSettings(ctx, { forwarders: 'chef@firma.at, kollege@firma.at' })
     expect((await check([direct, forwarded])).lastCheckMessage).toBe('Neue Mails: 1 mit Dateien eingelesen')
   })
 
   it('wird im Zeitplan nur geprüft, wenn eingeschaltet und fällig', async () => {
     expect(await mailboxDue(ctx, 3_600_000)).toBe(false) // aus
-    await setMailboxSettings(ctx, { host: 'imap.example.at', username: 'datanorm@example.at', enabled: true })
-    expect((await getMailboxSettings(ctx))!.forwarders).toContain('chef@firma.at') // weggelassen = unverändert
+    await setMailboxSettings(ctx, { enabled: true })
+    expect((await getMailboxSettings(ctx)).forwarders).toContain('chef@firma.at') // weggelassen = unverändert
     expect(await mailboxDue(ctx, 3_600_000)).toBe(false) // gerade eben geprüft
     expect(await mailboxDue({ ...ctx, now: () => new Date('2026-12-11T09:00:00Z') }, 3_600_000)).toBe(true)
+    await deleteMailAccount(ctx) // ohne Konto nichts zu lesen
+    expect(await mailboxDue({ ...ctx, now: () => new Date('2026-12-11T09:00:00Z') }, 3_600_000)).toBe(false)
   })
 
   it('über REST: nur Administratoren', async () => {

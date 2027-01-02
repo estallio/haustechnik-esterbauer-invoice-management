@@ -65,7 +65,7 @@ liest es täglich per IMAP:
 Absender laut bisherigen Mails: `impex.at` (Info + Webshop), `sanitaer-heinze.com` (Datanorm-Team), `weinmann-schanz.de`,
 `hargassner.com`, `knv.at`, `gc-gruppe.at`. In der App je Lieferant unter „Absender im Postfach“ eintragen (Domain oder
 genaue Adresse). Leitet jemand die Mails von Hand weiter, gehört dessen Adresse oder die eigene Domain in den
-Postfach-Einstellungen unter „Weitergeleitet von“; sonst zählt der ursprüngliche Absender nicht (Schutz vor gefälschten
+Einstellungen → Lieferanten → Datanorm-Mails unter „Weitergeleitet von“; sonst zählt der ursprüngliche Absender nicht (Schutz vor gefälschten
 Lieferanten-Mails, Einzelheiten in [lieferanten-integration.md](lieferanten-integration.md), 5.3). Hinweis-Mails lösen nur bei Lieferanten mit Abruf-Quelle etwas aus (heute Holter, IMPEX, Hargassner);
 die W&S-Hinweise werden mit dem Portal-Adapter wirksam.
 

@@ -1,4 +1,4 @@
-// Encryption of stored access data (supplier portals, Datanorm mailbox): AES-256-GCM with a key from the server
+// Encryption of stored access data (supplier portals, mail account): AES-256-GCM with a key from the server
 // environment. The database only ever holds the encrypted form; the API never returns it.
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 

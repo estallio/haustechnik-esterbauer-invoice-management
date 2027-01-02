@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { createAuth } from '../auth.ts'
 import { openDatabase } from '../db/client.ts'
 import { loadEnv } from '../env.ts'
-import { LOGIN_CODE_MINUTES } from '../services/loginMail.ts'
+import { LOGIN_CODE_MINUTES } from '../services/mail.ts'
 import { deleteUserAccount, issueLoginCode } from '../users.ts'
 
 async function main() {

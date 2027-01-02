@@ -1,10 +1,7 @@
-import { createServer } from 'node:net'
-import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import company from '../../pdf/templates/company.example.json' with { type: 'json' }
 import { loadEnv } from '../src/env.ts'
 import { MAX_CODES_PER_HOUR } from '../src/auth.ts'
-import { createLoginMailer, loginCodeMail } from '../src/services/loginMail.ts'
 import { createUserAccount, deleteUserAccount, issueLoginCode, updateUserAccount } from '../src/users.ts'
 import { api, cookieHeader, createTestApp, json, signIn, signInWithCode, TEST_ORIGIN } from './helpers.ts'
 
@@ -179,51 +176,6 @@ describe('auth', () => {
     }
   })
 
-  it('sends the mail over SMTP, and never the login without encryption to another host', async () => {
-    const lines: string[] = []
-    const smtp = createServer((socket) => {
-      let data = false
-      socket.write('220 test ESMTP\r\n')
-      socket.on('data', (chunk) => {
-        for (const line of chunk.toString().split('\r\n').filter((l, i, all) => l || i < all.length - 1)) {
-          lines.push(line)
-          if (data) {
-            if (line !== '.') continue
-            data = false
-            socket.write('250 OK\r\n')
-          } else if (line === 'DATA') {
-            data = true
-            socket.write('354 go\r\n')
-          } else if (line === 'QUIT') socket.end('221 bye\r\n')
-          else socket.write('250 OK\r\n')
-        }
-      })
-    })
-    await new Promise<void>((resolve) => smtp.listen(0, '127.0.0.1', resolve))
-    const { port } = smtp.address() as AddressInfo
-    const config = { SMTP_PORT: port, SMTP_USER: undefined, SMTP_PASSWORD: undefined, SMTP_FROM: 'App <app@example.com>', BETTER_AUTH_URL: 'https://app.example.com' }
-    try {
-      await createLoginMailer({ ...config, SMTP_HOST: '127.0.0.1' })!('anna@example.com', '012345')
-      expect(lines).toContain('RCPT TO:<anna@example.com>')
-      expect(lines).toContain('Subject: Anmeldecode: 012345')
-      expect(lines).toContain('012345')
-      // Any other name than localhost needs STARTTLS, which this server does not offer.
-      lines.length = 0
-      await expect(createLoginMailer({ ...config, SMTP_HOST: '127.1' })!('anna@example.com', '012345')).rejects.toThrow()
-      expect(lines.some((line) => line.startsWith('MAIL FROM') || line.includes('012345'))).toBe(false)
-    } finally {
-      smtp.close()
-    }
-  })
-
-  it('the mail names the app and the code; no mailer without SMTP settings', () => {
-    const mail = loginCodeMail('012345', 'https://app.example.com')
-    expect(mail.subject).toBe('Anmeldecode: 012345')
-    expect(mail.text).toContain('app.example.com')
-    expect(mail.text).toContain('\n012345\n')
-    const none = { SMTP_HOST: undefined, SMTP_PORT: 587, SMTP_USER: undefined, SMTP_PASSWORD: undefined, SMTP_FROM: undefined }
-    expect(createLoginMailer({ ...none, BETTER_AUTH_URL: 'https://app.example.com' })).toBeNull()
-  })
 })
 
 describe('user administration', () => {
@@ -479,7 +431,6 @@ describe('environment', () => {
     expect(loadEnv({ ...base, BETTER_AUTH_SECRET: placeholderSecret }).NODE_ENV).toBe('development') // allowed outside production
     expect(loadEnv({ ...base, NODE_ENV: 'production' }).NODE_ENV).toBe('production')
     expect(() => loadEnv({ ...base, NODE_ENV: 'production', DEV_LOGIN_CODE: '123456' })).toThrow(/DEV_LOGIN_CODE/)
-    expect(() => loadEnv({ ...base, SMTP_HOST: 'mail.example.com' })).toThrow(/SMTP_FROM/)
   })
 
   it('builds DATABASE_URL from parts with special characters', () => {

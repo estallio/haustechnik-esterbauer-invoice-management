@@ -370,51 +370,30 @@ export type LoginTestResult = z.infer<typeof LoginTestResultSchema>
 
 export const MailboxSettingsSchema = z
   .object({
-    host: z.string(),
-    port: z.int(),
-    secure: z.boolean(),
-    username: z.string(),
+    /** Address of the mail account that is read; `null` = no mail account set up yet. */
+    account: z.string().nullable(),
     folder: z.string(),
     /** Addresses or domains that forward supplier mails; only for them the original sender counts. */
     forwarders: z.string(),
     enabled: z.boolean(),
-    hasPassword: z.boolean(),
     lastCheckAt: IsoDateTimeSchema.nullable(),
     lastCheckStatus: z.enum(['done', 'failed']).nullable(),
     lastCheckMessage: z.string(),
-    updatedAt: IsoDateTimeSchema,
   })
   .meta({ id: 'MailboxSettings' })
 export type MailboxSettings = z.infer<typeof MailboxSettingsSchema>
 
+/** Whatever is left out stays as it is. */
 export const MailboxSettingsInputSchema = z
   .object({
-    host: z.string().trim().min(1, 'Der Server fehlt.').max(200),
-    port: z.int().min(1).max(65535).optional(),
-    /** TLS from the start (993); `false` = STARTTLS (143). */
-    secure: z.boolean().optional(),
-    username: z.string().trim().min(1, 'Der Benutzername fehlt.').max(200),
-    /** Leave out to keep the stored password (not possible with another host, port or username). */
-    password: z.string().min(1).max(500).optional(),
-    folder: z.string().trim().max(200).optional(),
-    /** Addresses or domains, comma-separated (e.g. `chef@firma.at`); leave out to keep them. */
+    folder: z.string().trim().min(1).max(200).optional(),
+    /** Addresses or domains, comma-separated (e.g. `chef@firma.at`). */
     forwarders: z.string().trim().max(500).optional(),
     /** Check regularly. */
     enabled: z.boolean().optional(),
   })
   .meta({ id: 'MailboxSettingsInput' })
 export type MailboxSettingsInput = z.infer<typeof MailboxSettingsInputSchema>
-
-export const MailboxTestInputSchema = z
-  .object({
-    host: z.string().trim().max(200).optional(),
-    port: z.int().min(1).max(65535).optional(),
-    secure: z.boolean().optional(),
-    username: z.string().trim().max(200).optional(),
-    password: z.string().max(500).optional(),
-    folder: z.string().trim().max(200).optional(),
-  })
-  .meta({ id: 'MailboxTestInput' })
 
 export const MailboxMessageSchema = z
   .object({

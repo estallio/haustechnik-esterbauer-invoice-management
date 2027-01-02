@@ -26,7 +26,7 @@ const errorDescriptions = {
   413: 'Anfrage bzw. Datei zu groß (`payload_too_large`)',
   422: 'Ungültige Eingabe bzw. Ausstellen durch Prüfungen blockiert (`issue_blocked` mit `checks`)',
   429: 'Zu viele Anfragen (API-Schlüssel)',
-  502: 'PDF-Dienst fehlgeschlagen',
+  502: 'PDF-Dienst oder Mailserver fehlgeschlagen',
   503: 'PDF-Dienst ausgelastet (`busy`)',
 } as const
 
@@ -69,6 +69,7 @@ export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } 
   const pdf = c.get('pdf')
   const files = c.get('files')
   const secrets = c.get('secrets')
+  const mail = c.get('mail')
   const actor = c.get('actor')
   return {
     db: c.get('db'),
@@ -77,6 +78,7 @@ export function serviceContext(c: Context<AppEnv>, options: { agent?: boolean } 
     ...(pdf ? { pdf } : {}),
     ...(files ? { files } : {}),
     ...(secrets ? { secrets } : {}),
+    ...(mail ? { mail } : {}),
   }
 }
 

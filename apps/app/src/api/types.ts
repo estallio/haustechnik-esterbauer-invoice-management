@@ -36,6 +36,7 @@ export type {
   MailboxSettings,
   MailboxSettingsInput,
 } from '@hte/api/catalog-schemas'
+export type { DocumentMail, DocumentMailDraft, DocumentMailInput, MailAccount, MailAccountInput, MailAccountTest } from '@hte/api/mail-schemas'
 export type { Check, Company, DocumentType, NumberRanges } from '@hte/shared'
 
 /** `/api/me` */

@@ -14,7 +14,7 @@ import { requireAdmin } from './permissions.ts'
 import { supplierCredentials } from './supplierAccounts.ts'
 import { sourceAdapter } from './supplierSources.ts'
 import { checkMailbox, mailboxDue } from './datanormMailbox.ts'
-import type { MailboxConnector } from './datanormMailbox.ts'
+import type { MailboxConnector } from './imap.ts'
 import type { RemoteFile, SourceAdapter } from './supplierSources.ts'
 import { storable } from './text.ts'
 

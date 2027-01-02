@@ -1,7 +1,7 @@
 // UA-Ausstellen: issue an invoice – save pending changes, show the checks (errors block, warnings are shown), issue,
 // then show the number and the frozen PDF.
 import { formatDate } from '@hte/shared'
-import { CheckCircle2, Download, ExternalLink, Lock } from 'lucide-react'
+import { CheckCircle2, Download, ExternalLink, Lock, Mail } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -15,6 +15,7 @@ import { getEditor } from '@/features/editor/editorStore'
 import { errorMessage } from '@/lib/errors'
 import { formatBytes } from '@/lib/format'
 import { ChecksList } from './ChecksList'
+import { openSendMailDialog } from './SendMailDialog'
 
 const store = createStore<{ id: string | null }>()(() => ({ id: null }))
 export const openIssueDialog = (id: string) => store.setState({ id })
@@ -151,6 +152,15 @@ function Done({ result }: { result: IssueResult }) {
             <ExternalLink aria-hidden="true" />
             PDF öffnen
           </a>
+        </Button>
+        <Button
+          onClick={() => {
+            close()
+            openSendMailDialog(doc.id)
+          }}
+        >
+          <Mail aria-hidden="true" />
+          Per E-Mail senden
         </Button>
         <Button onClick={close}>Schließen</Button>
       </DialogFooter>

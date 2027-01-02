@@ -81,12 +81,7 @@ services:
       BETTER_AUTH_URL: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
       WEB_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
       # No sign-up: users are created with `docker compose exec api pnpm user:create` (the first one becomes admin).
-      # Mail server for the sign-in codes (6 digits); without it only `pnpm user:code` on the server issues them.
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
+      # Mail (sign-in codes, documents to customers, Datanorm mails) is set up in the app: Einstellungen → E-Mail.
       RUN_MIGRATIONS: 'true'
       PDF_SERVICE_URL: ${PDF_SERVICE_URL:-http://pdf:3001}
       PDF_TIMEOUT_MS: ${PDF_TIMEOUT_MS:-20000}

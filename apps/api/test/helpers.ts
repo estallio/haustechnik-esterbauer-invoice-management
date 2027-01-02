@@ -14,7 +14,8 @@ import { createSecretBox } from '../src/services/secrets.ts'
 import { RenderLimiter } from '../src/services/limiter.ts'
 import { MemoryFileStorage } from '../src/services/storage.ts'
 import { createUserAccount, issueLoginCode } from '../src/users.ts'
-import type { SendLoginCode } from '../src/services/loginMail.ts'
+import { createLoginMailer } from '../src/services/mail.ts'
+import type { LoginMailer, MailConnectors } from '../src/services/mail.ts'
 import type { UserRole } from '../src/db/schema/index.ts'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
@@ -30,7 +31,8 @@ export async function createTestApp(
     limiter?: RenderLimiter
     bodyLimits?: { default?: number; import?: number; catalog?: number }
     files?: Partial<FilesConfig>
-    sendLoginCode?: SendLoginCode
+    sendLoginCode?: LoginMailer['send']
+    mail?: MailConnectors
     auth?: Partial<AuthConfig>
   } = {},
 ) {
@@ -39,13 +41,18 @@ export async function createTestApp(
   const pgDb = drizzle(client, { schema })
   await migrate(pgDb, { migrationsFolder })
   const db = pgDb as unknown as Db
+  const secrets = createSecretBox(randomBytes(32))
+  const { sendLoginCode, mail } = overrides
+  const mailer = sendLoginCode
+    ? { ready: async () => true, send: sendLoginCode }
+    : createLoginMailer({ db, secrets, ...(mail ? { mail } : {}) }, 'https://app.example.com')
   const auth = createAuth(db, {
     NODE_ENV: 'test',
     BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-123',
     BETTER_AUTH_URL: 'http://localhost:3000',
     WEB_ORIGIN: [TEST_ORIGIN],
     ...overrides.auth,
-  }, overrides.sendLoginCode)
+  }, mailer)
   const pdf: PdfServiceConfig = {
     url: 'http://pdf.test',
     fetch: overrides.pdfFetch ?? fakePdfFetch,
@@ -54,7 +61,6 @@ export async function createTestApp(
   }
   const storage = new MemoryFileStorage()
   const files: FilesConfig = { storage, ...overrides.files }
-  const secrets = createSecretBox(randomBytes(32))
   const app = createApp({
     db,
     auth,
@@ -62,10 +68,11 @@ export async function createTestApp(
     pdf,
     files,
     secrets,
+    ...(mail ? { mail } : {}),
     ...(overrides.bodyLimits ? { bodyLimits: overrides.bodyLimits } : {}),
   })
   /** Service context without user (services can be called directly in tests), with the (fake) PDF service and storage. */
-  const ctx: ServiceContext = { db, userId: null, pdf, files, secrets }
+  const ctx: ServiceContext = { db, userId: null, pdf, files, secrets, ...(mail ? { mail } : {}) }
   return { app, db, auth, ctx, storage, close: () => client.close() }
 }
 

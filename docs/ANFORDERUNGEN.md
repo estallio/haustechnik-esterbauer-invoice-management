@@ -118,5 +118,7 @@ Design-Entwürfe (privat, claude.ai):
   31.12.2026).
   **Keine Registrierung**: Benutzer werden per Befehl angelegt
   (`pnpm --filter @hte/api user:create`); Rollen Admin/Benutzer.
+- **E-Mail** (02.01.2027): ein eigenes Postfach der App für alles – Anmeldecodes, Angebote/Rechnungen an Kunden,
+  Datanorm-Mails. Einzustellen in der App; gesendet wird nur das fixierte PDF und immer von einem Menschen.
 - Selbst gehosteter **Docker-Compose-Stack**: Web, API (Hono), PostgreSQL, Typst-Renderer, Agent-Server, Backup.
 - Regelmäßige Backups. Import der alten Daten (Electron-App v1.x) ist vorbereitet, aber zurückgestellt.

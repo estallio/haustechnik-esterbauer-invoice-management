@@ -16,6 +16,7 @@ import {
   FolderPlus,
   Layers,
   Lock,
+  Mail,
   MoreHorizontal,
   Package,
   Plus,
@@ -54,6 +55,7 @@ import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from '@/f
 import { openConvertDialog } from '@/features/documents/convert'
 import { previewUrl } from '@/features/documents/common'
 import { openIssueDialog } from '@/features/documents/IssueDialog'
+import { openSendMailDialog } from '@/features/documents/SendMailDialog'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useDebounced } from '@/lib/useDebounced'
@@ -344,6 +346,9 @@ function EditorHeader() {
                 </a>
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem onSelect={() => openSendMailDialog(editor.id)}>
+              <Mail /> Per E-Mail senden …
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={actions.busy} onSelect={() => void whenSaved(editor, () => actions.duplicate(editor.id))}>
               <Copy /> Duplizieren

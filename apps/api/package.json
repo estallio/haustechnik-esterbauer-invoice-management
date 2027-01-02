@@ -6,7 +6,8 @@
   "description": "REST-API + MCP-Server (Hono), Better Auth, PostgreSQL/Drizzle",
   "exports": {
     "./schemas": "./src/services/schemas.ts",
-    "./catalog-schemas": "./src/services/catalogSchemas.ts"
+    "./catalog-schemas": "./src/services/catalogSchemas.ts",
+    "./mail-schemas": "./src/services/mailSchemas.ts"
   },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",

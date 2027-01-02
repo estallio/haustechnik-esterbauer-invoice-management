@@ -2,7 +2,7 @@
 // the editor everything is live (unsaved changes included); checks jump to their field or row.
 import type { Check, DocumentItem } from '@hte/shared'
 import { isApiError } from '@/api/client'
-import { useDocument } from '@/api/queries'
+import { useDocument, useDocumentMails } from '@/api/queries'
 import type { DocumentSummary, StoredDocument } from '@/api/types'
 import { LoadError } from '@/components/LoadError'
 import { Button } from '@/components/ui/button'
@@ -120,6 +120,7 @@ function Details({
       </div>
       <div className="flex flex-col gap-1.5 border-t border-line pt-3">
         <div className="sec">Verlauf</div>
+        <SentMails documentId={doc.id} />
         {doc.issuedAt && (
           <div className="text-[12.5px]">
             <span className="st ok" /> Ausgestellt {formatDateTime(doc.issuedAt)}
@@ -134,6 +135,28 @@ function Details({
       </div>
     </div>
   )
+}
+
+/** Mails to the customer with this document: when, to whom, and the PDF that was attached. */
+function SentMails({ documentId }: { documentId: string }) {
+  const mails = useDocumentMails(documentId)
+  return mails.data?.items.map((m) => (
+    <div key={m.id} className="text-[12.5px]">
+      <span className={m.status === 'failed' ? 'st late' : 'st ok'} />{' '}
+      {m.status === 'sent' ? (
+        <a href={m.filePath} target="_blank" rel="noopener" className="text-ink" title={`${m.subject}\nAngehängtes PDF öffnen`}>
+          Per E-Mail an {m.recipients.join(', ')}
+        </a>
+      ) : (
+        <span title={m.subject}>
+          {m.status === 'failed' ? 'E-Mail nicht gesendet' : 'E-Mail wird gesendet'} ({m.recipients.join(', ')})
+        </span>
+      )}{' '}
+      {formatDateTime(m.sentAt)}
+      {m.sentBy && <span className="say"> · {m.sentBy}</span>}
+      {m.note && <div className="say text-danger">{m.note}</div>}
+    </div>
+  ))
 }
 
 /** Several documents selected: count and sums. */

@@ -1,6 +1,7 @@
 import type { Db } from '../db/client.ts'
 import type { UserRole } from '../db/schema/index.ts'
 import type { RenderLimiter } from './limiter.ts'
+import type { MailConnectors } from './mail.ts'
 import type { SecretBox } from './secrets.ts'
 import type { FileStorage } from './storage.ts'
 
@@ -31,8 +32,10 @@ export interface ServiceContext {
   pdf?: PdfServiceConfig
   /** File storage (uploads, issued PDFs). */
   files?: FilesConfig
-  /** Encryption of stored access data (supplier portals, Datanorm mailbox). */
+  /** Encryption of stored access data (supplier portals, mail account). */
   secrets?: SecretBox
+  /** Mail server connections, injectable for tests. Default: real SMTP and IMAP. */
+  mail?: MailConnectors
 }
 
 export interface FilesConfig {

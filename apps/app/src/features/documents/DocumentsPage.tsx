@@ -29,6 +29,7 @@ import type { DocumentsFilter } from '@/workspace/targets'
 import { useUi } from '@/workspace/ui'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { DocumentStatus, TypeTag, docTitle, previewUrl } from './common'
+import { openSendMailDialog } from './SendMailDialog'
 import { VIEW_FILTERS, useTodoDocuments } from './views'
 import { LoadError, loadFailed } from '@/components/LoadError'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
@@ -365,7 +366,9 @@ export function DocumentsPage({ filter }: { filter: DocumentsFilter }) {
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setSelection(current, [])}>Auswahl aufheben</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem disabled>Per E-Mail senden (später)</DropdownMenuItem>
+              <DropdownMenuItem disabled={!single} onSelect={() => single && openSendMailDialog(single.id)}>
+                Per E-Mail senden …
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <span className="flex-1" />

@@ -476,6 +476,7 @@ describe('updates, totals, checks, locking', () => {
     // Positions before the first group and a discount out of range are saved – and reported.
     const loose = await createDocument(t.ctx, {
       type: 'OFFER',
+      date: '2026-11-02', // not the year of the sample (2027), whose number would be out of order
       customer: { name: 'Max', address: 'Linz' },
       items: [
         { type: 'POSITION', title: 'A', quantity: 1, unit: 'PIECES', unitPriceCents: 100, discountPercent: 150 },

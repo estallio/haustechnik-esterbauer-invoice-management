@@ -168,8 +168,8 @@ Migration `0013`):
 
 **Umgesetzt (11.12.2026): Datanorm-Postfach** (`services/datanormMail.ts`, `services/datanormMailbox.ts`, Migration
 `0014`):
-- Einstellungen → Lieferanten → Datanorm-Postfach: IMAP-Server, Port, Benutzer, Passwort (verschlüsselt wie die
-  Portal-Zugänge), Ordner; „Verbindung testen“, „stündlich prüfen“, „Jetzt prüfen“, letzte Prüfung und die zuletzt
+- Gelesen wird das **E-Mail-Konto der App** (seit 02.01.2027: Einstellungen → E-Mail, ein Konto für Senden und
+  Empfangen). Einstellungen → Lieferanten → Datanorm-Mails: „Weitergeleitet von“, „stündlich prüfen“, „Jetzt prüfen“, letzte Prüfung und die zuletzt
   bearbeiteten Mails (Absender, Betreff, was getan wurde – keine Mail-Inhalte).
 - Je Lieferant **„Absender im Postfach“**: Domains (`impex.at`, gilt auch für Subdomains) oder genaue Adressen
   (`datanorm@sanitaer-heinze.com`, wenn von derselben Domain auch Werbung kommt).
@@ -181,7 +181,7 @@ Migration `0013`):
   DMARC für die Domain des Absenders fehlgeschlagen ist (auch „softfail“), wird nichts eingelesen (fehlgeschlagen, mit
   Grund). Fehlt die Prüfung, wird eingelesen und „Absender nicht geprüft“ vermerkt. Automatisch umgeleitete Mails
   scheitern oft an SPF: besser weiterleiten und den Weiterleiter eintragen.
-- Ohne SSL/TLS ist STARTTLS Pflicht; das Passwort geht nie unverschlüsselt hinaus. Ändern sich Server, Port oder
+- Ohne TLS von Beginn an ist STARTTLS Pflicht; das Passwort geht nie unverschlüsselt hinaus. Ändern sich Server, Port oder
   Benutzer, ist das Passwort neu einzugeben.
 - Eine fehlerhafte Mail wird als fehlgeschlagen vermerkt und hält die anderen nicht auf. Läuft für den Lieferanten gerade
   ein Import oder Abruf, kommt die Mail bei der nächsten Prüfung wieder dran. Ein Verbindungsabbruch beendet die Prüfung
@@ -204,7 +204,7 @@ Benutzer, Passwort). Das Passwort ist mit AES-256-GCM verschlüsselt (`services/
 `SUPPLIER_SECRET_KEY` oder, wenn nicht gesetzt, per HKDF aus `BETTER_AUTH_SECRET`. Die API nimmt das Passwort nur
 entgegen und gibt es nie zurück; entschlüsselt wird es nur für die eigenen Abrufe des Servers
 (`supplierCredentials`). Eingabe in Einstellungen → Lieferanten, nur für Administratoren, nie für Agents. Das
-Datanorm-Postfach (IMAP) hat seinen eigenen Eintrag (`datanorm_mailbox`) mit derselben Verschlüsselung.
+E-Mail-Konto der App hat seinen eigenen Eintrag (`mail_account`) mit derselben Verschlüsselung.
 
 **Datenstand je Lieferant** (umgesetzt 11.12.2026): Einstellungen → Lieferanten zeigt je Lieferant Artikelstamm,
 Änderungen, Rabattgruppen und Nettopreise mit „Stand“ (Datum aus der Datei) und „eingelesen“ (Zeitpunkt des Imports)

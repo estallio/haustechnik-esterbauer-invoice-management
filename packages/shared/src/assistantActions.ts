@@ -439,6 +439,10 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
   // Catalog
   'catalog.search': { label: 'Artikel suchen, Preise vergleichen, Lieferanten', tools: ['search_articles', 'get_article', 'compare_prices', 'list_suppliers'] },
   'catalog.insert': { label: 'Artikel als Position einfügen', tools: ['insert_article'] },
+  'document.send': {
+    label: 'Angebot oder Rechnung per E-Mail senden',
+    excluded: 'Nachrichten an Kunden prüft und verschickt immer ein Mensch.',
+  },
   // Files
   'files.list': { label: 'Dateien ansehen', tools: ['list_files'] },
   'files.upload': { label: 'Datei hochladen', excluded: 'Braucht eine Datei vom Rechner des Benutzers (Ziehen/Auswählen); per Sprache nicht sinnvoll.' },
@@ -456,9 +460,13 @@ export const UI_CAPABILITIES: Record<string, { label: string; tools?: readonly s
     label: 'Automatischen Abruf eines Lieferanten einstellen oder starten',
     excluded: 'Administration der Lieferanten-Anbindung bleibt beim Menschen.',
   },
+  'mail.account': {
+    label: 'E-Mail-Konto der App einstellen, testen oder entfernen',
+    excluded: 'Zugang und Passwort gibt nur ein Administrator ein; Agents sehen sie nie.',
+  },
   'mailbox.settings': {
-    label: 'Datanorm-Postfach einstellen, testen oder prüfen',
-    excluded: 'Postfach-Zugang und Passwort gibt nur ein Administrator ein; Agents sehen sie nie.',
+    label: 'Datanorm-Mails einstellen oder prüfen',
+    excluded: 'Administration der Lieferanten-Anbindung bleibt beim Menschen.',
   },
 }
 

@@ -1,6 +1,6 @@
 // Read-only view of a document (issued invoices): positions, totals, checks. Admins can open it for editing anyway.
 import { calculateDocumentTotals, formatPercent, formatQuantity, unitText } from '@hte/shared'
-import { ArrowRightToLine, Copy, Eye, FileDown, Lock, Pencil, Trash2, User } from 'lucide-react'
+import { ArrowRightToLine, Copy, Eye, FileDown, Lock, Mail, Pencil, Trash2, User } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { isApiError } from '@/api/client'
 import { useDocument, useMe } from '@/api/queries'
@@ -23,6 +23,7 @@ import { WorkspaceLink } from '@/workspace/links'
 import { workspaceStore } from '@/workspace/store'
 import { DeleteDocumentsDialog, documentTabTitle, useDocumentActions } from './actions'
 import { ChecksList } from './ChecksList'
+import { openSendMailDialog } from './SendMailDialog'
 import { DocumentStatus, Totals, TypeTag, docTitle, previewUrl, servicePeriodText } from './common'
 import { PAGE_SCROLL_CLASS, usePageScroll } from '@/components/PageScroll'
 
@@ -102,6 +103,10 @@ export function DocumentView({ id, onUnlock }: { id: string; onUnlock?: () => vo
             Ausgestelltes PDF
           </a>
         )}
+        <button type="button" className="cmd" onClick={() => openSendMailDialog(doc.id)}>
+          <Mail />
+          Per E-Mail senden
+        </button>
         <button type="button" className="cmd" disabled={actions.busy} onClick={() => void actions.duplicate(doc.id)}>
           <Copy />
           Duplizieren

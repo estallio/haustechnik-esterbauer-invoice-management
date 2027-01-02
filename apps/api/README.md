@@ -43,9 +43,15 @@ es `docker-compose.yml`). Mit `NODE_ENV=production` startet die API nicht, solan
   6-stelligen Code, `POST /api/auth/sign-in/email-otp` `{ email, otp }` meldet an (Sitzung ein Jahr, beginnt mit jedem
   Tag der Benutzung neu). Der Code gilt 10 Minuten, einmal und für 3 Versuche und liegt nur als Hash in der Datenbank; je Adresse gibt
   es höchstens 10 Codes pro Stunde. Unbekannte Adressen bekommen dieselbe Antwort, aber keine E-Mail.
-- **Versand** über `SMTP_HOST`, `SMTP_PORT` (587 mit STARTTLS-Pflicht, 465 mit TLS), `SMTP_USER`, `SMTP_PASSWORD`,
-  `SMTP_FROM`. Ohne SMTP: 503 `MAIL_NOT_CONFIGURED`; `user:code --email …` zeigt dann einen Code am Server an. Ein
-  gescheiterter Versand steht nur im Log. In der Entwicklung (`dev:local`) gilt immer der Code aus `DEV_LOGIN_CODE`.
+- **E-Mail** (`services/mail.ts`): ein Konto der App für Senden (SMTP) und Empfangen (IMAP), einzustellen in der App unter
+  Einstellungen → E-Mail (`/api/mail-account`, nur Administratoren, Passwort verschlüsselt). Ports 465 und 993 mit TLS, alle
+  anderen nur mit STARTTLS. Ohne Konto antwortet die Code-Anforderung mit 503 `MAIL_NOT_CONFIGURED`; `user:code --email …`
+  zeigt dann einen Code am Server an. Ein gescheiterter Versand steht nur im Log. In der Entwicklung (`dev:local`) gilt immer
+  der Code aus `DEV_LOGIN_CODE`.
+- **Belege per E-Mail** (`services/documentMail.ts`): `GET /api/documents/{id}/mail-draft` schlägt Empfänger, Betreff und Text
+  vor, `POST /api/documents/{id}/mails` sendet das fixierte PDF – nur Menschen, nie Agents, und nur, wenn der Beleg im
+  aktuellen Stand ausgestellt ist (sonst 409). Antworten und Kopie gehen an die Büro-Adresse. Jeder Versuch steht in
+  `document_mails` (Empfänger, Betreff, Zeitpunkt, PDF; kein Mail-Text).
 - **Keine Registrierung**: Benutzer legt man per CLI an:
   `pnpm --filter @hte/api user:create --email anna@example.com --name "Anna" [--role admin|user]` (im Container
   `docker compose exec api pnpm user:create …`). Der erste Benutzer einer Installation wird **Administrator**. `--update`

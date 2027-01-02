@@ -120,6 +120,13 @@
       "when": 1798732839928,
       "tag": "0016_delete_passwords",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798908680270,
+      "tag": "0017_mail_account",
+      "breakpoints": true
     }
   ]
 }

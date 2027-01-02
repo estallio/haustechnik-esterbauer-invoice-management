@@ -15,10 +15,12 @@ import { registerDocuments } from './routes/documents.ts'
 import { registerFiles } from './routes/files.ts'
 import { registerHealth } from './routes/health.ts'
 import { registerImport } from './routes/import.ts'
+import { registerMail } from './routes/mail.ts'
 import { registerMcp } from './routes/mcp.ts'
 import { registerMe } from './routes/me.ts'
 import { registerSettings } from './routes/settings.ts'
 import type { FilesConfig, PdfServiceConfig } from './services/context.ts'
+import type { MailConnectors } from './services/mail.ts'
 import type { SecretBox } from './services/secrets.ts'
 import { asServiceError, httpStatusOf } from './services/errors.ts'
 import { DEFAULT_AGENT_FILE_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, base64RequestBytes } from './services/files.ts'
@@ -33,8 +35,10 @@ export type AppDeps = {
   pdf?: PdfServiceConfig
   /** File storage and limits (uploads, issued PDFs). */
   files?: FilesConfig
-  /** Encryption of stored access data (supplier portals, Datanorm mailbox); without it they cannot be saved. */
+  /** Encryption of stored access data (supplier portals, mail account); without it they cannot be saved. */
   secrets?: SecretBox
+  /** Tests: stand-ins for the mail server. */
+  mail?: MailConnectors
   /**
    * Request body limits in bytes (default: 1 MB, legacy import 50 MB, catalog upload 200 MB, saving an assistant chat
    * 8 MB; uploads and MCP: derived from the file limits).
@@ -67,7 +71,7 @@ function httpErrorCode(err: HTTPException): string {
 /** Room for multipart/JSON framing around a file. */
 const ENVELOPE_BYTES = 256 * 1024
 
-export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimits = {} }: AppDeps) {
+export function createApp({ db, auth, webOrigins, pdf, files, secrets, mail, bodyLimits = {} }: AppDeps) {
   const app = new OpenAPIHono<AppEnv>({
     // Uniform JSON body for request validation failures.
     defaultHook: (result, c) => {
@@ -92,6 +96,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
     c.set('pdf', pdf)
     c.set('files', files)
     c.set('secrets', secrets)
+    c.set('mail', mail)
     await next()
   })
 
@@ -142,6 +147,7 @@ export function createApp({ db, auth, webOrigins, pdf, files, secrets, bodyLimit
   registerImport(app)
   registerCatalog(app)
   registerAssistantChats(app)
+  registerMail(app)
   registerMcp(app)
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', {

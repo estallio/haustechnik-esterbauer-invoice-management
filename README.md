@@ -57,8 +57,6 @@ zeigt. Die Ports **80 und 443** müssen aus dem Internet erreichbar sein; das HT
    - `PUBLIC_ORIGIN=https://app.example.com` – die eigene Adresse, ohne Pfad und ohne `/` am Ende. Nur unter dieser Adresse
      funktioniert die Anmeldung.
    - Für den KI-Assistenten (optional): `MISTRAL_API_KEY=…` **und** `COMPOSE_PROFILES=assistant`.
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` – das Postfach, aus dem die **Anmeldecodes**
-     verschickt werden (die Angaben stehen beim E-Mail-Anbieter unter „Postausgang“).
    - `BACKUP_DIR=…` – Ordner für die Sicherungen, möglichst auf einer anderen Platte (Standard: `../haustechnik-backups`).
 
 4. **Starten** (beim ersten Mal werden die Images gebaut):
@@ -75,7 +73,19 @@ zeigt. Die Ports **80 und 443** müssen aus dem Internet erreichbar sein; das HT
 
    Weitere Benutzer genauso, für Administratoren mit `--role admin`. Eine Registrierung gibt es nicht.
 
-6. **Anmelden** (E-Mail eingeben, der 6-stellige Code kommt per E-Mail) und unter Einstellungen die Firmendaten eintragen – ohne sie entstehen keine PDFs.
+6. **Zum ersten Mal anmelden:** Noch kann die App keine E-Mails verschicken, deshalb den 6-stelligen Code am Server erzeugen
+   und auf der Anmeldeseite „Ich habe schon einen Code“ wählen:
+
+   ```bash
+   docker compose exec api pnpm user:code --email name@example.com
+   ```
+
+   Danach unter **Einstellungen**:
+   - **Firma & Bank** ausfüllen – ohne sie entstehen keine PDFs.
+   - **E-Mail** einrichten: ein eigenes Postfach für die App (Adresse, Passwort, Server für Postausgang und Posteingang).
+     Darüber laufen Anmeldecodes, Angebote und Rechnungen an Kunden und die Datanorm-Mails der Lieferanten. Für den
+     Postausgang Port **587** verwenden; viele Server-Anbieter (z. B. Hetzner Cloud) sperren 465 und 25. Beim Wechsel des
+     E-Mail-Anbieters hier nur die Zugangsdaten tauschen.
 
 7. **`.env` sicher aufbewahren**, z. B. im Passwortmanager. Sie ist in keiner Sicherung enthalten (siehe unten).
 
@@ -124,7 +134,7 @@ docker compose run --rm backup list       # vorhandene Sicherungen
   außen abholen oder das Skript `deploy/backup/hooks/after-backup.sh` anlegen, das nach jeder Sicherung läuft (Vorlage mit
   rsync/SSH: `after-backup.sh.example` im selben Ordner).
 - **Die `.env`** – getrennt von den Sicherungen. Mit ihren Schlüsseln (`SUPPLIER_SECRET_KEY`, sonst `BETTER_AUTH_SECRET`)
-  sind die Zugangsdaten der Lieferanten und des Datanorm-Postfachs verschlüsselt. Ohne die alte `.env` lassen sich diese
+  sind die Zugangsdaten der Lieferanten und des E-Mail-Kontos verschlüsselt. Ohne die alte `.env` lassen sich diese
   nicht mehr lesen und müssen neu eingegeben werden.
 
 **Wiederherstellen** auf demselben Server:

@@ -45,6 +45,8 @@ const MUTATIONS: Record<string, string> = {
   useSupplierAccountMutations: 'supplier.account',
   useSupplierFetchMutations: 'supplier.fetch',
   useMailboxMutations: 'mailbox.settings',
+  useMailAccountMutations: 'mail.account',
+  useDocumentMailMutations: 'document.send',
 }
 
 /** Read tools of the server (MCP allowlist of the agent; checked against the allowlist in the agent's tests). */

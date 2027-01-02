@@ -29,6 +29,11 @@ import type {
   StoredDocument,
   Supplier,
   LoginTestResult,
+  DocumentMail,
+  DocumentMailInput,
+  MailAccount,
+  MailAccountInput,
+  MailAccountTest,
   MailboxMessage,
   MailboxSettings,
   MailboxSettingsInput,
@@ -416,11 +421,61 @@ export const useSuppliers = () =>
       query.state.data?.items.some((s) => s.lastFetch?.status === 'running' || s.lastImport?.status === 'running') ? 2000 : false,
   })
 
-/** The Datanorm mailbox without its password (admins only). */
+// ---------- E-mail ----------
+
+const mailAccountKey = ['mail', 'account'] as const
+const documentMailsKey = (id: string) => ['mail', 'document', id] as const
+
+/** The app's mail account without its password (admins only). */
+export const useMailAccount = (enabled: boolean) =>
+  useQuery({
+    queryKey: mailAccountKey,
+    queryFn: ({ signal }) => api.get<MailAccount | null>('/api/mail-account', undefined, signal),
+    enabled,
+  })
+
+export function useMailAccountMutations() {
+  const client = useQueryClient()
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: mailAccountKey })
+    // The Datanorm section shows which account is read.
+    void client.invalidateQueries({ queryKey: ['catalog', 'mailbox'] })
+  }
+  // The section shows errors itself.
+  const meta = { silent: true }
+  return {
+    save: useMutation({ mutationFn: (input: MailAccountInput) => api.put<MailAccount>('/api/mail-account', input), onSuccess: refresh, meta }),
+    remove: useMutation({ mutationFn: () => api.delete<{ deleted: boolean }>('/api/mail-account'), onSuccess: refresh, meta }),
+    /** Signs in to both servers; saves and sends nothing. */
+    test: useMutation({ mutationFn: (input: MailAccountInput) => api.post<MailAccountTest>('/api/mail-account/test', input), meta }),
+    testMail: useMutation({ mutationFn: () => api.post<{ sentTo: string }>('/api/mail-account/test-mail'), meta }),
+  }
+}
+
+/** Mails with this document to customers, newest first. */
+export const useDocumentMails = (id: string) =>
+  useQuery({
+    queryKey: documentMailsKey(id),
+    queryFn: ({ signal }) => api.get<{ items: DocumentMail[] }>(`/api/documents/${encodeURIComponent(id)}/mails`, undefined, signal),
+  })
+
+export function useDocumentMailMutations(id: string) {
+  const client = useQueryClient()
+  return {
+    send: useMutation({
+      mutationFn: (input: DocumentMailInput) => api.post<DocumentMail>(`/api/documents/${encodeURIComponent(id)}/mails`, input),
+      // A failed attempt is logged, too.
+      onSettled: () => void client.invalidateQueries({ queryKey: documentMailsKey(id) }),
+      meta: { silent: true },
+    }),
+  }
+}
+
+/** Reading the Datanorm mails: settings and last check (admins only). */
 export const useMailbox = (enabled: boolean) =>
   useQuery({
     queryKey: ['catalog', 'mailbox'] as const,
-    queryFn: ({ signal }) => api.get<MailboxSettings | null>('/api/datanorm-mailbox', undefined, signal),
+    queryFn: ({ signal }) => api.get<MailboxSettings>('/api/datanorm-mailbox', undefined, signal),
     enabled,
   })
 
@@ -436,11 +491,6 @@ export function useMailboxMutations() {
   const refresh = () => void client.invalidateQueries({ queryKey: ['catalog'] })
   return {
     save: useMutation({ mutationFn: (input: MailboxSettingsInput) => api.put<MailboxSettings>('/api/datanorm-mailbox', input), onSuccess: refresh }),
-    remove: useMutation({ mutationFn: () => api.delete<{ deleted: boolean }>('/api/datanorm-mailbox'), onSuccess: refresh }),
-    /** Connects with the form's values (or the stored ones); saves nothing. */
-    test: useMutation({
-      mutationFn: (input: Partial<MailboxSettingsInput>) => api.post<LoginTestResult>('/api/datanorm-mailbox/test', input),
-    }),
     check: useMutation({ mutationFn: () => api.post<MailboxSettings>('/api/datanorm-mailbox/check'), onSuccess: refresh }),
   }
 }

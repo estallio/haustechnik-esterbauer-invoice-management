@@ -18,6 +18,8 @@ export type ServiceErrorCode =
   | 'conflict'
   | 'company_not_configured'
   | 'pdf_service_error'
+  /** The mail server refused or was not reachable. */
+  | 'mail_error'
   /** Issue blocked by checks with severity `error` (the checks are attached). */
   | 'issue_blocked'
 
@@ -72,6 +74,7 @@ export function httpStatusOf(code: ServiceErrorCode): ErrorStatus {
       return 422
     case 'rate_limited':
       return 429
+    case 'mail_error':
     case 'pdf_service_error':
       return 502
     case 'busy':

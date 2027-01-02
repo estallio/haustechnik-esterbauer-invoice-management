@@ -3,7 +3,7 @@ import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { isPgliteUrl, openDatabase } from './db/client.ts'
 import { loadEnv } from './env.ts'
-import { createLoginMailer } from './services/loginMail.ts'
+import { createLoginMailer, mailAccountRow } from './services/mail.ts'
 import { RenderLimiter } from './services/limiter.ts'
 import { createSecretBox, secretKeyFrom } from './services/secrets.ts'
 import { failInterrupted, startFetchSchedule } from './services/supplierFetch.ts'
@@ -14,12 +14,11 @@ const env = loadEnv()
 const { db, close } = await openDatabase(env.DATABASE_URL, { migrate: env.RUN_MIGRATIONS })
 if (env.RUN_MIGRATIONS) console.log('Migrations applied')
 if (isPgliteUrl(env.DATABASE_URL)) console.log(`Development database (PGlite): ${env.DATABASE_URL}`)
-const sendLoginCode = createLoginMailer(env)
-if (!sendLoginCode && env.NODE_ENV === 'production') {
-  console.warn('SMTP_HOST is not set: sign-in codes cannot be sent by e-mail, only `pnpm user:code --email …` issues them.')
-}
-const auth = createAuth(db, env, sendLoginCode)
 const secrets = createSecretBox(secretKeyFrom(env))
+const auth = createAuth(db, env, createLoginMailer({ db, secrets }, env.BETTER_AUTH_URL))
+if (env.NODE_ENV === 'production' && !(await mailAccountRow({ db }))) {
+  console.warn('No mail account yet: sign in with a code from `pnpm user:code --email …` and set one up in Einstellungen → E-Mail.')
+}
 await failInterrupted({ db, userId: null })
 const app = createApp({
   db,

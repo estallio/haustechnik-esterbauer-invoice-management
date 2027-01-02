@@ -8,6 +8,7 @@ import type { WorkspaceState } from '@/workspace/store'
 import type { AppPage } from '@/workspace/targets'
 import { ConvertOfferDialog } from '@/features/documents/ConvertOfferDialog'
 import { IssueDialog } from '@/features/documents/IssueDialog'
+import { SendMailDialog } from '@/features/documents/SendMailDialog'
 import { CommandPalette } from './CommandPalette'
 import { ContextPane } from './ContextPane'
 import { SideNav } from './SideNav'
@@ -101,6 +102,7 @@ export function AppShell() {
       <CommandPalette />
       <ConvertOfferDialog />
       <IssueDialog />
+      <SendMailDialog />
     </div>
   )
 }

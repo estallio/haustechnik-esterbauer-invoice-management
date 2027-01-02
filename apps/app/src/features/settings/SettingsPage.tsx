@@ -1,7 +1,7 @@
 // U-Einstellungen: company data, number ranges, import (old documents, Datanorm catalogs). Changes only for administrators.
 import { formatDocumentNumber, validateNumberPattern } from '@hte/shared'
 import type { Company, NumberRanges } from '@hte/shared'
-import { Building2, Hash, Search, Truck, Upload } from 'lucide-react'
+import { Building2, Hash, Mail, Search, Truck, Upload } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -15,11 +15,18 @@ import { workspaceStore } from '@/workspace/store'
 import type { SettingsSection } from '@/workspace/targets'
 import { Choice } from '@/components/ui/choice'
 import { ImportSection } from './ImportSection'
+import { MailSection } from './MailSection'
 import { SuppliersSection } from './SuppliersSection'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode; keywords: string }[] = [
   { id: 'company', label: 'Firma & Bank', icon: <Building2 className="size-4" />, keywords: 'firma bank iban bic uid adresse telefon' },
   { id: 'numbers', label: 'Nummernkreise', icon: <Hash className="size-4" />, keywords: 'nummer angebot rechnung kunde muster' },
+  {
+    id: 'mail',
+    label: 'E-Mail',
+    icon: <Mail className="size-4" />,
+    keywords: 'e-mail email postfach smtp imap senden empfangen versand konto absender anmeldecode',
+  },
   {
     id: 'import',
     label: 'Import',
@@ -80,6 +87,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             )}
             {section === 'company' && <CompanySection readOnly={!isAdmin} />}
             {section === 'numbers' && <NumberRangesSection readOnly={!isAdmin} />}
+            {section === 'mail' && <MailSection readOnly={!isAdmin} />}
             {section === 'import' && <ImportSection readOnly={!isAdmin} />}
             {section === 'suppliers' && <SuppliersSection readOnly={!isAdmin} />}
           </div>
@@ -87,7 +95,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
         <div className="say flex flex-none items-center gap-2.5 border-t border-line px-7 py-2.5">
           {section === 'import'
             ? 'Importierte Belege lassen sich nicht automatisch zurücknehmen – deshalb zuerst der Probelauf.'
-            : section === 'suppliers'
+            : section === 'suppliers' || section === 'mail'
               ? 'Zugangsdaten sehen und ändern nur Administratoren; Agents haben keinen Zugriff.'
               : 'Änderungen gelten für neue Belege und Ausstellungen; ausgestellte PDFs bleiben unverändert.'}
         </div>

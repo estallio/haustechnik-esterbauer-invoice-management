@@ -1,64 +1,54 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fakeApi, json, renderInTab } from '@/testKit'
+import { workspaceStore } from '@/workspace/store'
 import { MailboxSection } from './MailboxSection'
 
 const stored = {
-  host: 'imap.example.at',
-  port: 993,
-  secure: true,
-  username: 'datanorm@example.at',
+  account: 'app@example.at' as string | null,
   folder: 'INBOX',
   forwarders: '',
   enabled: false,
-  hasPassword: true,
   lastCheckAt: null,
   lastCheckStatus: null,
   lastCheckMessage: '',
-  updatedAt: '2026-12-11T10:00:00Z',
 }
 
-describe('settings → Datanorm mailbox', () => {
+describe('settings → Datanorm mails', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  function setup() {
+  function setup(account: string | null = stored.account) {
     const saved: unknown[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (init?.method === 'PUT') saved.push(JSON.parse(String(init.body)))
-        const body = String(input).includes('/messages') ? { items: [] } : stored
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
-      }),
-    )
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <QueryClientProvider client={client}>
-        <MailboxSection readOnly={false} />
-      </QueryClientProvider>,
-    )
+    let current = { ...stored, account }
+    fakeApi(({ method, url, body }) => {
+      if (url.pathname !== '/api/datanorm-mailbox') return undefined
+      if (method === 'PUT') {
+        saved.push(body)
+        current = { ...current, ...(body as object) }
+      }
+      return json(current)
+    })
+    renderInTab(<MailboxSection readOnly={false} />)
     return { saved, user: userEvent.setup() }
   }
 
-  it('asks for the password again when the server changes, and saves the forwarders', async () => {
+  it('saves the forwarders and the hourly check, each on its own', async () => {
     const { saved, user } = setup()
-    await user.click(await screen.findByRole('button', { name: 'Ändern' }))
-    const save = screen.getByRole('button', { name: 'Speichern' })
-    const forwarders = screen.getByLabelText('Weitergeleitet von')
+    const forwarders = await screen.findByLabelText('Weitergeleitet von')
     expect(forwarders).toHaveAccessibleDescription(/ursprüngliche Absender/)
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
     await user.type(forwarders, 'chef@firma.at')
-    expect(save).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await user.click(screen.getByLabelText('stündlich prüfen'))
+    await waitFor(() => expect(saved).toEqual([{ forwarders: 'chef@firma.at' }, { enabled: true }]))
+    expect(screen.getByLabelText('Weitergeleitet von')).toHaveValue('chef@firma.at')
+  })
 
-    const host = screen.getByLabelText('IMAP-Server')
-    await user.type(host, '.neu')
-    expect(save).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Verbindung testen' })).toBeDisabled()
-    expect(screen.getByLabelText('Passwort')).toHaveAttribute('placeholder', expect.stringContaining('neu eingeben'))
-    await user.type(screen.getByLabelText('Passwort'), 'pw')
-    expect(save).toBeEnabled()
-    await user.click(save)
-    await waitFor(() => expect(saved).toHaveLength(1))
-    expect(saved[0]).toMatchObject({ host: 'imap.example.at.neu', forwarders: 'chef@firma.at', password: 'pw' })
+  it('without a mail account it leads to the settings', async () => {
+    const { user } = setup(null)
+    await user.click(await screen.findByRole('button', { name: 'E-Mail einrichten' }))
+    expect(screen.queryByLabelText('Weitergeleitet von')).not.toBeInTheDocument()
+    expect(workspaceStore.getState().tabs.find((t) => t.id === workspaceStore.getState().activeTabId)?.target).toEqual({ page: 'settings', section: 'mail' })
   })
 })

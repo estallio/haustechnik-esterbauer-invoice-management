@@ -238,17 +238,11 @@ export const supplierFetchedFiles = pgTable(
 )
 
 /**
- * The Datanorm mailbox (IMAP, one row `default`): mails of the suppliers are forwarded there; the server reads them,
- * imports attachments and starts fetches on notices. The password is encrypted like the portal logins.
+ * Reading the suppliers' Datanorm mails (one row `default`) from the app's mail account (`mail_account`): the server
+ * imports attachments and starts fetches on notices.
  */
 export const datanormMailbox = pgTable('datanorm_mailbox', {
   id: text('id').primaryKey(),
-  host: text('host').notNull(),
-  port: integer('port').notNull().default(993),
-  /** TLS from the start (port 993); otherwise STARTTLS. */
-  secure: boolean('secure').notNull().default(true),
-  username: text('username').notNull(),
-  passwordEncrypted: text('password_encrypted').notNull(),
   folder: text('folder').notNull().default('INBOX'),
   /** Addresses or domains that forward supplier mails (comma-separated): only then the original sender counts. */
   forwarders: text('forwarders').notNull().default(''),

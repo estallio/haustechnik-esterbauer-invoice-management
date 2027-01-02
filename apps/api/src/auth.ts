@@ -8,8 +8,8 @@ import type { Db } from './db/client.ts'
 import { schema } from './db/client.ts'
 import type { UserRole } from './db/schema/index.ts'
 import type { Env } from './env.ts'
-import { LOGIN_CODE_MINUTES } from './services/loginMail.ts'
-import type { SendLoginCode } from './services/loginMail.ts'
+import { LOGIN_CODE_MINUTES } from './services/mail.ts'
+import type { LoginMailer } from './services/mail.ts'
 
 export type AuthConfig = Pick<Env, 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'WEB_ORIGIN' | 'NODE_ENV'> & Partial<Pick<Env, 'DEV_LOGIN_CODE'>>
 
@@ -64,7 +64,7 @@ async function userCount(db: Db): Promise<number> {
  * Better Auth: sign-in with a 6-digit code sent by e-mail, sessions, API keys. No passwords and no sign-up: users are
  * created with `pnpm --filter @hte/api user:create` (`users.ts`); the first user becomes admin.
  */
-export function createAuth(db: Db, config: AuthConfig, sendLoginCode: SendLoginCode | null = null) {
+export function createAuth(db: Db, config: AuthConfig, mailer: LoginMailer | null = null) {
   const mayRequestCode = codeLimiter()
   const devCode = config.NODE_ENV === 'production' ? undefined : config.DEV_LOGIN_CODE
   return betterAuth({
@@ -79,7 +79,7 @@ export function createAuth(db: Db, config: AuthConfig, sendLoginCode: SendLoginC
         if (ctx.path !== SEND_CODE_PATH) return
         const { email, type } = (ctx.body ?? {}) as { email?: unknown; type?: unknown }
         if (type !== 'sign-in' || typeof email !== 'string') throw new APIError('BAD_REQUEST', { code: 'INVALID_REQUEST', message: 'Ungültige Anfrage.' })
-        if (!sendLoginCode && config.NODE_ENV === 'production') {
+        if (config.NODE_ENV === 'production' && !(await mailer?.ready())) {
           throw new APIError('SERVICE_UNAVAILABLE', { code: 'MAIL_NOT_CONFIGURED', message: 'Der E-Mail-Versand ist auf dem Server nicht eingerichtet.' })
         }
         if (!devCode && !mayRequestCode(email.trim().toLowerCase())) {
@@ -134,11 +134,12 @@ export function createAuth(db: Db, config: AuthConfig, sendLoginCode: SendLoginC
         ...(devCode ? { generateOTP: () => devCode } : {}),
         // Not awaited: the time to send would tell whether the address has an account.
         sendVerificationOTP: async ({ email, otp }) => {
-          if (sendLoginCode) {
-            sendLoginCode(email, otp).catch((error: unknown) => {
-              console.error('Sign-in code could not be sent:', error instanceof Error ? error.message : 'unknown error')
-            })
-          } else if (config.NODE_ENV === 'development') console.log(`[dev] Anmeldecode für ${email}: ${otp}`)
+          void (async () => {
+            if (mailer && (await mailer.ready())) await mailer.send(email, otp)
+            else if (config.NODE_ENV === 'development') console.log(`[dev] Anmeldecode für ${email}: ${otp}`)
+          })().catch((error: unknown) => {
+            console.error('Sign-in code could not be sent:', error instanceof Error ? error.message : 'unknown error')
+          })
         },
       }),
       // `Authorization: Bearer <session token>` is accepted like the session cookie (full user session). The token is
